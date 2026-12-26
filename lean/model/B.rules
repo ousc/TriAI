@@ -1,0 +1,28 @@
++Constraints
+typed t expr typ|@R13|有限枚举满足类型注记、同型约束和上下文约束的赋值
+R17 t expr typ|typed(t,expr,typ)|有限类型域中存在满足显式类型、等式与字面量限制的联合赋值。类型变量编号与实体对齐。
+R16 t access typ|ex(receiver,owner,decl,n,raw,ref,memberUse(access,receiver,ref) and R17(t,receiver,owner) and R12(t,owner,decl) and R10(t,ref,decl) and R13(t,decl,raw) and renderedType(raw,n) and ((not ex(i,typeParameter(owner,n,i)) and n==typ) or ex(i,typeParameter(owner,n,i) and instanceArg(receiver,i,typ))))|直接成员与单层类型参数代换。解析接收者、声明及参数位置，不假设成员结果类型已知。
+inherits t x y|ex(subst,R15(t,x,y,subst))|投影继承头。
+ancestorPath t x y|@inherits|继承路径
+methodAt t owner key impl|R12(t,owner,impl) and slotKey(impl,key) and concrete(impl)|从成员与方法签名槽定位具体实现。
+dispatch t receiver key impl|ex(owner,(owner==receiver or ancestorPath(t,receiver,owner)) and methodAt(t,owner,key,impl) and not ex(mid,other,(mid==receiver or ancestorPath(t,receiver,mid)) and ancestorPath(t,mid,owner) and methodAt(t,mid,key,other)))|从接收者及祖先选择没有更近覆盖的实现。前提是合法无环继承图。
+R18 t site impl|ex(fn,ref,slot,R14(t,fn,site) and calleeName(site,ref) and R10(t,ref,slot) and ((staticMethod(slot) and slot==impl) or ex(receiver,owner,key,receiverAt(site,receiver) and R17(t,receiver,owner) and slotKey(slot,key) and dispatch(t,owner,key,impl))))|静态目标直接绑定。动态分派片段按接收者类型与方法槽匹配最近的显式或继承实现，不推测开放世界插件。
+callEdge t x y|ex(site,R14(t,x,site) and R18(t,site,y))|在同一调用点连接所属函数和派发。
+callPath t x y|@callEdge|非空调用路径
+R19 t caller callee|callPath(t,caller,callee)|非空调用闭包，递归可返回自身。仅表示抽象可达。
+R20 t op role|ex(file,R04(file,op) and R05(t,file) and tokenRole(op,role))|由操作位置和语法角色提取。
+R21 t site i arg|ex(fn,R14(t,fn,site) and childAt(site,i,arg) and syntaxChild(site,4,arg))|按调用子节点位置与实参角色恢复次序。
+R22 t x y|ex(kind,R20(t,x,kind) and ((fallsThrough(kind) and adjacentStmt(x,y)) or branchArm(x,y) or ex(label,jumpTo(x,label) and labelDef(label,y)) or ex(err,raises(x,err) and handler(x,err,y))))|由语句次序、可落下角色、分支、跳转标签及异常处理表构造后继。
+avoid t stop x y|R22(t,x,y) and not x==stop and not y==stop|删除指定结点的控制流。
+avoidPath t stop x y|@avoid|避开目标的路径
+controlPath t x y|@R22|控制流路径
+postDom t x y|ex(exitId,exitOf(t,exitId) and (x==exitId or controlPath(t,x,exitId)) and (x==y or (not x==exitId and not avoidPath(t,y,x,exitId))))|仅针对到唯一出口的有限路径，排除根本到不了出口的结点。
+R23 t cond op|ex(succ,R22(t,cond,succ) and postDom(t,succ,op) and (cond==op or not postDom(t,cond,op)))|后继被目标后支配，条件自身不被目标严格后支配。假定出口唯一。
+copies t x y|ex(op,k,R20(t,op,k) and assignVar(op,x,y))|赋值传播边从值来源指向接收变量。
+copyPath t x y|@copies|拷贝链
+R24 t op mode obj field|ex(v,origin,k,R20(t,op,k) and operand(op,mode,v,field) and allocation(origin,obj) and (v==origin or copyPath(t,origin,v)))|按分配点、变量拷贝闭包及字段求可能读写。0 读，1 写。未建模任意堆加载。
+kills t node obj field|R24(t,node,1,obj,field) and singletonObject(obj) and unconditional(node) and not ex(o,R24(t,node,1,o,field) and not o==obj)|仅唯一且无条件覆盖同一具体位置才强杀。
+liveStep t obj field x y|R22(t,x,y) and not kills(t,x,obj,field)|从源节点离开前检查覆盖。
+livePath t obj field x y|@liveStep|不越过覆盖点。
+R25 t source use obj field|R24(t,source,1,obj,field) and R24(t,use,0,obj,field) and ex(nextId,R22(t,source,nextId) and (nextId==use or livePath(t,obj,field,nextId,use)))|源写入后的第一步不杀自身；后续路径不越过确定覆盖。使用发生在目标覆盖前。
+R26 t site arg method param|ex(i,R18(t,site,method) and R21(t,site,i,arg) and formalAt(method,i,param))|按相同目标与位置连接实参、形参。命名与默认实参需先展开。

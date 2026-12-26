@@ -1,0 +1,13 @@
++Horn
+visibleAt ev valid known|ex(lo,hi,arrived,withdrawn,envelope(ev,lo,hi,arrived,withdrawn) and lo<=valid and valid<hi and arrived<=known and known<withdrawn)|半开双时间窗口。
+R42 snap ev claim sign|ex(valid,known,asOf(snap,valid,known) and visibleAt(ev,valid,known) and statement(ev,claim,sign) and (sign==0 or sign==1))|从原始陈述取正反极性，限定在当时可见的来源。
+R43 snap claim|ex(ev,sign,ctx,R42(snap,ev,claim,sign) and scopeOf(ev,ctx) and enabledIn(snap,ctx))|要求存在适用证据。适用域与证据绑定，不从另一条记录借用条件。
+R44 query dep|ex(step,kind,queryStep(query,step) and probe(step,kind,dep) and (kind==0 or kind==1 or kind==2))|从执行日志提取单项、范围和规则读取，包含空探测。完备性取决于记录所有实际读取。
+supports snap claim sign|ex(ev,ctx,R42(snap,ev,claim,sign) and scopeOf(ev,ctx) and enabledIn(snap,ctx))|极性与上下文必须来自同一证据。
+proved snap claim|@supports|正向规则饱和
+R45 snap rule claim|ruleHead(snap,rule,claim) and not ex(atom,premise(snap,rule,atom) and not proved(snap,atom))|规则头及全部前提同时成立。只允许有限正向地面规则，空体为事实。
+R46 snap claim state|((state==0 or state==2) and not supports(snap,claim,1) or (state==1 or state==3) and supports(snap,claim,1)) and ((state==0 or state==1) and not supports(snap,claim,0) or (state==2 or state==3) and supports(snap,claim,0))|正向取 1、反向取 2，两位分离，0 为空缺，3 为冲突。这里只统计直接证据。
+certificate snap claim|@proved|解释存在性
+R47 snap claim|certificate(snap,claim)|判断有无可复核的正向推导，并可用 Horn.explain 输出检查通过的规则轨迹。未承诺最短解释。
+R48 change old new|ex(x,y,baseline(change,old) and proposed(change,new) and manifestAt(old,x) and manifestAt(new,y))|用指定基线和目标清单解析比较对，合并时不猜测父版本。
+R49 change leftId rightId sign|ex(old,new,ev,valid,known,R48(change,old,new) and asOf(new,valid,known) and visibleAt(ev,valid,known) and judgement(ev,old,leftId,new,rightId,sign))|人工映射按版本对、记录及证据方向筛选。

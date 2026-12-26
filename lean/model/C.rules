@@ -1,0 +1,20 @@
++Balanced
+localFlow t x y|R23(t,x,y) or ex(o,f,R25(t,x,y,o,f)) or ex(role,R20(t,y,role) and operandAt(y,x) and pureRole(role))|控制、到达定义与局部表达式操作数。
+enterCall t site x y|ex(method,R26(t,site,x,method,y))|按调用点进入形参。
+leaveCall t site x y|ex(method,R18(t,site,method) and outputOf(method,x) and returnSlot(site,y))|从被调输出回到对应调用点。
+balanced t x y|@localFlow enterCall leaveCall|配对闭包
+R27 t fn x y|inputOf(fn,x) and outputOf(fn,y) and balanced(t,x,y)|过程输入与输出之间的平衡依赖，允许嵌套、递归与零步。调用和返回按调用点配对。
+R28 t direction x y|(direction==0 and balanced(t,x,y)) or (direction==1 and balanced(t,y,x))|正反同栈切片。只允许平衡路径，不含任意未返回前缀。
+R29 endpoint op role|ex(attr,annotation(endpoint,attr) and protocolTag(attr,op,role))|从端点标注提取生产或消费角色。
+R30 proto field number|ex(group,recordBody(proto,group) and fieldSlot(group,number,field))|按协议记录与字段槽保留稳定字段号。
+R31 instId decl impl|ex(lib,symbol,abi,layout,ret,foreignSig(decl,symbol,abi,layout,ret) and loaded(instId,decl,lib) and exportSig(lib,symbol,abi,layout,ret) and debugOrigin(lib,symbol,impl))|符号、装载产物、约定、参数和返回布局全部相符，且可定位到实现。缺调试映射时不确认源码目标。
+R32 endpoint op role|R29(endpoint,op,role) and ex(service,verb,path,version,descriptor(op,service,verb,path,version) and endpointSpec(endpoint,service,verb,path,version))|在归一化服务名、方法、路由、版本上做完整匹配。
+R33 sender receiver ctx|ex(op,deploy,gate,R32(sender,op,0) and R32(receiver,op,1) and emits(sender,ctx) and inDeployment(ctx,deploy) and route(deploy,op,sender,receiver,gate) and gateValue(gate,ctx,1) and accepts(receiver,ctx)) or ex(obj,gen,l,h,p,q,ex(deploy,inDeployment(ctx,deploy)) and writeRegion(sender,obj,gen,l,h,ctx) and regionOwner(ctx,obj,gen) and readRegion(receiver,obj,gen,p,q,ctx) and l<h and p<q and l<q and p<h)|同一部署和环境赋值作可满足性见证。资源分支要求同世代、非空半开区间重叠。候选不能当成执行。
+R34 eventId kind target|ex(runId,attempt,inst,stage,eventRow(runId,eventId,attempt,inst,stage) and ((kind==0 and target==inst) or (kind==1 and ex(group,role,attempt2,i,s,parentInput(eventId,group,role,target) and eventRow(runId,target,attempt2,i,s)))))|事件投影到实例或同运行的直接父事件，联合组与角色留在原记录。单条边不代表完整因果链。
+R35 field receiver|ex(sender,ctx,proto,num,target,R30(proto,field,num) and R33(sender,receiver,ctx) and sendsField(sender,proto,field) and fieldMapping(sender,receiver,field,target) and readsField(receiver,target))|按可能连接、实际配置字段映射与读点寻找潜在消费方。
+R36 frag decl|ex(doc,kind,rangeAtDoc(frag,doc) and annotates(frag,decl,kind) and (kind==0 or kind==1))|注释与注解按语言给出的附着位置关联。
+R37 clause obj role|ex(doc,formula,contractRow(doc,clause,role,formula) and subjectOf(clause,obj))|从显式规范条款投影被约束对象和角色。
+R38 frag decl clause|R36(frag,decl) and ex(task,item,releaseId,taskInput(task,frag) and candidateItem(task,item,clause) and published(releaseId,item) and not rejected(releaseId,item))|从可追到原文的已发布候选恢复非形式条款，不把模型提议当作契约证明。
+R39 report clause verdict|ex(build,method,domain,verification(report,build,clause,method,domain,verdict))|从验证报告提取具体条款及判定，保留输入域。
+R40 eventId obj effect|ex(inst,value,R34(eventId,0,inst) and observation(eventId,inst,obj,effect,value))|事件与实例一致才关联观测效应。
+R41 old new|completeDomain(old,new) and not ex(x,preCase(old,x) and (not preCase(new,x) or ex(y,postCase(new,x,y) and not postCase(old,x,y))))|完整有限输入输出真值域上检查旧前提下新保证是否蕴含旧保证。未封闭域不报告通过。

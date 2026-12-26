@@ -1,0 +1,21 @@
+R01 w repo rev|ex(branch,tree,refAt(w,branch,repo,rev) and treeOf(rev,tree))|由固定工作区的分支解析记录与修订树确定选中版本。
+R02 w modId dep rev|ex(req,repo,requires(modId,req,dep) and packageRepo(dep,repo) and picked(w,req,rev) and R01(w,repo,rev))|按请求位置连接实际选择，仅返回在工作区中锁定的依赖。并存版本以独立挂载槽区分。
+R03 rev kind obj|((kind==0 and ex(pos,parentAt(rev,pos,obj))) or (kind==1 and treeOf(rev,obj)) or (kind==2 and ex(tree,file,path,treeOf(rev,tree) and fileIn(tree,file,path,obj))))|分别投影父修订、树和内容对象。父序与路径仍在起始记录。
+R04 file pos|ex(tree,path,blob,size,lo,hi,fileIn(tree,file,path,blob) and byteSize(blob,size) and rangeAt(pos,file,lo,hi) and lo<=hi and hi<=size)|用文件内容长度验证半开区间。
+R05 t file|ex(path,unitId,targetUnit(t,unitId) and memberOf(unitId,file) and buildPath(unitId,file,path) and validTarget(t) and not ex(opt,val,requiresFlag(path,opt,val) and not optionAt(t,opt,val)))|路径按析取范式记录，一条路径全部开关满足才可达。缺值不作否定证据。
+depEdge w x y|ex(rev,R02(w,x,y,rev) and exposed(x,y))|仅跨可见依赖边。
+depPath w x y|@depEdge|可见依赖路径
+R06 w dep|ex(root,rootModule(w,root) and (root==dep or depPath(w,root,dep)))|从工作区根沿公开边求含根闭包，模块身份带解算上下文。
+R07 t scope occ|ex(file,role,R05(t,file) and R04(file,occ) and lexical(occ,scope,role) and (role==0 or role==1))|在生效文件内按词法所属和声明、引用角色选择。
+R08 t scope outer|ex(file,kind,scopeFile(scope,file) and R05(t,file) and scopeLink(scope,kind,outer) and (kind==0 or kind==1))|区分父级和导入；受限语言模型只允许这两类边。
+scopePath t x y|@R08|可见作用域路径
+rawName t ref decl|ex(s,d,n,ns,R07(t,s,ref) and lexical(ref,s,1) and R07(t,d,decl) and lexical(decl,d,0) and spelling(ref,n,ns) and spelling(decl,n,ns) and (s==d or scopePath(t,s,d)) and (s==d or exported(decl)))|按名字空间和可见性连接。
+nearer t ref near far|ex(origin,a,b,lexical(ref,origin,1) and lexical(near,a,0) and lexical(far,b,0) and not a==b and (origin==a or scopePath(t,origin,a)) and scopePath(t,a,b) and not scopePath(t,b,a))|用查找图的严格先后关系计算遮蔽。环中互达者并列。
+R09 t ref decl|rawName(t,ref,decl) and not ex(other,rawName(t,ref,other) and nearer(t,ref,other,decl))|按词法与导入图的可达偏序排除更远声明，并列保留。语言特有导入优先级不在片段内。
+viable t ref decl|R09(t,ref,decl) and not ex(i,typ,expects(ref,i,typ) and not parameterType(decl,i,typ)) and (not ex(n,callArity(ref,n)) or ex(n,callArity(ref,n) and formalArity(decl,n)))|按位置精确类型匹配，允许不带参数约束的普通引用。
+R10 t ref decl|completeScope(t,ref) and viable(t,ref,decl) and not ex(other,viable(t,ref,other) and not other==decl)|在已封闭查找范围内只确认唯一适用候选。未覆盖隐式转换排名。
+R11 t decl ref|R10(t,ref,decl)|交换查询参数反查确认使用点。
+R12 t owner decl|ex(scope,bodyScope(owner,scope) and R07(t,scope,decl) and lexical(decl,scope,0))|由类型体作用域定位成员。
+R13 t decl expr|ex(scope,R07(t,scope,decl) and lexical(decl,scope,0) and syntaxChild(decl,2,expr))|子节点角色 2 表示显式类型注记。
+R14 t fn site|ex(file,R05(t,file) and R04(file,site) and enclosing(site,fn) and tokenRole(site,3))|角色 3 表示调用，按最近函数体归属，保留独立调用位置。
+R15 t owner parent subst|ex(expr,ref,baseClause(owner,expr) and headToken(expr,ref) and R10(t,ref,parent) and typeArgs(expr,subst) and typeDecl(parent) and not sealedType(parent))|取显式基类头绑定与泛型实参。合法性片段为类型且非封闭。

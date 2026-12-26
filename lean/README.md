@@ -2,7 +2,7 @@
 
 [在线设计与证明进度](https://triai-code-knowledge-atlas.toasty-hippo-0960.chatgpt.site/#proofs) · [证明边界](#scopeLean) · [知识库正文](#map) · [Agent 与增量更新](#agent)
 
-本工程验证信息完备性的判据、有限关系查询、递归闭包、增量复用与冻结证据的性质。六个模块共 55 条定理。每类问题只选择了一个核心关系查询，完整业务系统尚未通过形式化验证。正文保留了网页中的知识关系、推导、字段检验和论文依据。
+以 [v1 系统规范](../spec/README.md) 为实现入口。427 条定理覆盖 85 项关系的求值和读取范围、组合查询、更新与离线回答。System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
 
 ## 如何复查
 
@@ -11,8 +11,9 @@
 ```bash
 cd lean
 lake clean
-lake build
+python3 model/generate.py
 bash check.sh
+lake env lean --run Demo.lean
 ```
 
 [TriAI.lean](TriAI.lean) 导入全部模块。[check.sh](check.sh) 逐文件将警告视为错误，并逐项执行 `#print axioms`。[audit.txt](audit.txt) 为本次检查记录。部分定理使用经典选择、命题外延和商类型公理。无占位证明。
@@ -21,24 +22,87 @@ bash check.sh
 
 | 模块 | 范围 | 定理数 |
 | --- | --- | --- |
-| [Information.lean](TriAI/Information.lean) | 信息完备、更新串与删列判据 | 10 |
-| [Queries.lean](TriAI/Queries.lean) | 八类查询的有限关系模型与脱仓求值 | 10 |
-| [Closure.lean](TriAI/Closure.lean) | 可达性、递归与最小不动点 | 8 |
-| [Incremental.lean](TriAI/Incremental.lean) | 增量复用、空查询与差量重建 | 8 |
-| [Agent.lean](TriAI/Agent.lean) | 提议冻结、去重、冲突与重放 | 9 |
-| [Limits.lean](TriAI/Limits.lean) | 字段反例、跨语言边界与成本下界 | 10 |
-
-**Information**　`factor`、`current`、`stable`、`lowerBound`、`hit`、`deletion`、`recover`、`obsUpdate`、`obsRead`、`coarserFails`
-
-**Queries**　`joinCorrect`、`correct`、`removedCorrect`、`directCall`、`offline`、`allPlans`、`sufficientReads`、`incCorrect`、`incAnswers`、`compatibilityIff`
-
-**Closure**　`minimal`、`closed`、`fixed`、`iterSound`、`whenStable`、`expandMono`、`reach`、`noSelfSupport`
-
-**Incremental**　`trace`、`refreshCorrect`、`replay`、`applyDelta`、`emptyLookup`、`readsBound`、`checkBound`、`refreshBound`
+| [Agent.lean](TriAI/Agent.lean) | 冻结提议 | 9 |
+| [Balanced.lean](TriAI/Balanced.lean) | 配对调用与返回 | 14 |
+| [Binding.lean](TriAI/Binding.lean) | 候选、唯一绑定与参数 | 13 |
+| [Business.lean](TriAI/Business.lean) | 原子与组合查询 | 4 |
+| [Closure.lean](TriAI/Closure.lean) | 递归闭包 | 8 |
+| [Constraints.lean](TriAI/Constraints.lean) | 有限类型约束 | 3 |
+| [Cost.lean](TriAI/Cost.lean) | 调度探测次数 | 10 |
+| [E2EA.lean](TriAI/E2EA.lean) | R01、R02、R03、R04、R05、R06、R07、R08、R09、R10、R11、R12、R13、R14、R15 | 42 |
+| [E2EB.lean](TriAI/E2EB.lean) | R17、R16、R18、R19、R20、R21、R22、R23、R24、R25、R26 | 55 |
+| [E2EC.lean](TriAI/E2EC.lean) | R27、R28、R29、R30、R31、R32、R33、R34、R35、R36、R37、R38、R39、R40、R41 | 38 |
+| [E2ECore.lean](TriAI/E2ECore.lean) | 有限事实与路径语义 | 7 |
+| [E2ED.lean](TriAI/E2ED.lean) | R42、R43、R44、R45、R46、R47、R48、R49 | 26 |
+| [E2EE.lean](TriAI/E2EE.lean) | R50、R51、R52、R83、R84、R53、R54 | 24 |
+| [E2EF.lean](TriAI/E2EF.lean) | R55、R56、R57、R58、R59、R60、R61、R79、R80、R62、R63、R64 | 28 |
+| [E2EG.lean](TriAI/E2EG.lean) | R65、R66、R67、R68、R69、R70、R71、R72、R73、R74、R75、R76、R77、R78 | 28 |
+| [E2EH.lean](TriAI/E2EH.lean) | R81、R82、R85 | 10 |
+| [FieldWitness.lean](TriAI/FieldWitness.lean) | 基础列删除见证 | 13 |
+| [Horn.lean](TriAI/Horn.lean) | 多前提推导与证书 | 11 |
+| [Incremental.lean](TriAI/Incremental.lean) | 增量一致性 | 8 |
+| [Information.lean](TriAI/Information.lean) | 信息可恢复性 | 10 |
+| [Interop.lean](TriAI/Interop.lean) | 跨语言接口和字段反例 | 9 |
+| [Limits.lean](TriAI/Limits.lean) | 信息边界 | 10 |
+| [Optimizer.lean](TriAI/Optimizer.lean) | 有限候选的全局最优性 | 9 |
+| [Queries.lean](TriAI/Queries.lean) | 关系代数基础模型 | 10 |
+| [Routing.lean](TriAI/Routing.lean) | 部署上下文与资源重叠 | 7 |
+| [Support.lean](TriAI/Support.lean) | 原子查询的充分读取范围 | 1 |
+| [System.lean](TriAI/System.lean) | 合法性、提交、拒绝、离线复用与端到端等价 | 20 |
 
 **Agent**　`extensional`、`order`、`duplicate`、`conflict`、`frozen`、`proposalNotRuling`、`noSourceOnlyReplay`、`distinctLabels`、`firstWinsFails`
 
+**Balanced**　`run_ok`、`monotone`、`eraseHeight`、`finiteWitness`、`stableComplete`、`noMismatchedReturn`、`separateCallers`、`pairList_mem`、`pairedLength`、`countEq`、`plateau`、`stableOnDomain`、`fullHeight`、`full_ok`
+
+**Binding**　`candidateInDomain`、`shadowed`、`boundCandidate`、`missingCoverage`、`compatibleAt`、`arityExact`、`singletonIff`、`uniqueOnDomain`、`unique`、`ambiguous`、`usesIff`、`disjointUses`、`recoverForward`
+
+**Business**　`atoms`、`sufficient`、`allAnswers`、`reviewCorrect`
+
+**Closure**　`minimal`、`closed`、`fixed`、`iterSound`、`whenStable`、`expandMono`、`reach`、`noSelfSupport`
+
+**Constraints**　`enumerate_iff`、`solutions_iff`、`hasType_iff`
+
+**Cost**　`probeCost`、`runCost`、`schedulerCorrect`、`exactCost`、`scanBounds`、`cleanTrace`、`allHits`、`chainDepth`、`lastKey`、`tight`
+
+**E2EA**　`R01_correct`、`R01_reads`、`R02_correct`、`R02_reads`、`R03_correct`、`R03_reads`、`R04_correct`、`R04_reads`、`R05_correct`、`R05_reads`、`depEdge_correct`、`depEdge_reads`、`depPath_correct`、`depPath_reads`、`R06_correct`、`R06_reads`、`R07_correct`、`R07_reads`、`R08_correct`、`R08_reads`、`scopePath_correct`、`scopePath_reads`、`rawName_correct`、`rawName_reads`、`nearer_correct`、`nearer_reads`、`R09_correct`、`R09_reads`、`viable_correct`、`viable_reads`、`R10_correct`、`R10_reads`、`R11_correct`、`R11_reads`、`R12_correct`、`R12_reads`、`R13_correct`、`R13_reads`、`R14_correct`、`R14_reads`、`R15_correct`、`R15_reads`
+
+**E2EB**　`typeTest_correct`、`typed_correct`、`typed_reads`、`R17_correct`、`R17_reads`、`R16_correct`、`R16_reads`、`inherits_correct`、`inherits_reads`、`ancestorPath_correct`、`ancestorPath_reads`、`methodAt_correct`、`methodAt_reads`、`dispatch_correct`、`dispatch_reads`、`R18_correct`、`R18_reads`、`callEdge_correct`、`callEdge_reads`、`callPath_correct`、`callPath_reads`、`R19_correct`、`R19_reads`、`R20_correct`、`R20_reads`、`R21_correct`、`R21_reads`、`R22_correct`、`R22_reads`、`avoid_correct`、`avoid_reads`、`avoidPath_correct`、`avoidPath_reads`、`controlPath_correct`、`controlPath_reads`、`postDom_correct`、`postDom_reads`、`R23_correct`、`R23_reads`、`copies_correct`、`copies_reads`、`copyPath_correct`、`copyPath_reads`、`R24_correct`、`R24_reads`、`kills_correct`、`kills_reads`、`liveStep_correct`、`liveStep_reads`、`livePath_correct`、`livePath_reads`、`R25_correct`、`R25_reads`、`R26_correct`、`R26_reads`
+
+**E2EC**　`localFlow_correct`、`localFlow_reads`、`enterCall_correct`、`enterCall_reads`、`leaveCall_correct`、`leaveCall_reads`、`balanced_correct`、`balanced_reads`、`R27_correct`、`R27_reads`、`R28_correct`、`R28_reads`、`R29_correct`、`R29_reads`、`R30_correct`、`R30_reads`、`R31_correct`、`R31_reads`、`R32_correct`、`R32_reads`、`R33_correct`、`R33_reads`、`R34_correct`、`R34_reads`、`R35_correct`、`R35_reads`、`R36_correct`、`R36_reads`、`R37_correct`、`R37_reads`、`R38_correct`、`R38_reads`、`R39_correct`、`R39_reads`、`R40_correct`、`R40_reads`、`R41_correct`、`R41_reads`
+
+**E2ECore**　`scan_ok`、`someId_ok`、`neg_ok`、`weaken`、`splitGlue`、`splitIff`、`warshall_ok`
+
+**E2ED**　`visibleAt_correct`、`visibleAt_reads`、`R42_correct`、`R42_reads`、`R43_correct`、`R43_reads`、`R44_correct`、`R44_reads`、`supports_correct`、`supports_reads`、`seedIff`、`ruleIff`、`proved_correct`、`proved_reads`、`R45_correct`、`R45_reads`、`R46_correct`、`R46_reads`、`certificate_correct`、`certificate_reads`、`R47_correct`、`R47_reads`、`R48_correct`、`R48_reads`、`R49_correct`、`R49_reads`
+
+**E2EE**　`samePart_correct`、`samePart_reads`、`partValue_correct`、`partValue_reads`、`R50_correct`、`R50_reads`、`R51_correct`、`R51_reads`、`diffKey_correct`、`diffKey_reads`、`R52_correct`、`R52_reads`、`moveVote_correct`、`moveVote_reads`、`R83_correct`、`R83_reads`、`R84_correct`、`R84_reads`、`chooseMove_correct`、`chooseMove_reads`、`R53_correct`、`R53_reads`、`R54_correct`、`R54_reads`
+
+**E2EF**　`docYes_correct`、`docYes_reads`、`R55_correct`、`R55_reads`、`R56_correct`、`R56_reads`、`R57_correct`、`R57_reads`、`R58_correct`、`R58_reads`、`R59_correct`、`R59_reads`、`R60_correct`、`R60_reads`、`R61_correct`、`R61_reads`、`reasonAttestation_correct`、`reasonAttestation_reads`、`R79_correct`、`R79_reads`、`R80_correct`、`R80_reads`、`R62_correct`、`R62_reads`、`R63_correct`、`R63_reads`、`R64_correct`、`R64_reads`
+
+**E2EG**　`R65_correct`、`R65_reads`、`R66_correct`、`R66_reads`、`R67_correct`、`R67_reads`、`R68_correct`、`R68_reads`、`R69_correct`、`R69_reads`、`R70_correct`、`R70_reads`、`R71_correct`、`R71_reads`、`R72_correct`、`R72_reads`、`R73_correct`、`R73_reads`、`R74_correct`、`R74_reads`、`R75_correct`、`R75_reads`、`R76_correct`、`R76_reads`、`R77_correct`、`R77_reads`、`R78_correct`、`R78_reads`
+
+**E2EH**　`causalEdge_correct`、`causalEdge_reads`、`causalPath_correct`、`causalPath_reads`、`R81_correct`、`R81_reads`、`R82_correct`、`R82_reads`、`R85_correct`、`R85_reads`
+
+**FieldWitness**　`noDecoder`、`refWorkspace`、`refRepo`、`refRevision`、`requestClient`、`pickedRequest`、`parentChild`、`parentRevision`、`fileBlob`、`positionId`、`positionFile`、`requiredFlagValue`、`suppliedFlagValue`
+
+**Horn**　`readyIff`、`planChecks`、`explainChecks`、`checkedSound`、`replayIncludes`、`missingDrops`、`planClosed`、`saturationClosed`、`saturationIff`、`certificateIff`、`planBound`
+
+**Incremental**　`trace`、`refreshCorrect`、`replay`、`applyDelta`、`emptyLookup`、`readsBound`、`checkBound`、`refreshBound`
+
+**Information**　`factor`、`current`、`stable`、`lowerBound`、`hit`、`deletion`、`recover`、`obsUpdate`、`obsRead`、`coarserFails`
+
+**Interop**　`nativeSound`、`nativeComplete`、`nativeAdequacy`、`R31_abiWitness`、`R32_versionWitness`、`R33_generationWitness`、`R33_deploymentWitness`、`R34_parentWitness`、`R35_mappingWitness`
+
 **Limits**　`bridgeIff`、`needLibrary`、`needABI`、`needSymbol`、`needKnownTime`、`currentInsufficient`、`fanout`、`noConstantOutputBound`、`coverIff`、`cheaperPair`
+
+**Optimizer**　`enumerates`、`enumerateCount`、`bestCorrect`、`passesIff`、`feasibleIff`、`globalMinimum`、`noSolutionIff`、`exhaustive`、`decoder`
+
+**Queries**　`joinCorrect`、`correct`、`removedCorrect`、`directCall`、`offline`、`allPlans`、`sufficientReads`、`incCorrect`、`incAnswers`、`compatibilityIff`
+
+**Routing**　`overlap`、`adjacentExcluded`、`necessary`、`sameContext`、`wrongDeployment`、`resourceScoped`、`wrongResourceContext`
+
+**Support**　`support`
+
+**System**　`keyLaw`、`deployment`、`descriptor`、`closedDecls`、`membership`、`untouched`、`reuse`、`dbStep`、`reject`、`replayDB`、`rebuild`、`endToEnd`、`bindingSafe`、`routeSafe`、`witnessOfReason`、`chainExclusive`、`migrationUnique`、`transfer`、`scheduleIndependent`、`fromInput`
 
 <a id="map"></a>
 
@@ -797,6 +861,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 文档关联　R55　文档版本 → 适用 → 代码快照
 
+**Lean 已验证** [R55_correct 与 R55_reads](TriAI/E2EF.lean) 　文档适用、已排除、未知分别编码为 1、0、2。没有证据不视为排除。
+
+充分输入表（另需相同活动域）　completeRanges · docRange · releaseNo
+
+> R55 doc snap state ⇔ (state==1 and docYes(doc,snap)) or (state==0 and completeRanges(doc) and ex(v,releaseNo(snap,v)) and not docYes(doc,snap)) or (state==2 and not docYes(doc,snap) and not (completeRanges(doc) and ex(v,releaseNo(snap,v))))
+
 关联的外部字段　[File](#fFile) [Select](#fSelect) [Statement](#fStatement) [Envelope](#fEnvelope)
 
 > Scope(d,s) = Eval(VersionRule(d), s) ∈ {适用，不适用，待定}
@@ -809,6 +879,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 来源投影 · V E　R01　工作区 → 锁定 → 仓库修订
 
+**Lean 已验证** [R01_correct 与 R01_reads](TriAI/E2EA.lean) 　由固定工作区的分支解析记录与修订树确定选中版本。
+
+充分输入表（另需相同活动域）　refAt · treeOf
+
+> R01 w repo rev ⇔ ex(branch,tree,refAt(w,branch,repo,rev) and treeOf(rev,tree))
+
 关联的外部字段　[Select](#fSelect) [Build](#fBuild) [Option](#fOption) [Policy](#fPolicy)
 
 一个快照选定多个仓库及各自提交。分支保存选择意图，同时记录解析结果、目标平台、条件开关、规则集与未提交差量。
@@ -818,6 +894,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel2"></a>
 
 #### 来源投影 · S E　R02　模块 → 依赖 → 模块修订
+
+**Lean 已验证** [R02_correct 与 R02_reads](TriAI/E2EA.lean) 　按请求位置连接实际选择，仅返回在工作区中锁定的依赖。并存版本以独立挂载槽区分。
+
+充分输入表（另需相同活动域）　packageRepo · picked · refAt · requires · treeOf
+
+> R02 w modId dep rev ⇔ ex(req,repo,requires(modId,req,dep) and packageRepo(dep,repo) and picked(w,req,rev) and R01(w,repo,rev))
 
 关联的外部字段　[Resolve](#fResolve) [File](#fFile) [Option](#fOption) [Build](#fBuild)
 
@@ -829,6 +911,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 来源投影 · V S　R03　提交 → 父提交、目录与内容
 
+**Lean 已验证** [R03_correct 与 R03_reads](TriAI/E2EA.lean) 　分别投影父修订、树和内容对象。父序与路径仍在起始记录。
+
+充分输入表（另需相同活动域）　fileIn · parentAt · treeOf
+
+> R03 rev kind obj ⇔ ((kind==0 and ex(pos,parentAt(rev,pos,obj))) or (kind==1 and treeOf(rev,obj)) or (kind==2 and ex(tree,file,path,treeOf(rev,tree) and fileIn(tree,file,path,obj))))
+
 关联的外部字段　[Parent](#fParent) [File](#fFile)
 
 合并提交可有多个父节点。相同内容共享一份，路径由 File 决定。影响生效的外部权限及生成参数按 Option 读取，生成挂载由 Input 定位。
@@ -839,6 +927,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 来源投影 · S　R04　文件出现 → 包含 → 源码位置
 
+**Lean 已验证** [R04_correct 与 R04_reads](TriAI/E2EA.lean) 　用文件内容长度验证半开区间。
+
+充分输入表（另需相同活动域）　byteSize · fileIn · rangeAt
+
+> R04 file pos ⇔ ex(tree,path,blob,size,lo,hi,fileIn(tree,file,path,blob) and byteSize(blob,size) and rangeAt(pos,file,lo,hi) and lo<=hi and hi<=size)
+
 关联的外部字段　[Build](#fBuild) [File](#fFile) [Span](#fSpan)
 
 声明、引用、条件与注释都要能回到具体版本和范围。行号用来定位，不能单独识别同一个语义对象。
@@ -848,6 +942,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel5"></a>
 
 #### 可重算 · 公式与代价　R05　文件 → 生效于 → 构建目标
+
+**Lean 已验证** [R05_correct 与 R05_reads](TriAI/E2EA.lean) 　路径按析取范式记录，一条路径全部开关满足才可达。缺值不作否定证据。
+
+充分输入表（另需相同活动域）　buildPath · memberOf · optionAt · requiresFlag · targetUnit · validTarget
+
+> R05 t file ⇔ ex(path,unitId,targetUnit(t,unitId) and memberOf(unitId,file) and buildPath(unitId,file,path) and validTarget(t) and not ex(opt,val,requiresFlag(path,opt,val) and not optionAt(t,opt,val)))
 
 关联的外部字段　[Build](#fBuild) [File](#fFile) [Option](#fOption) [Input](#fInput)
 
@@ -868,6 +968,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel6"></a>
 
 #### 查询与维护　R06　工作区 → 可见依赖闭包
+
+**Lean 已验证** [R06_correct 与 R06_reads](TriAI/E2EA.lean) 　从工作区根沿公开边求含根闭包，模块身份带解算上下文。
+
+充分输入表（另需相同活动域）　exposed · packageRepo · picked · refAt · requires · rootModule · treeOf
+
+> R06 w dep ⇔ ex(root,rootModule(w,root) and (root==dep or depPath(w,root,dep)))
 
 关联的外部字段　[Resolve](#fResolve) [Search](#fSearch)
 
@@ -904,6 +1010,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 文档关联　R56　片段 → 引用或提及 → 声明与其他文档
 
+**Lean 已验证** [R56_correct 与 R56_reads](TriAI/E2EF.lean) 　文档版本适用时，解析代码名或唯一章节锚点。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · callArity · completeRanges · completeScope · docRange · expects · exported · fileIn · formalArity · lexical · linkToken · memberOf · optionAt · parameterType · rangeAt · rangeAtDoc · releaseNo · requiresFlag · scopeFile · scopeLink · sectionAnchor · spelling · targetUnit · textRef · validTarget
+
+> R56 snap frag target ⇔ ex(doc,ref,rangeAtDoc(frag,doc) and R55(doc,snap,1) and textRef(frag,ref) and (R10(snap,ref,target) or ex(anchor,linkToken(ref,anchor) and sectionAnchor(doc,anchor,target) and not ex(other,sectionAnchor(doc,anchor,other) and not other==target))))
+
 关联的外部字段　[File](#fFile) [Span](#fSpan) [Policy](#fPolicy) [Search](#fSearch)
 
 > Mentions(f,e) ⇔ ∃r ∈ Refs(f). Resolve(r, Context(f)) = {e} ∧ Complete(r)
@@ -918,6 +1030,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可从 S 按 L 提取　R07　作用域 → 包含 → 声明或引用
 
+**Lean 已验证** [R07_correct 与 R07_reads](TriAI/E2EA.lean) 　在生效文件内按词法所属和声明、引用角色选择。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · fileIn · lexical · memberOf · optionAt · rangeAt · requiresFlag · targetUnit · validTarget
+
+> R07 t scope occ ⇔ ex(file,role,R05(t,file) and R04(file,occ) and lexical(occ,scope,role) and (role==0 or role==1))
+
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
 记录所属范围、名称空间、名称、可见性、声明顺序和位置。一个声明可对应任意多个引用，引用在绑定前独立存在。
@@ -928,6 +1046,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可从 S 按 L 提取　R08　作用域 → 父级或显式导入 → 作用域描述
 
+**Lean 已验证** [R08_correct 与 R08_reads](TriAI/E2EA.lean) 　区分父级和导入；受限语言模型只允许这两类边。
+
+充分输入表（另需相同活动域）　buildPath · memberOf · optionAt · requiresFlag · scopeFile · scopeLink · targetUnit · validTarget
+
+> R08 t scope outer ⇔ ex(file,kind,scopeFile(scope,file) and R05(t,file) and scopeLink(scope,kind,outer) and (kind==0 or kind==1))
+
 关联的外部字段　[File](#fFile) [Policy](#fPolicy) [Search](#fSearch)
 
 保存词法父级、导入路径、通配、别名、重导出和限定符。导入文本与它最终指向的模块分开。
@@ -937,6 +1061,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel9"></a>
 
 #### 可重算 · 公式与代价　R09　引用 → 候选 → 声明集合
+
+**Lean 已验证** [R09_correct 与 R09_reads](TriAI/E2EA.lean) 　按词法与导入图的可达偏序排除更远声明，并列保留。语言特有导入优先级不在片段内。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · exported · fileIn · lexical · memberOf · optionAt · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R09 t ref decl ⇔ rawName(t,ref,decl) and not ex(other,rawName(t,ref,other) and nearer(t,ref,other,decl))
 
 关联的外部字段　[Search](#fSearch) [Policy](#fPolicy)
 
@@ -961,6 +1091,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel10"></a>
 
 #### 可重算 · 公式与代价　R10　引用 → 绑定 → 声明
+
+**Lean 已验证** [R10_correct 与 R10_reads](TriAI/E2EA.lean) 　在已封闭查找范围内只确认唯一适用候选。未覆盖隐式转换排名。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · callArity · completeScope · expects · exported · fileIn · formalArity · lexical · memberOf · optionAt · parameterType · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R10 t ref decl ⇔ completeScope(t,ref) and viable(t,ref,decl) and not ex(other,viable(t,ref,other) and not other==decl)
 
 关联的外部字段　[Resolve](#fResolve) [Policy](#fPolicy)
 
@@ -987,6 +1123,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 查询与维护　R11　声明 → 所有使用点
 
+**Lean 已验证** [R11_correct 与 R11_reads](TriAI/E2EA.lean) 　交换查询参数反查确认使用点。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · callArity · completeScope · expects · exported · fileIn · formalArity · lexical · memberOf · optionAt · parameterType · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R11 t decl ref ⇔ R10(t,ref,decl)
+
 关联的外部字段　[Policy](#fPolicy)
 
 从绑定关系反向查询，按读、写、类型引用与调用分组。候选引用单列，不能混入确定引用。
@@ -996,6 +1138,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel12"></a>
 
 #### 可从 S 按 L 提取　R12　类型 → 声明 → 成员
+
+**Lean 已验证** [R12_correct 与 R12_reads](TriAI/E2EA.lean) 　由类型体作用域定位成员。
+
+充分输入表（另需相同活动域）　bodyScope · buildPath · byteSize · fileIn · lexical · memberOf · optionAt · rangeAt · requiresFlag · targetUnit · validTarget
+
+> R12 t owner decl ⇔ ex(scope,bodyScope(owner,scope) and R07(t,scope,decl) and lexical(decl,scope,0))
 
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
@@ -1007,6 +1155,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可从 S 按 L 提取　R13　声明 → 写明 → 类型表达式
 
+**Lean 已验证** [R13_correct 与 R13_reads](TriAI/E2EA.lean) 　子节点角色 2 表示显式类型注记。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · fileIn · lexical · memberOf · optionAt · rangeAt · requiresFlag · syntaxChild · targetUnit · validTarget
+
+> R13 t decl expr ⇔ ex(scope,R07(t,scope,decl) and lexical(decl,scope,0) and syntaxChild(decl,2,expr))
+
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
 保存继承、实现、别名、泛型上下界、参数和返回类型的原文结构。目标类型仍需按作用域绑定。
@@ -1016,6 +1170,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel15"></a>
 
 #### 可重算 · 公式与代价　R15　类型 → 直接子类型或实现 → 类型
+
+**Lean 已验证** [R15_correct 与 R15_reads](TriAI/E2EA.lean) 　取显式基类头绑定与泛型实参。合法性片段为类型且非封闭。
+
+充分输入表（另需相同活动域）　baseClause · buildPath · byteSize · callArity · completeScope · expects · exported · fileIn · formalArity · headToken · lexical · memberOf · optionAt · parameterType · rangeAt · requiresFlag · scopeFile · scopeLink · sealedType · spelling · targetUnit · typeArgs · typeDecl · validTarget
+
+> R15 t owner parent subst ⇔ ex(expr,ref,baseClause(owner,expr) and headToken(expr,ref) and R10(t,ref,parent) and typeArgs(expr,subst) and typeDecl(parent) and not sealedType(parent))
 
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
@@ -1041,6 +1201,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可重算 · 公式与代价　R16　成员访问 → 类型替换 → 成员类型
 
+**Lean 已验证** [R16_correct 与 R16_reads](TriAI/E2EB.lean) 　直接成员与单层类型参数代换。解析接收者、声明及参数位置，不假设成员结果类型已知。
+
+充分输入表（另需相同活动域）　bodyScope · buildPath · byteSize · callArity · completeScope · expects · exported · fileIn · formalArity · instanceArg · lexical · literalType · memberOf · memberUse · optionAt · parameterType · rangeAt · renderedType · requiresFlag · sameType · scopeFile · scopeLink · spelling · syntaxChild · targetUnit · typeDecl · typeParameter · typeVariable · validTarget
+
+> R16 t access typ ⇔ ex(receiver,owner,decl,n,raw,ref,memberUse(access,receiver,ref) and R17(t,receiver,owner) and R12(t,owner,decl) and R10(t,ref,decl) and R13(t,decl,raw) and renderedType(raw,n) and ((not ex(i,typeParameter(owner,n,i)) and n==typ) or ex(i,typeParameter(owner,n,i) and instanceArg(receiver,i,typ))))
+
 关联的外部字段　[Policy](#fPolicy)
 
 从接收者的实例化环境取得类型形参到实参的映射，再作用于声明类型。不同访问可以绑定同一成员却得到不同结果。
@@ -1060,6 +1226,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel17"></a>
 
 #### 可重算 · 公式与代价　R17　表达式 → 推断类型 → 类型集合
+
+**Lean 已验证** [R17_correct 与 R17_reads](TriAI/E2EB.lean) 　有限类型域中存在满足显式类型、等式与字面量限制的联合赋值。类型变量编号与实体对齐。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · fileIn · lexical · literalType · memberOf · optionAt · rangeAt · renderedType · requiresFlag · sameType · syntaxChild · targetUnit · typeDecl · typeVariable · validTarget
+
+> R17 t expr typ ⇔ typed(t,expr,typ)
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1114,6 +1286,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 文档关联　R57　示例 → 展示用法 → 调用点与值流
 
+**Lean 已验证** [R57_correct 与 R57_reads](TriAI/E2EF.lean) 　以示例上下文中登记的嵌入片段为范围，求可能使用的目标。示例文件须作为独立虚拟输入。
+
+充分输入表（另需相同活动域）　baseClause · bodyScope · buildPath · byteSize · callArity · calleeName · completeRanges · completeScope · concrete · docRange · enclosing · exampleSite · expects · exported · fileIn · formalArity · headToken · lexical · literalType · memberOf · optionAt · parameterType · rangeAt · rangeAtDoc · receiverAt · releaseNo · renderedType · requiresFlag · sameType · scopeFile · scopeLink · sealedType · slotKey · spelling · staticMethod · syntaxChild · targetUnit · tokenRole · typeArgs · typeDecl · typeVariable · validTarget
+
+> R57 snap frag impl ⇔ ex(site,doc,rangeAtDoc(frag,doc) and R55(doc,snap,1) and exampleSite(frag,site) and R18(snap,site,impl))
+
 关联的外部字段　[File](#fFile) [Option](#fOption) [Resolve](#fResolve) [Policy](#fPolicy)
 
 > ExampleUses(f,e) ⇔ ∃c ∈ Snippet(f). e ∈ Targets(c, Context(f))
@@ -1126,6 +1304,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可从 S 按 L 提取　R14　函数体 → 包含 → 调用点
 
+**Lean 已验证** [R14_correct 与 R14_reads](TriAI/E2EA.lean) 　角色 3 表示调用，按最近函数体归属，保留独立调用位置。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · enclosing · fileIn · memberOf · optionAt · rangeAt · requiresFlag · targetUnit · tokenRole · validTarget
+
+> R14 t fn site ⇔ ex(file,R05(t,file) and R04(file,site) and enclosing(site,fn) and tokenRole(site,3))
+
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
 每次调用独立记下接收者、被调表达式、实参顺序、命名参数与调用形式。保留同一函数内的重复调用。
@@ -1135,6 +1319,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel18"></a>
 
 #### 可重算 · 公式与代价　R18　调用点 → 可能派发到 → 实现集合
+
+**Lean 已验证** [R18_correct 与 R18_reads](TriAI/E2EB.lean) 　静态目标直接绑定。动态分派片段按接收者类型与方法槽匹配最近的显式或继承实现，不推测开放世界插件。
+
+充分输入表（另需相同活动域）　baseClause · bodyScope · buildPath · byteSize · callArity · calleeName · completeScope · concrete · enclosing · expects · exported · fileIn · formalArity · headToken · lexical · literalType · memberOf · optionAt · parameterType · rangeAt · receiverAt · renderedType · requiresFlag · sameType · scopeFile · scopeLink · sealedType · slotKey · spelling · staticMethod · syntaxChild · targetUnit · tokenRole · typeArgs · typeDecl · typeVariable · validTarget
+
+> R18 t site impl ⇔ ex(fn,ref,slot,R14(t,fn,site) and calleeName(site,ref) and R10(t,ref,slot) and ((staticMethod(slot) and slot==impl) or ex(receiver,owner,key,receiverAt(site,receiver) and R17(t,receiver,owner) and slotKey(slot,key) and dispatch(t,owner,key,impl))))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1160,6 +1350,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 查询与维护　R19　函数 → 直接或间接调用 → 函数
 
+**Lean 已验证** [R19_correct 与 R19_reads](TriAI/E2EB.lean) 　非空调用闭包，递归可返回自身。仅表示抽象可达。
+
+充分输入表（另需相同活动域）　baseClause · bodyScope · buildPath · byteSize · callArity · calleeName · completeScope · concrete · enclosing · expects · exported · fileIn · formalArity · headToken · lexical · literalType · memberOf · optionAt · parameterType · rangeAt · receiverAt · renderedType · requiresFlag · sameType · scopeFile · scopeLink · sealedType · slotKey · spelling · staticMethod · syntaxChild · targetUnit · tokenRole · typeArgs · typeDecl · typeVariable · validTarget
+
+> R19 t caller callee ⇔ callPath(t,caller,callee)
+
 关联的外部字段　[Policy](#fPolicy)
 
 把调用点按所属函数投影成直接调用图，再按深度求可达路径。保留原调用点用于解释。路径可达无法证明实际执行。
@@ -1169,6 +1365,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel20"></a>
 
 #### 可从 S 按 L 提取　R20　操作 → 具有 → 语法角色
+
+**Lean 已验证** [R20_correct 与 R20_reads](TriAI/E2EB.lean) 　由操作位置和语法角色提取。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · fileIn · memberOf · optionAt · rangeAt · requiresFlag · targetUnit · tokenRole · validTarget
+
+> R20 t op role ⇔ ex(file,R04(file,op) and R05(t,file) and tokenRole(op,role))
 
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
@@ -1180,6 +1382,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可从 S 按 L 提取　R21　调用点 → 携带 → 实参
 
+**Lean 已验证** [R21_correct 与 R21_reads](TriAI/E2EB.lean) 　按调用子节点位置与实参角色恢复次序。
+
+充分输入表（另需相同活动域）　buildPath · byteSize · childAt · enclosing · fileIn · memberOf · optionAt · rangeAt · requiresFlag · syntaxChild · targetUnit · tokenRole · validTarget
+
+> R21 t site i arg ⇔ ex(fn,R14(t,fn,site) and childAt(site,i,arg) and syntaxChild(site,4,arg))
+
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
 保留参数顺序、名称、展开与默认参数声明。形参和返回位置属于被调用声明。跨过程匹配前两侧独立。
@@ -1189,6 +1397,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel22"></a>
 
 #### 可重算 · 公式与代价　R22　操作 → 后继 → 操作
+
+**Lean 已验证** [R22_correct 与 R22_reads](TriAI/E2EB.lean) 　由语句次序、可落下角色、分支、跳转标签及异常处理表构造后继。
+
+充分输入表（另需相同活动域）　adjacentStmt · branchArm · buildPath · byteSize · fallsThrough · fileIn · handler · jumpTo · labelDef · memberOf · optionAt · raises · rangeAt · requiresFlag · targetUnit · tokenRole · validTarget
+
+> R22 t x y ⇔ ex(kind,R20(t,x,kind) and ((fallsThrough(kind) and adjacentStmt(x,y)) or branchArm(x,y) or ex(label,jumpTo(x,label) and labelDef(label,y)) or ex(err,raises(x,err) and handler(x,err,y))))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1210,6 +1424,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可重算 · 公式与代价　R23　条件 → 控制依赖 → 操作
 
+**Lean 已验证** [R23_correct 与 R23_reads](TriAI/E2EB.lean) 　后继被目标后支配，条件自身不被目标严格后支配。假定出口唯一。
+
+充分输入表（另需相同活动域）　adjacentStmt · branchArm · buildPath · byteSize · exitOf · fallsThrough · fileIn · handler · jumpTo · labelDef · memberOf · optionAt · raises · rangeAt · requiresFlag · targetUnit · tokenRole · validTarget
+
+> R23 t cond op ⇔ ex(succ,R22(t,cond,succ) and postDom(t,succ,op) and (cond==op or not postDom(t,cond,op)))
+
 关联的外部字段　[Policy](#fPolicy)
 
 根据控制流和后支配关系求出哪些操作的执行取决于该分支。区分条件控制与值传递。
@@ -1229,6 +1449,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel24"></a>
 
 #### 可重算 · 公式与代价　R24　操作 → 读或写 → 存储位置
+
+**Lean 已验证** [R24_correct 与 R24_reads](TriAI/E2EB.lean) 　按分配点、变量拷贝闭包及字段求可能读写。0 读，1 写。未建模任意堆加载。
+
+充分输入表（另需相同活动域）　allocation · assignVar · buildPath · byteSize · fileIn · memberOf · operand · optionAt · rangeAt · requiresFlag · targetUnit · tokenRole · validTarget
+
+> R24 t op mode obj field ⇔ ex(v,origin,k,R20(t,op,k) and operand(op,mode,v,field) and allocation(origin,obj) and (v==origin or copyPath(t,origin,v)))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1250,6 +1476,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel25"></a>
 
 #### 可重算 · 公式与代价　R25　定义点 → 值可到达 → 使用点
+
+**Lean 已验证** [R25_correct 与 R25_reads](TriAI/E2EB.lean) 　源写入后的第一步不杀自身；后续路径不越过确定覆盖。使用发生在目标覆盖前。
+
+充分输入表（另需相同活动域）　adjacentStmt · allocation · assignVar · branchArm · buildPath · byteSize · fallsThrough · fileIn · handler · jumpTo · labelDef · memberOf · operand · optionAt · raises · rangeAt · requiresFlag · singletonObject · targetUnit · tokenRole · unconditional · validTarget
+
+> R25 t source use obj field ⇔ R24(t,source,1,obj,field) and R24(t,use,0,obj,field) and ex(nextId,R22(t,source,nextId) and (nextId==use or livePath(t,obj,field,nextId,use)))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1276,6 +1508,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可重算 · 公式与代价　R26　实参 → 传入 → 形参
 
+**Lean 已验证** [R26_correct 与 R26_reads](TriAI/E2EB.lean) 　按相同目标与位置连接实参、形参。命名与默认实参需先展开。
+
+充分输入表（另需相同活动域）　baseClause · bodyScope · buildPath · byteSize · callArity · calleeName · childAt · completeScope · concrete · enclosing · expects · exported · fileIn · formalArity · formalAt · headToken · lexical · literalType · memberOf · optionAt · parameterType · rangeAt · receiverAt · renderedType · requiresFlag · sameType · scopeFile · scopeLink · sealedType · slotKey · spelling · staticMethod · syntaxChild · targetUnit · tokenRole · typeArgs · typeDecl · typeVariable · validTarget
+
+> R26 t site arg method param ⇔ ex(i,R18(t,site,method) and R21(t,site,i,arg) and formalAt(method,i,param))
+
 关联的外部字段　[Policy](#fPolicy)
 
 按具体调用点、候选实现、参数映射和隐式接收者关联。返回值连接同一调用点的结果，异常连接匹配的处理出口。
@@ -1295,6 +1533,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel27"></a>
 
 #### 可重算 · 公式与代价　R27　过程输入 → 影响摘要 → 输出或效应
+
+**Lean 已验证** [R27_correct 与 R27_reads](TriAI/E2EC.lean) 　过程输入与输出之间的平衡依赖，允许嵌套、递归与零步。调用和返回按调用点配对。
+
+充分输入表（另需相同活动域）　adjacentStmt · allocation · assignVar · baseClause · bodyScope · branchArm · buildPath · byteSize · callArity · calleeName · childAt · completeScope · concrete · enclosing · exitOf · expects · exported · fallsThrough · fileIn · formalArity · formalAt · handler · headToken · inputOf · jumpTo · labelDef · lexical · literalType · memberOf · operand · operandAt · optionAt · outputOf · parameterType · pureRole · raises · rangeAt · receiverAt · renderedType · requiresFlag · returnSlot · sameType · scopeFile · scopeLink · sealedType · singletonObject · slotKey · spelling · staticMethod · syntaxChild · targetUnit · tokenRole · typeArgs · typeDecl · typeVariable · unconditional · validTarget
+
+> R27 t fn x y ⇔ inputOf(fn,x) and outputOf(fn,y) and balanced(t,x,y)
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1320,6 +1564,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel28"></a>
 
 #### 查询与维护　R28　值或语句 → 前向或后向切片
+
+**Lean 已验证** [R28_correct 与 R28_reads](TriAI/E2EC.lean) 　正反同栈切片。只允许平衡路径，不含任意未返回前缀。
+
+充分输入表（另需相同活动域）　adjacentStmt · allocation · assignVar · baseClause · bodyScope · branchArm · buildPath · byteSize · callArity · calleeName · childAt · completeScope · concrete · enclosing · exitOf · expects · exported · fallsThrough · fileIn · formalArity · formalAt · handler · headToken · jumpTo · labelDef · lexical · literalType · memberOf · operand · operandAt · optionAt · outputOf · parameterType · pureRole · raises · rangeAt · receiverAt · renderedType · requiresFlag · returnSlot · sameType · scopeFile · scopeLink · sealedType · singletonObject · slotKey · spelling · staticMethod · syntaxChild · targetUnit · tokenRole · typeArgs · typeDecl · typeVariable · unconditional · validTarget
+
+> R28 t direction x y ⇔ (direction==0 and balanced(t,x,y)) or (direction==1 and balanced(t,y,x))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1356,6 +1606,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 文档关联　R58　领域概念 → 对应 → 代码或协议实体
 
+**Lean 已验证** [R58_correct 与 R58_reads](TriAI/E2EF.lean) 　只返回有效且未遭明确反对的概念映射。相似度不构成证明。
+
+充分输入表（另需相同活动域）　asOf · envelope · mappingRecord
+
+> R58 snap concept obj ⇔ ex(ev,valid,known,asOf(snap,valid,known) and visibleAt(ev,valid,known) and mappingRecord(ev,concept,obj,1) and not ex(denial,visibleAt(denial,valid,known) and mappingRecord(denial,concept,obj,0)))
+
 关联的外部字段　[File](#fFile) [Statement](#fStatement) [Span](#fSpan) [FieldMap](#fFieldMap)
 
 > Candidates(k) = Lex(k) ∪ Semantic(k) ∪ Neighbours(k)<br>
@@ -1369,6 +1625,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 来源投影 · S D　R29　端点 → 声明使用 → 操作或资源
 
+**Lean 已验证** [R29_correct 与 R29_reads](TriAI/E2EC.lean) 　从端点标注提取生产或消费角色。
+
+充分输入表（另需相同活动域）　annotation · protocolTag
+
+> R29 endpoint op role ⇔ ex(attr,annotation(endpoint,attr) and protocolTag(attr,op,role))
+
 关联的外部字段　[File](#fFile) [Deploy](#fDeploy) [Route](#fRoute) [Resource](#fResource)
 
 保存提供方和消费方角色、命名空间、方向、路由、协议版本及配置来源。区分端点声明、部署绑定与运行实例。
@@ -1379,6 +1641,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 来源投影 · S C　R30　协议 → 定义 → 字段
 
+**Lean 已验证** [R30_correct 与 R30_reads](TriAI/E2EC.lean) 　按协议记录与字段槽保留稳定字段号。
+
+充分输入表（另需相同活动域）　fieldSlot · recordBody
+
+> R30 proto field number ⇔ ex(group,recordBody(proto,group) and fieldSlot(group,number,field))
+
 关联的外部字段　[File](#fFile)
 
 保存稳定字段号或路径、编码、单位、可选性、默认值和兼容规则。内存协议另记布局、偏移、长度、字节序与对齐。
@@ -1388,6 +1656,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 <a id="rel31"></a>
 
 #### 可重算 · 公式与代价　R31　外部声明 → 候选链接 → 导出实现
+
+**Lean 已验证** [R31_correct 与 R31_reads](TriAI/E2EC.lean) 　符号、装载产物、约定、参数和返回布局全部相符，且可定位到实现。缺调试映射时不确认源码目标。
+
+充分输入表（另需相同活动域）　debugOrigin · exportSig · foreignSig · loaded
+
+> R31 instId decl impl ⇔ ex(lib,symbol,abi,layout,ret,foreignSig(decl,symbol,abi,layout,ret) and loaded(instId,decl,lib) and exportSig(lib,symbol,abi,layout,ret) and debugOrigin(lib,symbol,impl))
 
 关联的外部字段　[Load](#fLoad) [Export](#fExport) [Origin](#fOrigin)
 
@@ -1409,6 +1683,12 @@ Q 包含图中八类问题的所有合法实例。调用观测允许按运行、
 
 #### 可重算 · 公式与代价　R32　调用或处理器 → 对应 → 协议操作
 
+**Lean 已验证** [R32_correct 与 R32_reads](TriAI/E2EC.lean) 　在归一化服务名、方法、路由、版本上做完整匹配。
+
+充分输入表（另需相同活动域）　annotation · descriptor · endpointSpec · protocolTag
+
+> R32 endpoint op role ⇔ R29(endpoint,op,role) and ex(service,verb,path,version,descriptor(op,service,verb,path,version) and endpointSpec(endpoint,service,verb,path,version))
+
 关联的外部字段　[Route](#fRoute) [Deploy](#fDeploy)
 
 RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关联。请求参数、响应字段和错误分支分别映射。
@@ -1428,6 +1708,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel33"></a>
 
 #### 可重算 · 公式与代价　R33　发送端 → 可能到达 → 接收端
+
+**Lean 已验证** [R33_correct 与 R33_reads](TriAI/E2EC.lean) 　同一部署和环境赋值作可满足性见证。资源分支要求同世代、非空半开区间重叠。候选不能当成执行。
+
+充分输入表（另需相同活动域）　accepts · annotation · descriptor · emits · endpointSpec · gateValue · inDeployment · protocolTag · readRegion · regionOwner · route · writeRegion
+
+> R33 sender receiver ctx ⇔ ex(op,deploy,gate,R32(sender,op,0) and R32(receiver,op,1) and emits(sender,ctx) and inDeployment(ctx,deploy) and route(deploy,op,sender,receiver,gate) and gateValue(gate,ctx,1) and accepts(receiver,ctx)) or ex(obj,gen,l,h,p,q,ex(deploy,inDeployment(ctx,deploy)) and writeRegion(sender,obj,gen,l,h,ctx) and regionOwner(ctx,obj,gen) and readRegion(receiver,obj,gen,p,q,ctx) and l<h and p<q and l<q and p<h)
 
 关联的外部字段　[Route](#fRoute) [Deploy](#fDeploy) [Resource](#fResource)
 
@@ -1449,11 +1735,27 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 查询与维护　R35　字段变化 → 潜在消费者集合
 
+**Lean 已验证** [R35_correct 与 R35_reads](TriAI/E2EC.lean) 　按可能连接、实际配置字段映射与读点寻找潜在消费方。
+
+充分输入表（另需相同活动域）　accepts · annotation · descriptor · emits · endpointSpec · fieldMapping · fieldSlot · gateValue · inDeployment · protocolTag · readRegion · readsField · recordBody · regionOwner · route · sendsField · writeRegion
+
+> R35 field receiver ⇔ ex(sender,ctx,proto,num,target,R30(proto,field,num) and R33(sender,receiver,ctx) and sendsField(sender,proto,field) and fieldMapping(sender,receiver,field,target) and readsField(receiver,target))
+
 关联的外部字段　[FieldMap](#fFieldMap) [Route](#fRoute) [Resource](#fResource)
 
 从变化字段反向匹配读点及处理器，再沿值流展开。实际消费路径还需同一运行内连续的因果证据。
 
 由字段映射、端点可达与读点联结。对协议变更频繁的服务可建反查索引。
+
+<a id="rel73"></a>
+
+#### R73　领域概念映射冲突
+
+**Lean 已验证** [R73_correct 与 R73_reads](TriAI/E2EG.lean) 　概念映射冲突，正反裁定同时可见。不能将矛盾简化为没有映射。
+
+充分输入表（另需相同活动域）　asOf · envelope · mappingRecord
+
+> R73 snap concept obj ⇔ ex(ev1,ev2,v,k,asOf(snap,v,k) and visibleAt(ev1,v,k) and visibleAt(ev2,v,k) and mappingRecord(ev1,concept,obj,1) and mappingRecord(ev2,concept,obj,0))
 
 <a id="q5"></a>
 
@@ -1483,6 +1785,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 文档关联　R59　行为主张 → 对照 → 运行证据
 
+**Lean 已验证** [R59_correct 与 R59_reads](TriAI/E2EF.lean) 　对齐构建与观测对象，匹配原子效应主张。一次见证不证明全称性质。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · eventRow · expectsEffect · instanceBuild · observation · parentInput · scopeOf · snapshotBuild · statement
+
+> R59 snap claim eventId ⇔ R43(snap,claim) and ex(obj,effect,inst,build,R34(eventId,0,inst) and instanceBuild(inst,build) and snapshotBuild(snap,build) and expectsEffect(claim,obj,effect) and R40(eventId,obj,effect))
+
 关联的外部字段　[Statement](#fStatement) [Event](#fEvent) [Cause](#fCause) [Effect](#fEffect) [Coverage](#fCoverage)
 
 > Witness(a) = { e | InScope(e,a) ∧ Observed(e) ∧ Matches(e,a) }
@@ -1495,6 +1803,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · T H　R34　事件 → 观测到 → 实例或事件
 
+**Lean 已验证** [R34_correct 与 R34_reads](TriAI/E2EC.lean) 　事件投影到实例或同运行的直接父事件，联合组与角色留在原记录。单条边不代表完整因果链。
+
+充分输入表（另需相同活动域）　eventRow · parentInput
+
+> R34 eventId kind target ⇔ ex(runId,attempt,inst,stage,eventRow(runId,eventId,attempt,inst,stage) and ((kind==0 and target==inst) or (kind==1 and ex(group,role,attempt2,i,s,parentInput(eventId,group,role,target) and eventRow(runId,target,attempt2,i,s)))))
+
 关联的外部字段　[Event](#fEvent) [Cause](#fCause)
 
 带有可靠关联记录时保存构建、运行、尝试号、对象世代、消息标识与输入角色。多输入聚合保留同一组父事件。
@@ -1505,11 +1819,57 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · T B H　R40　运行事件 → 实际目标或效应
 
+**Lean 已验证** [R40_correct 与 R40_reads](TriAI/E2EC.lean) 　事件与实例一致才关联观测效应。
+
+充分输入表（另需相同活动域）　eventRow · observation · parentInput
+
+> R40 eventId obj effect ⇔ ex(inst,value,R34(eventId,0,inst) and observation(eventId,inst,obj,effect,value))
+
 关联的外部字段　[Event](#fEvent) [Effect](#fEffect)
 
 保存可定位到构建与调用点的事件、父事件和采样范围。未被采样的路径保持未知。
 
 在库内保存可查询的事实与来源锚点，重用已入库的内容对象，关联时带回版本与适用条件。
+
+<a id="rel65"></a>
+
+#### R65　未观测与可证未发生
+
+**Lean 已验证** [R65_correct 与 R65_reads](TriAI/E2EG.lean) 　缺失与否定。固定运行、范围和事件类别，命中为 1，完全覆盖且空为 0，漏采且空为 2。
+
+充分输入表（另需相同活动域）　captured · coveredInstance · eventKey · eventRow · fullCapture
+
+> R65 snap runId scope key state ⇔ ex(inst,attempt,stage,eventId,coveredInstance(scope,inst) and eventRow(runId,eventId,attempt,inst,stage) and eventKey(eventId,key) and captured(snap,eventId) and state==1) or (not ex(inst,attempt,stage,eventId,coveredInstance(scope,inst) and eventRow(runId,eventId,attempt,inst,stage) and eventKey(eventId,key) and captured(snap,eventId)) and ((state==0 and fullCapture(snap,runId,scope,key)) or (state==2 and not fullCapture(snap,runId,scope,key))))
+
+<a id="rel66"></a>
+
+#### R66　联合父组完整性
+
+**Lean 已验证** [R66_correct 与 R66_reads](TriAI/E2EG.lean) 　多输入因果组。组非空、已封闭且每个父事件均有同运行关联，才把整组作为联合证据。
+
+充分输入表（另需相同活动域）　closedGroup · eventRow · parentInput
+
+> R66 eventId group ⇔ ex(parent,role,parentInput(eventId,group,role,parent)) and closedGroup(eventId,group) and not ex(p,r,parentInput(eventId,group,r,p) and not R34(eventId,1,p))
+
+<a id="rel81"></a>
+
+#### R81　发送到写入的观测链
+
+**Lean 已验证** [R81_correct 与 R81_reads](TriAI/E2EH.lean) 　观测到的发送、消费、写入证据链。每跳可复核，不声称反事实因果或唯一来源。
+
+充分输入表（另需相同活动域）　closedGroup · correlation · eventRow · observation · parentInput
+
+> R81 runId send writeId obj ⇔ causalPath(runId,send,writeId) and ex(i,j,a,b,eventRow(runId,send,a,i,0) and eventRow(runId,writeId,b,j,2) and R40(writeId,obj,1))
+
+<a id="rel82"></a>
+
+#### R82　观察到端点但证据链缺失
+
+**Lean 已验证** [R82_correct 与 R82_reads](TriAI/E2EH.lean) 　发送与写入都存在但链条尚未证实。与 R81 互斥。
+
+充分输入表（另需相同活动域）　closedGroup · correlation · eventRow · observation · parentInput
+
+> R82 runId send writeId obj ⇔ ex(a,b,i,j,eventRow(runId,send,a,i,0) and eventRow(runId,writeId,b,j,2) and R40(writeId,obj,1) and not R81(runId,send,writeId,obj))
 
 <a id="q6"></a>
 
@@ -1540,6 +1900,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 文档关联　R60　片段 → 规定或约束 → 接口与需求
 
+**Lean 已验证** [R60_correct 与 R60_reads](TriAI/E2EF.lean) 　连接适用文档、原文范围、规范性和条款主体。
+
+充分输入表（另需相同活动域）　clauseSpan · completeRanges · contractRow · docRange · normative · rangeAtDoc · releaseNo · subjectOf
+
+> R60 snap frag obj clause ⇔ ex(doc,role,rangeAtDoc(frag,doc) and R55(doc,snap,1) and clauseSpan(clause,frag) and normative(clause) and R37(clause,obj,role))
+
 关联的外部字段　[File](#fFile) [Clause](#fClause) [Statement](#fStatement) [Check](#fCheck) [Counter](#fCounter)
 
 > Applies(a,e,s) ∧ Spec(a,e) ⇒ Obligation(e,s,a)
@@ -1554,6 +1920,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · S C　R36　注释或注解 → 描述 → 声明
 
+**Lean 已验证** [R36_correct 与 R36_reads](TriAI/E2EC.lean) 　注释与注解按语言给出的附着位置关联。
+
+充分输入表（另需相同活动域）　annotates · rangeAtDoc
+
+> R36 frag decl ⇔ ex(doc,kind,rangeAtDoc(frag,doc) and annotates(frag,decl,kind) and (kind==0 or kind==1))
+
 关联的外部字段　[File](#fFile) [Span](#fSpan)
 
 保留原文、作者或生成来源、语言、作用范围与位置。文档存在只能证明曾有该声明，无法证明实现满足它。
@@ -1564,6 +1936,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · S C　R37　显式契约 → 约束 → 参数、结果或效应
 
+**Lean 已验证** [R37_correct 与 R37_reads](TriAI/E2EC.lean) 　从显式规范条款投影被约束对象和角色。
+
+充分输入表（另需相同活动域）　contractRow · subjectOf
+
+> R37 clause obj role ⇔ ex(doc,formula,contractRow(doc,clause,role,formula) and subjectOf(clause,obj))
+
 关联的外部字段　[Clause](#fClause) [File](#fFile)
 
 保存量词、前置条件、正常与异常后置条件、空值、顺序和副作用。可执行断言与非形式化文字分开。
@@ -1573,6 +1951,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel38"></a>
 
 #### 可重算 · 公式与代价　R38　自然语言 → 候选契约
+
+**Lean 已验证** [R38_correct 与 R38_reads](TriAI/E2EC.lean) 　从可追到原文的已发布候选恢复非形式条款，不把模型提议当作契约证明。
+
+充分输入表（另需相同活动域）　annotates · candidateItem · published · rangeAtDoc · rejected · taskInput
+
+> R38 frag decl clause ⇔ R36(frag,decl) and ex(task,item,releaseId,taskInput(task,frag) and candidateItem(task,item,clause) and published(releaseId,item) and not rejected(releaseId,item))
 
 关联的外部字段　[File](#fFile) [Policy](#fPolicy)
 
@@ -1594,6 +1978,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · W H　R39　验证结果 → 检查 → 条款
 
+**Lean 已验证** [R39_correct 与 R39_reads](TriAI/E2EC.lean) 　从验证报告提取具体条款及判定，保留输入域。
+
+充分输入表（另需相同活动域）　verification
+
+> R39 report clause verdict ⇔ ex(build,method,domain,verification(report,build,clause,method,domain,verdict))
+
 关联的外部字段　[Check](#fCheck) [Counter](#fCounter)
 
 记录输入、覆盖范围、验证方式、环境、构建、通过或失败及反例。一次测试通过只支持对应输入，适用反例可反驳全称断言。
@@ -1604,11 +1994,27 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 查询与维护　R41　契约变化 → 兼容性判断
 
+**Lean 已验证** [R41_correct 与 R41_reads](TriAI/E2EC.lean) 　完整有限输入输出真值域上检查旧前提下新保证是否蕴含旧保证。未封闭域不报告通过。
+
+充分输入表（另需相同活动域）　completeDomain · postCase · preCase
+
+> R41 old new ⇔ completeDomain(old,new) and not ex(x,preCase(old,x) and (not preCase(new,x) or ex(y,postCase(new,x,y) and not postCase(old,x,y))))
+
 关联的外部字段　[Clause](#fClause) [Policy](#fPolicy)
 
 分别比较调用前提是否变强、返回保证是否减弱、异常和副作用是否扩大。再检查消费者是否依赖变化条款。无法比较的条件标为待确认。
 
 比较可判定片段的逻辑蕴含。缓存需包含条款版本、对应关系和求解边界。
+
+<a id="rel72"></a>
+
+#### R72　返回契约反例输入
+
+**Lean 已验证** [R72_correct 与 R72_reads](TriAI/E2EG.lean) 　明确返回契约反例输入。区分输入域收紧和返回保证变弱。
+
+充分输入表（另需相同活动域）　postCase · preCase
+
+> R72 old new x ⇔ preCase(old,x) and (not preCase(new,x) or ex(y,postCase(new,x,y) and not postCase(old,x,y)))
 
 <a id="q7"></a>
 
@@ -1670,6 +2076,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 文档关联　R61　片段 → 分类并表达 → 概念、主张与决策
 
+**Lean 已验证** [R61_correct 与 R61_reads](TriAI/E2EF.lean) 　仅投影本次发布清单中的提议。保留未否决的分类，不把它当成已采信的依据。
+
+充分输入表（另需相同活动域）　candidateItem · category · completeRanges · docRange · published · rangeAtDoc · rejected · releaseNo · tagAt · taskInput
+
+> R61 snap frag label claim ⇔ ex(task,item,doc,rangeAtDoc(frag,doc) and R55(doc,snap,1) and taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and tagAt(item,label) and category(snap,label) and not rejected(snap,item))
+
 关联的外部字段　[File](#fFile) [Span](#fSpan) [Policy](#fPolicy) [Statement](#fStatement) [Envelope](#fEnvelope)
 
 > Labels(f) ⊆ Taxonomy　　Extract(f) = { (主体, 谓词, 客体, 限定, 证据范围) }
@@ -1683,6 +2095,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel62"></a>
 
 #### 文档关联　R62　理由 → 解释 → 决策 → 作用于 → 实体
+
+**Lean 已验证** [R62_correct 与 R62_reads](TriAI/E2EF.lean) 　只有可定位到同一版本与方案且无反对证据的明确理由可进入答案。单靠模型推断无法满足。
+
+充分输入表（另需相同活动域）　adopted · asOf · completeRanges · decisionObject · directQuote · docRange · enabledIn · envelope · quotedAt · rangeAtDoc · reasonStatement · releaseNo · scopeOf · statement
+
+> R62 snap obj decision choice reason frag ⇔ ex(ev,R80(snap,obj,decision,choice,reason,frag,ev))
 
 关联的外部字段　[Statement](#fStatement) [Span](#fSpan) [File](#fFile) [Envelope](#fEnvelope)
 
@@ -1698,6 +2116,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · C W T H　R42　证据 → 支持或反驳 → 断言
 
+**Lean 已验证** [R42_correct 与 R42_reads](TriAI/E2ED.lean) 　从原始陈述取正反极性，限定在当时可见的来源。
+
+充分输入表（另需相同活动域）　asOf · envelope · statement
+
+> R42 snap ev claim sign ⇔ ex(valid,known,asOf(snap,valid,known) and visibleAt(ev,valid,known) and statement(ev,claim,sign) and (sign==0 or sign==1))
+
 关联的外部字段　[Statement](#fStatement) [Check](#fCheck) [Envelope](#fEnvelope) [Coverage](#fCoverage)
 
 保留原始来源、位置、版本、方向、来源锚点与覆盖边界。这里直接保存的是来源给出的陈述或观测，自动推导的支持关系归入缓存。
@@ -1708,6 +2132,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 来源投影 · V H　R43　断言 → 适用 → 快照和条件
 
+**Lean 已验证** [R43_correct 与 R43_reads](TriAI/E2ED.lean) 　要求存在适用证据。适用域与证据绑定，不从另一条记录借用条件。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · scopeOf · statement
+
+> R43 snap claim ⇔ ex(ev,sign,ctx,R42(snap,ev,claim,sign) and scopeOf(ev,ctx) and enabledIn(snap,ctx))
+
 关联的外部字段　[Envelope](#fEnvelope)
 
 由主体、谓词、客体及限定条件识别语义内容。适用记录单独连接快照、部署或运行。基础断言随来源保存，派生断言的适用记录可以重建。
@@ -1717,6 +2147,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel45"></a>
 
 #### 可重算 · 公式与代价　R45　规则应用 → 组合前提 → 结论
+
+**Lean 已验证** [R45_correct 与 R45_reads](TriAI/E2ED.lean) 　规则头及全部前提同时成立。只允许有限正向地面规则，空体为事实。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · premise · ruleHead · scopeOf · statement
+
+> R45 snap rule claim ⇔ ruleHead(snap,rule,claim) and not ex(atom,premise(snap,rule,atom) and not proved(snap,atom))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1743,6 +2179,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 可重算 · 公式与代价　R46　断言 → 当前证据状态
 
+**Lean 已验证** [R46_correct 与 R46_reads](TriAI/E2ED.lean) 　正向取 1、反向取 2，两位分离，0 为空缺，3 为冲突。这里只统计直接证据。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · scopeOf · statement
+
+> R46 snap claim state ⇔ ((state==0 or state==2) and not supports(snap,claim,1) or (state==1 or state==3) and supports(snap,claim,1)) and ((state==0 or state==1) and not supports(snap,claim,0) or (state==2 or state==3) and supports(snap,claim,0))
+
 关联的外部字段　[Statement](#fStatement) [Envelope](#fEnvelope) [Coverage](#fCoverage)
 
 同一适用范围内分别判断是否存在支持与反驳，得到仅支持、仅反驳、冲突或未知。重复转述通过共同来源去重。
@@ -1764,11 +2206,107 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 查询与维护　R47　结论 → 可复核解释
 
+**Lean 已验证** [R47_correct 与 R47_reads](TriAI/E2ED.lean) 　判断有无可复核的正向推导，并可用 Horn.explain 输出检查通过的规则轨迹。未承诺最短解释。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · premise · ruleHead · scopeOf · statement
+
+> R47 snap claim ⇔ certificate(snap,claim)
+
 关联的外部字段　[Envelope](#fEnvelope) [Span](#fSpan) [Coverage](#fCoverage)
 
 按问题展开必要的证明、反例与缺口。递归引用回到已访问节点时停止展开，必须能追到外部依据。
 
 从规则应用与来源重建。只有要求还原原始求值日志时才需要独立留档。
+
+<a id="rel67"></a>
+
+#### R67　备选方案的反对依据
+
+**Lean 已验证** [R67_correct 与 R67_reads](TriAI/E2EG.lean) 　弃选理由。保留被反对的具体选项与依据，不从反对意见推出最终否决。
+
+充分输入表（另需相同活动域）　arguesAgainst · asOf · considered · enabledIn · envelope · scopeOf · statement
+
+> R67 snap decision alternative reason ⇔ ex(ev,v,k,asOf(snap,v,k) and visibleAt(ev,v,k) and considered(decision,alternative) and arguesAgainst(ev,reason,decision,alternative) and R43(snap,decision))
+
+<a id="rel68"></a>
+
+#### R68　已否决的提议
+
+**Lean 已验证** [R68_correct 与 R68_reads](TriAI/E2EG.lean) 　否决追踪。保留被排除项的来源，区分无提议和有提议但遭否决。
+
+充分输入表（另需相同活动域）　candidateItem · published · rejected · taskInput
+
+> R68 snap item claim ⇔ ex(task,frag,taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item))
+
+<a id="rel69"></a>
+
+#### R69　同一主张的候选全部排除
+
+**Lean 已验证** [R69_correct 与 R69_reads](TriAI/E2EG.lean) 　确认已排除全部同目标候选，其他未否决提议可独立保留。
+
+充分输入表（另需相同活动域）　candidateItem · category · completeRanges · docRange · published · rangeAtDoc · rejected · releaseNo · tagAt · taskInput
+
+> R69 snap frag claim ⇔ ex(task,item,doc,rangeAtDoc(frag,doc) and R55(doc,snap,1) and taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item)) and not ex(label,R61(snap,frag,label,claim))
+
+<a id="rel74"></a>
+
+#### R74　假设失效与决策复议
+
+**Lean 已验证** [R74_correct 与 R74_reads](TriAI/E2EG.lean) 　当前假设已被反驳时复议历史决策。保留当时的理由。
+
+充分输入表（另需相同活动域）　adopted · asOf · completeRanges · decisionObject · dependsOn · directQuote · docRange · enabledIn · envelope · quotedAt · rangeAtDoc · reasonStatement · releaseNo · scopeOf · statement
+
+> R74 snap frag decision obj ⇔ ex(reason,choice,R62(snap,obj,decision,choice,reason,frag) and ex(assumption,dependsOn(decision,assumption) and R46(snap,assumption,2)))
+
+<a id="rel76"></a>
+
+#### R76　发布任务状态
+
+**Lean 已验证** [R76_correct 与 R76_reads](TriAI/E2EG.lean) 　任务状态区分待处理、完成为空、失败、完成有结果。上游互斥性需按清单检查。
+
+充分输入表（另需相同活动域）　candidateItem · failedTask · finished · pending · published
+
+> R76 snap task state ⇔ (state==0 and pending(snap,task)) or (state==1 and finished(snap,task) and not ex(item,claim,candidateItem(task,item,claim) and published(snap,item))) or (state==2 and failedTask(snap,task)) or (state==3 and finished(snap,task) and ex(item,claim,candidateItem(task,item,claim) and published(snap,item)))
+
+<a id="rel77"></a>
+
+#### R77　清单状态矛盾
+
+**Lean 已验证** [R77_correct 与 R77_reads](TriAI/E2EG.lean) 　直接检查同一清单是否为同一任务发布了冲突状态。
+
+充分输入表（另需相同活动域）　candidateItem · failedTask · finished · pending · published
+
+> R77 snap task ⇔ ex(x,y,R76(snap,task,x) and R76(snap,task,y) and not x==y)
+
+<a id="rel78"></a>
+
+#### R78　推导支持与反证并存
+
+**Lean 已验证** [R78_correct 与 R78_reads](TriAI/E2EG.lean) 　直接支持或可证明支持与明确反证并存，分别保留来源。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · premise · ruleHead · scopeOf · statement
+
+> R78 snap claim ⇔ R46(snap,claim,3) or (R46(snap,claim,2) and R47(snap,claim))
+
+<a id="rel79"></a>
+
+#### R79　版本化的理由证据
+
+**Lean 已验证** [R79_correct 与 R79_reads](TriAI/E2EF.lean) 　对指定决策选项给出当前版本的理由证据。0 未知、1 支持、2 否定、3 冲突。跨版本的反对记录不会污染本版本。
+
+充分输入表（另需相同活动域）　asOf · enabledIn · envelope · reasonStatement · scopeOf
+
+> R79 snap decision choice reason state ⇔ ((state==1 or state==3) and ex(ev,reasonAttestation(snap,decision,choice,reason,ev,1)) or (state==0 or state==2) and not ex(ev,reasonAttestation(snap,decision,choice,reason,ev,1))) and ((state==2 or state==3) and ex(ev,reasonAttestation(snap,decision,choice,reason,ev,0)) or (state==0 or state==1) and not ex(ev,reasonAttestation(snap,decision,choice,reason,ev,0)))
+
+<a id="rel80"></a>
+
+#### R80　为什么当前版本采用这个方案
+
+**Lean 已验证** [R80_correct 与 R80_reads](TriAI/E2EF.lean) 　直接核查证据标识、原句、方案、决定及适用版本，作者陈述可以独立于 Agent 出现。
+
+充分输入表（另需相同活动域）　adopted · asOf · completeRanges · decisionObject · directQuote · docRange · enabledIn · envelope · quotedAt · rangeAtDoc · reasonStatement · releaseNo · scopeOf · statement
+
+> R80 snap obj decision choice reason frag ev ⇔ ex(doc,rangeAtDoc(frag,doc) and R55(doc,snap,1)) and decisionObject(decision,obj) and adopted(decision,choice) and R46(snap,decision,1) and directQuote(frag,reason) and R79(snap,decision,choice,reason,1) and reasonAttestation(snap,decision,choice,reason,ev,1) and quotedAt(ev,frag)
 
 <a id="q8"></a>
 
@@ -1799,6 +2337,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 文档关联　R63　新规范或决策 → 取代 → 旧版本
 
+**Lean 已验证** [R63_correct 与 R63_reads](TriAI/E2EF.lean) 　检查明确替代记录及新规范适用域。较新时间本身不产生替代关系。
+
+充分输入表（另需相同活动域）　asOf · completeRanges · docRange · envelope · releaseNo · replacement
+
+> R63 snap newer older ⇔ ex(ev,valid,known,asOf(snap,valid,known) and visibleAt(ev,valid,known) and replacement(ev,newer,older) and R55(newer,snap,1) and not newer==older)
+
 关联的外部字段　[Statement](#fStatement) [Lineage](#fLineage) [Envelope](#fEnvelope)
 
 > Supersedes(n,o) ⇐ ExplicitReplacement(n,o) ∧ ValidScope(n,o)
@@ -1812,6 +2356,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel64"></a>
 
 #### 文档关联　R64　代码或文档差异 → 复核 → 关联主张
+
+**Lean 已验证** [R64_correct 与 R64_reads](TriAI/E2EF.lean) 　对比两侧的文档主张，检查读取、范围、片段与证据变化。所有审阅对象需登记跟踪查询。
+
+充分输入表（另需相同活动域）　asOf · attributeAt · baseline · candidateItem · category · completeRanges · docRange · enabledIn · envelope · manifestAt · probe · proposed · published · queryStep · rangeAtDoc · rangeKey · rejected · releaseNo · scopeOf · statement · tagAt · taskInput · tracks
+
+> R64 change frag claim ⇔ ex(old,new,query,label,R48(change,old,new) and (R61(old,frag,label,claim) or R61(new,frag,label,claim)) and tracks(query,frag) and (R52(change,query) or diffKey(change,frag) or ex(kind,R51(change,claim,kind))))
 
 关联的外部字段　[File](#fFile) [Statement](#fStatement) [Coverage](#fCoverage) [Policy](#fPolicy)
 
@@ -1827,6 +2377,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 查询与维护　R48　变更集 → 比较 → 两份清单
 
+**Lean 已验证** [R48_correct 与 R48_reads](TriAI/E2ED.lean) 　用指定基线和目标清单解析比较对，合并时不猜测父版本。
+
+充分输入表（另需相同活动域）　baseline · manifestAt · proposed
+
+> R48 change old new ⇔ ex(x,y,baseline(change,old) and proposed(change,new) and manifestAt(old,x) and manifestAt(new,y))
+
 关联的外部字段　[Select](#fSelect) [Build](#fBuild) [Build](#fBuild)
 
 固定基线和目标。除了文本，还比较依赖锁、生成输入、部署、外部证据与规则。合并时明确比较的父版本。
@@ -1836,6 +2392,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel49"></a>
 
 #### 来源投影 · C H　R49　人工裁定 → 确认或否决 → 延续关系
+
+**Lean 已验证** [R49_correct 与 R49_reads](TriAI/E2ED.lean) 　人工映射按版本对、记录及证据方向筛选。
+
+充分输入表（另需相同活动域）　asOf · baseline · envelope · judgement · manifestAt · proposed
+
+> R49 change leftId rightId sign ⇔ ex(old,new,ev,valid,known,R48(change,old,new) and asOf(new,valid,known) and visibleAt(ev,valid,known) and judgement(ev,old,leftId,new,rightId,sign))
 
 关联的外部字段　[Lineage](#fLineage)
 
@@ -1847,6 +2409,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 可重算 · 公式与代价　R50　旧声明 → 可能延续为 → 新声明
 
+**Lean 已验证** [R50_correct 与 R50_reads](TriAI/E2EE.lean) 　整数加权的三项相等特征，仅作候选。确认演化身份仍需裁定。
+
+充分输入表（另需相同活动域）　baseline · declKind · feature · manifestAt · proposed · weights
+
+> R50 change leftId rightId ⇔ ex(old,new,k,w1,w2,w3,threshold,a,b,c,R48(change,old,new) and declKind(old,leftId,k) and declKind(new,rightId,k) and weights(change,w1,w2,w3,threshold) and partValue(leftId,rightId,0,a) and partValue(leftId,rightId,1,b) and partValue(leftId,rightId,2,c) and threshold<=w1*a+w2*b+w3*c)
+
 关联的外部字段　[Policy](#fPolicy) [File](#fFile)
 
 联合声明结构、上下文、调用者及移动信息建立候选。对匹配不确定的对象先撤回旧关系并新增新关系，保持两份历史。
@@ -1856,9 +2424,9 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 > Pairs = { (x,y) ∈ Old × New ∣ Comparable(x,y) ∧ Score(x,y) ≥ τ }<br>
 > Score = w₁·SigSim + w₂·BodySim + w₃·ContextSim
 
-根据版本对定位旧新声明，以可比较的角色缩小候选，再分别计算签名、归一化结构与周边上下文的相似度。权重非负且和为 1，三种分数均在 0 到 1 之间。允许多对多，保留各项分值而非只取最高项。
+根据版本对定位旧新声明，以可比较的角色缩小候选，再分别计算签名、声明体与作用域的相等分值。v1 固定三个权重均为 1。签名原文、声明体原文和限定作用域序列逐项比较，有共同值记 1，否则记 0。允许多对多，保留各项分值而非只取最高项。
 
-**还需要什么** 这是可检验的候选定义，权重、阈值和归一化方式尚未标定。相同代码既可能是移动也可能是复制，不能由得分证明历史身份。R49 是独立裁定。
+**还需要什么** 同类声明至少两项一致才进入候选。相同代码既可能是移动也可能是复制，不能由得分证明历史身份。R49 是独立裁定。
 
 **缓存取舍** 对同一版本对，演化追踪和接口比较可复用候选。跨提交改名或复制会改变匹配范围。仅一次比较时可只留结构特征，避免保存全部对象对。
 
@@ -1867,6 +2435,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel51"></a>
 
 #### 可重算 · 公式与代价　R51　变更集 → 新增、撤回或改变 → 断言
+
+**Lean 已验证** [R51_correct 与 R51_reads](TriAI/E2EE.lean) 　按稳定断言键比较撤回、新增与证据极性改变，不把删除直接解释为反驳。
+
+充分输入表（另需相同活动域）　asOf · baseline · enabledIn · envelope · manifestAt · proposed · scopeOf · statement
+
+> R51 change claim kind ⇔ ex(old,new,R48(change,old,new) and ((kind==0 and R43(old,claim) and not R43(new,claim)) or (kind==1 and R43(new,claim) and not R43(old,claim)) or (kind==2 and R43(old,claim) and R43(new,claim) and ex(a,b,R46(old,claim,a) and R46(new,claim,b) and not a==b))))
 
 关联的外部字段　[Envelope](#fEnvelope)
 
@@ -1888,6 +2462,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel52"></a>
 
 #### 可重算 · 公式与代价　R52　变化 → 触发复核 → 查询和关系
+
+**Lean 已验证** [R52_correct 与 R52_reads](TriAI/E2EE.lean) 　读取点或订阅范围遇到变化时复核。新增实体也要匹配空范围，范围覆盖性需由接入方保证。
+
+充分输入表（另需相同活动域）　asOf · attributeAt · baseline · enabledIn · envelope · manifestAt · probe · proposed · queryStep · rangeKey · scopeOf · statement
+
+> R52 change query ⇔ ex(key,R44(query,key) and (diffKey(change,key) or ex(mode,R51(change,key,mode)) or ex(fresh,rangeKey(key,fresh) and diffKey(change,fresh))))
 
 关联的外部字段　[Policy](#fPolicy)
 
@@ -1914,6 +2494,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 查询与维护　R53　变化 → 影响 → 具体使用方
 
+**Lean 已验证** [R53_correct 与 R53_reads](TriAI/E2EE.lean) 　从确定调用点与确定迁移目标计算绑定损失。遇到拆分时以使用点裁定选择目标，冲突时禁止确认损失。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeScope · envelope · expects · exported · fileIn · formalArity · judgement · lexical · manifestAt · memberOf · migrationAdvice · optionAt · parameterType · proposed · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R53 change oldUse ⇔ ex(old,new,decl,newUse,mapped,R48(change,old,new) and R11(old,decl,oldUse) and R49(change,oldUse,newUse,1) and chooseMove(change,decl,oldUse,mapped) and completeScope(new,newUse) and not R11(new,mapped,newUse) and not ex(other,R49(change,oldUse,other,1) and not other==newUse) and not R49(change,oldUse,newUse,0))
+
 关联的外部字段　[Resolve](#fResolve) [Lineage](#fLineage)
 
 先列公开接口的潜在破坏，再按目标工作区的实际版本及旧使用点筛选。新版本中已经解析失败的旧调用仍要出现在报告中。
@@ -1923,6 +2509,12 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 <a id="rel54"></a>
 
 #### 查询与维护　R54　快照对 → 差异解释
+
+**Lean 已验证** [R54_correct 与 R54_reads](TriAI/E2EE.lean) 　差异解释的证据分量，返回发生增删或适用条件翻转的来源，不声称唯一因果。
+
+充分输入表（另需相同活动域）　asOf · baseline · enabledIn · envelope · manifestAt · proposed · scopeOf · statement
+
+> R54 change claim ev ⇔ ex(old,new,mode,sign,R48(change,old,new) and R51(change,claim,mode) and ((R42(old,ev,claim,sign) and not R42(new,ev,claim,sign)) or (R42(new,ev,claim,sign) and not R42(old,ev,claim,sign)) or ex(ctx,scopeOf(ev,ctx) and (R42(old,ev,claim,sign) or R42(new,ev,claim,sign)) and ((enabledIn(old,ctx) and not enabledIn(new,ctx)) or (enabledIn(new,ctx) and not enabledIn(old,ctx))))))
 
 关联的外部字段　[Envelope](#fEnvelope)
 
@@ -1934,11 +2526,77 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### 查询与维护　R44　规则应用 → 读取 → 查询依赖
 
+**Lean 已验证** [R44_correct 与 R44_reads](TriAI/E2ED.lean) 　从执行日志提取单项、范围和规则读取，包含空探测。完备性取决于记录所有实际读取。
+
+充分输入表（另需相同活动域）　probe · queryStep
+
+> R44 query dep ⇔ ex(step,kind,queryStep(query,step) and probe(step,kind,dep) and (kind==0 or kind==1 or kind==2))
+
 关联的外部字段　[Policy](#fPolicy)
 
 为了安全复用，随活跃推导保留规则版本、查询范围、依赖项和结果摘要，必须能表示空结果。丢失依赖记录就放弃对应缓存。
 
 只影响复用效率。丢失时使对应缓存失效并重新读取。
+
+<a id="rel70"></a>
+
+#### R70　旧使用点消失
+
+**Lean 已验证** [R70_correct 与 R70_reads](TriAI/E2EG.lean) 　旧使用点已消失。只有出现映射完整时，才区分删除与新版本绑定失败。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeOccurrenceMap · completeScope · envelope · expects · exported · fileIn · formalArity · judgement · lexical · manifestAt · memberOf · occurrenceKey · optionAt · parameterType · proposed · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R70 change ref ⇔ ex(old,new,decl,R48(change,old,new) and R11(old,decl,ref) and occurrenceKey(old,ref) and completeOccurrenceMap(change) and not ex(nextRef,occurrenceKey(new,nextRef) and R49(change,ref,nextRef,1)))
+
+<a id="rel71"></a>
+
+#### R71　潜在破坏的调用者
+
+**Lean 已验证** [R71_correct 与 R71_reads](TriAI/E2EG.lean) 　契约潜在破坏。选出受不兼容接口影响的旧调用者，不声称存在实际故障。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeDomain · completeScope · envelope · expects · exported · fileIn · formalArity · judgement · lexical · manifestAt · memberOf · optionAt · parameterType · postCase · preCase · proposed · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R71 change oldDecl newDecl use ⇔ ex(old,new,R48(change,old,new) and R49(change,oldDecl,newDecl,1) and R11(old,oldDecl,use) and completeDomain(oldDecl,newDecl) and not R41(oldDecl,newDecl))
+
+<a id="rel75"></a>
+
+#### R75　迁移后失效的文档引用
+
+**Lean 已验证** [R75_correct 与 R75_reads](TriAI/E2EG.lean) 　在映射与解析完整的范围内寻找迁移后失去对应目标的文档引用。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeDocRefs · completeOccurrenceMap · completeRanges · completeScope · docRange · envelope · expects · exported · fileIn · formalArity · judgement · lexical · linkToken · manifestAt · memberOf · optionAt · parameterType · proposed · rangeAt · rangeAtDoc · releaseNo · requiresFlag · scopeFile · scopeLink · sectionAnchor · spelling · targetUnit · textRef · validTarget
+
+> R75 change frag obj ⇔ ex(old,new,R48(change,old,new) and R56(old,frag,obj) and ex(f2,R49(change,frag,f2,1) and completeDocRefs(new,f2) and not ex(e2,R49(change,obj,e2,1) and R56(new,f2,e2))) and completeOccurrenceMap(change))
+
+<a id="rel83"></a>
+
+#### R83　逐使用点迁移建议
+
+**Lean 已验证** [R83_correct 与 R83_reads](TriAI/E2EE.lean) 　旧调用点有唯一被支持且未遭否定的目标，并排除声明级冲突。给出建议，不承诺自动修改后行为等价。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeScope · envelope · expects · exported · fileIn · formalArity · judgement · lexical · manifestAt · memberOf · migrationAdvice · optionAt · parameterType · proposed · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R83 change use dest ⇔ moveVote(change,use,dest,1) and not moveVote(change,use,dest,0) and not ex(other,moveVote(change,use,other,1) and not other==dest) and not ex(decl,old,new,R48(change,old,new) and R11(old,decl,use) and R49(change,decl,dest,0))
+
+<a id="rel84"></a>
+
+#### R84　迁移意见冲突
+
+**Lean 已验证** [R84_correct 与 R84_reads](TriAI/E2EE.lean) 　提取逐使用点的正反冲突或多个迁移目标。需要裁定时保留所有选项。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeScope · envelope · expects · exported · fileIn · formalArity · judgement · lexical · manifestAt · memberOf · migrationAdvice · optionAt · parameterType · proposed · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R84 change use ⇔ ex(dest,moveVote(change,use,dest,1) and (moveVote(change,use,dest,0) or ex(other,moveVote(change,use,other,1) and not other==dest)))
+
+<a id="rel85"></a>
+
+#### R85　拆分后缺少迁移意见
+
+**Lean 已验证** [R85_correct 与 R85_reads](TriAI/E2EH.lean) 　已知接口拆分但没有该使用点的正向迁移意见。不能从同名或相似度猜出该选哪一个。
+
+充分输入表（另需相同活动域）　asOf · baseline · buildPath · byteSize · callArity · completeScope · envelope · expects · exported · fileIn · formalArity · judgement · lexical · manifestAt · memberOf · migrationAdvice · optionAt · parameterType · proposed · rangeAt · requiresFlag · scopeFile · scopeLink · spelling · targetUnit · validTarget
+
+> R85 change use ⇔ ex(old,new,decl,d1,d2,R48(change,old,new) and R11(old,decl,use) and R49(change,decl,d1,1) and R49(change,decl,d2,1) and not d1==d2 and not ex(dest,moveVote(change,use,dest,1)))
 
 <a id="agent"></a>
 
@@ -2154,7 +2812,7 @@ TriAI 将 Agent 的实际产出当作外部证据。Agent 可以提出新知识�
 
 **外部边界。** 分析只读取知识库自身保存的发布记录、事实、实体关系与内容对象。环境、编译参数和不可重生的代码生成结果分别作为 Option 或 File 与 Input 的输入。规则定义含语言、求解范围、外部摘要与固定的判定约定。每个外部事实附 Envelope，来源锚点是精确到记录的可引用位置，允许用共享记录表等价表达。缺失限定使用固定默认值。Coverage 的采集范围由对象、事件类别及适用区间限定，分别改成另一个对象、类别或区间都会使原范围失去覆盖。查询参数不计入常驻事实。
 
-**构造。** 按双时间过滤记录，从 Select、Build、File 与外部解算还原有效输入。按 Policy 提取语法并联合求解绑定、类型与影响。跨界用 Load、Export 和 Origin 绑定原生符号，用 Deploy、Route、Resource 和 FieldMap 限定通信。Event、Cause、Effect 恢复观测链。Clause、Statement、Check、Counter 和 Lineage 还原独立主张与验证。文档复用同一套来源和解析上下文，按 R55–R64 恢复片段、主张、决策和双向追踪。Parent 给出历史基线，Span 和来源锚点定位证据。R55–R64 使用发布清单中指定的提议与裁定，不再生成。若两个状态在这些输入上相同，按算子依赖顺序及递归不动点归纳，八类答案相同。更新同样只作用于这些可恢复输入，故下一状态也相同。
+**构造。** 按双时间过滤记录，从 Select、Build、File 与外部解算还原有效输入。按 Policy 提取语法并联合求解绑定、类型与影响。跨界用 Load、Export 和 Origin 绑定原生符号，用 Deploy、Route、Resource 和 FieldMap 限定通信。Event、Cause、Effect 恢复观测链。Clause、Statement、Check、Counter 和 Lineage 还原独立主张与验证。文档复用同一套来源和解析上下文，按 R55–R85 恢复片段、主张、决策和双向追踪。Parent 给出历史基线，Span 和来源锚点定位证据。R55–R85 使用发布清单中指定的提议与裁定，不再生成。若两个状态在这些输入上相同，按算子依赖顺序及递归不动点归纳，八类答案相同。更新同样只作用于这些可恢复输入，故下一状态也相同。
 
 > K = 库内事实与原文 ∪ 实体关系 ∪ 已封存的证据与发布清单<br>
 > 查询结果 = Query(K,q)　　 清空临时缓存仍能查询 K
@@ -2165,34 +2823,33 @@ TriAI 将 Agent 的实际产出当作外部证据。Agent 可以提出新知识�
 
 <a id="scopeLean"></a>
 
-## 怎样阅读机器证明
+## 从初始事实到最后一次查询
 
-计数只包括随源码提交且经 Lean 检查的 theorem 声明。通过检查表示在声明给出的类型、前提和模型中成立。网页中的论文结论、自然语言字段见证和实际系统行为不自动获得该保证。
+给定初始库 B、查询 Q 和按提交顺序排列的补丁 D。C 从 B 开始逐次删除、插入和校验，非法更新保留原状态。查询进程只读取本地快照。
 
-**当前验证的是六个明确限定的数学模型。**  下方给出假设与结论。仓库中的 `lean/` 使用 Lean 4.19.0 和随附的 Std。解压后在 lean 目录运行 `lake build`，再运行 `bash check.sh` 查看每条定理的公理依赖。
+> execute(B,Q,D) = some true ⇔ valid(B) ∧ meaning(C,Q)<br>
+> cached(update*(S,D)) = answer(commit*(S.db,D),Q)
 
-**[Information.lean](TriAI/Information.lean)** 　**factor、lowerBound、obsUpdate、obsRead、hit、deletion** <br>在可达表示上证明答案决定性与存在解码函数等价。对所有有限更新串构造可更新的观察状态，并证明下界、差异集命中判据及删列反例。
+第一式从输入开始，第二式排除了缓存中的假阴性和假阳性。初始库非法返回 none。合法库中返回 false 只表示该成员不成立。R65 等业务否定另需覆盖证明。
 
-存在性证明允许经典选择，不承诺解码器高效可计算。字段反例仍需证明两份历史在业务约束下均合法。
+### 证明如何连接
 
-**[Queries.lean](TriAI/Queries.lean)** 　**correct、directCall、incAnswers、compatibilityIff** <br>对 64 个关系槽位上的任意有限表达式，证明列表求值与逻辑成员判定等价。支持转置、并、连接、已知集合差。另证契约蕴含等价于不存在反例。
+1. [基础事实](TriAI/E2ECore.lean) 只提供活动域和有序列事实。路径闭包与存在路径的归纳定义等价。逐条展开上方关系可查逻辑公式与输入表。
 
-假设版本范围、标识对齐和原子事实已正确给出。未验证源码解析或推断事实的生成过程。结果按成员比较，不承诺列表顺序。
+1. [Business.sufficient](TriAI/Business.lean)  对组合查询做结构归纳。每个原子分别调用自己的正确性定理。规格和求值器来自同一规则，需求选取仍需独立审查。
 
-**[Closure.lean](TriAI/Closure.lean)** 　**fixed、whenStable、reach、noSelfSupport** <br>单调算子存在最小不动点。从空集开始迭代，一旦稳定即为最小解。单源闭包恰好是含零步的有限路径。
+1. [Support.support](TriAI/Support.lean)  把 85 条读取定理接入复用判定。域相同且脏表与依赖无交集才复用，空结果和否定也受此约束。
 
-不保证无限域上有限轮收敛。普通可达性不等于跨过程调用返回匹配，也不证明路径可执行。
+1. [System.rebuild 与 fromInput](TriAI/System.lean)  对任意有限更新序列证明增量答案等于提交终态重算。不同调度只有在提交到相同事实库时才得到此保证。
 
-**[Incremental.lean](TriAI/Incremental.lean)** 　**trace、refreshCorrect、replay、emptyLookup、refreshBound** <br>有限布尔查询树的动态读集足以判定复用。覆盖全部变化时，更新后的答案和读集与重算一致。对任意有限更新序列成立。一次复核的键探测次数至多为树深的两倍。
+### 独立检查哪些业务错误
 
-读集包含空查询。成本不含构造差量、物化输出、数据库读取和 Agent 生成。规则变更须换计划并重新求值。
+[唯一绑定](TriAI/Binding.lean)  排除同一引用的两个确定目标。[路由](TriAI/Routing.lean)  检查部署、操作或同一资源的重叠字节。[本地接口](TriAI/Interop.lean)  检查给定适配器条件下的连接。[约束](TriAI/Constraints.lean) 、[配对返回](TriAI/Balanced.lean) 、[多前提推导](TriAI/Horn.lean)  各有独立的有限求解证明。
 
-**[Agent.lean](TriAI/Agent.lean)** 　**order、duplicate、frozen、proposalNotRuling、firstWinsFails** <br>提议和裁定按带符号集合独立求值。打乱顺序、重复记录不会改变两位状态，正反并存保留冲突。只看源码无法恢复两种不同输出。
+System.witnessOfReason 要求同一理由有引文和正向证据且没有有效反证。chainExclusive 排除已证链与缺链同时成立。migrationUnique 排除同一使用点的多个确定迁移目标。Agent 的重新采样只能生成新提议，旧快照重放固定清单。
 
-固定提议和裁定成员是前提。模型不验证并发事务、外部调用或原句是否真的支持提取结果。
+### 实现采用哪些约束
 
-**[Limits.lean](TriAI/Limits.lean)** 　**bridgeIff、needKnownTime、currentInsufficient、fanout、coverIff** <br>用明确的库、符号与 ABI 选择模型证明匹配条件，给出各键缺失、获知时间和隐藏文件的反例。一个开关可影响任意多调用者。两位信息可有不同代价的不可约表示。
+[字段反例](TriAI/FieldWitness.lean) 只证明对应列的删除会丢失答案。v1 保留完整基础输入。[globalMinimum](TriAI/Optimizer.lean)  只对给定有限世界、候选和成本求最优。[scanBounds](TriAI/Cost.lean)  给出调度探测次数上界 Q + 2Σd，Q 是计划数，d 是各计划深度，不含解析、校验或磁盘成本。
 
-未证明任意语言 ABI 的正确性。显式结果长度的下界不能直接转成所有索引结构的时间下界。
-
-**机器检查与工程验收的分界。**  这次检查未使用占位证明或自定义公理。部分定理依赖 Lean 标准公理 propext、Classical.choice、Quot.sound。[查看检查记录](./audit.txt) 。要把结论应用到 TriAI，还需证明每种语言的提取器、依赖登记和发布实现符合这些模型。单凭 55 条定理不能推出系统全局最优或所有查询都已覆盖。
+机器证明起于给定事实。适配器忠实性、原文真实性、发布持久性和并发隔离需要按[发布协议](https://github.com/ousc/TriAI/blob/main/spec/protocol.md) 验收。[逐项公理审计](./audit.txt) 只出现 propext、Quot.sound 和 Classical.choice。[复查源码和测试](https://github.com/ousc/TriAI/tree/main/lean)

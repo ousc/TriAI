@@ -4,3 +4,8 @@ import TriAI.Closure
 import TriAI.Incremental
 import TriAI.Agent
 import TriAI.Limits
+import TriAI.System
+import TriAI.Interop
+import TriAI.Cost
+import TriAI.Optimizer
+import TriAI.FieldWitness

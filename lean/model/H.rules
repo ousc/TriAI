@@ -1,0 +1,5 @@
+causalEdge runId parent child|ex(a,b,i,j,g,r,eventRow(runId,parent,a,i,0) and eventRow(runId,child,b,j,1) and parentInput(child,g,r,parent) and R66(child,g) and correlation(runId,parent,child,r)) or ex(a,b,i,j,g,r,eventRow(runId,parent,a,i,1) and eventRow(runId,child,b,j,2) and parentInput(child,g,r,parent) and R66(child,g) and correlation(runId,parent,child,r))|阶段 0 发送、1 消费、2 效应。要求相同运行、可靠关联与封闭的联合父集。
+causalPath runId x y|@causalEdge|证据路径
+R81 runId send writeId obj|causalPath(runId,send,writeId) and ex(i,j,a,b,eventRow(runId,send,a,i,0) and eventRow(runId,writeId,b,j,2) and R40(writeId,obj,1))|观测到的发送、消费、写入证据链。每跳可复核，不声称反事实因果或唯一来源。
+R82 runId send writeId obj|ex(a,b,i,j,eventRow(runId,send,a,i,0) and eventRow(runId,writeId,b,j,2) and R40(writeId,obj,1) and not R81(runId,send,writeId,obj))|发送与写入都存在但链条尚未证实。与 R81 互斥。
+R85 change use|ex(old,new,decl,d1,d2,R48(change,old,new) and R11(old,decl,use) and R49(change,decl,d1,1) and R49(change,decl,d2,1) and not d1==d2 and not ex(dest,moveVote(change,use,dest,1)))|已知接口拆分但没有该使用点的正向迁移意见。不能从同名或相似度猜出该选哪一个。
