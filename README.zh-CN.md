@@ -1,70 +1,34 @@
 <p align="center">
-  <a href="spec/README.md"><img src="assets/triai.svg" alt="TriAI — 先知也需要蜂蜜。" width="100%"></a>
+  <img src="assets/triai.svg" width="100%" alt="帕尔纳索斯山上的三位有翼女神与一滴蜂蜜">
 </p>
 
 <h1 align="center">TriAI</h1>
 
 <p align="center">
-  连接代码、文档与设计决策的版本化知识库<br>
-  离线追踪调用、检查变更、查阅设计理由的原始证据
+  一座随代码演进、留住设计缘由的知识库。<br>
+  <a href="README.md">English</a> &ensp;·&ensp; <a href="spec/README.md">设计文档</a>
 </p>
 
-<p align="center">
-  <a href="spec/README.md">系统规范</a> &ensp;·&ensp;
-  <a href="spec/storage.md">存储设计</a> &ensp;·&ensp;
-  <a href="spec/field-audit.md">字段审计</a> &ensp;·&ensp;
-  <a href="lean/README.md">Lean 证明</a> &ensp;·&ensp;
-  <a href="README.md">English</a>
-</p>
+## 先知也需要蜂蜜
 
-```lean
-import TriAI.System
-open TriAI.System
+相传，帕尔纳索斯山上的三位宁芙 Thriai 教会了凡人投石占卜。投石者众，能解其意者寡。
 
--- 工作区 0 是否选中了仓库 0 的修订 1？
-#eval execute demoDB demoQ []                            -- some false
-#eval execute demoDB demoQ [attach]                      -- some true
-#eval execute demoDB demoQ [attach, malformed]           -- some true
-#eval execute demoDB demoQ [attach, dropRef]             -- some false
-```
+《荷马颂歌·致赫尔墨斯》中，阿波罗说起三位生有双翼、发间沾着谷粉的姐妹。尝过蜂蜜，她们便口吐真言。若尝不到，便会说谎。颂歌没有道出她们的名字，她们或许就是 Thriai。
 
-第一次更新加入分支引用。第三行尝试在同一批次里删除这条引用，再写入格式错误的替代记录。整个批次被拒绝，读者仍能查到原引用。最后一行合法删除引用，查询结果随之改变。
+于是有了 TriAI，还有一滴蜂蜜。
 
-## 为什么用 TriAI？
+## 为什么做 TriAI？
 
-- **跨仓库追踪调用。** 从工作区锁定的修订出发，沿声明、可能的派发目标和协议绑定追踪调用，再查一次运行实际走过的路径。
-- **查清 API 为什么这样设计。** 从一个符号找到相关决策、采纳的方案和解释理由的原文。存在相反证据时，可以同时回看双方的出处。
-- **评估变更影响。** 固定两个发布版本，找出受影响的调用方和文档引用。一个声明拆成多个目标时，逐个检查调用点该迁往哪里。
-- **离线复现历史版本。** 把源码、文档、构建输入和审阅过的 Agent 输出保存在一起。查询历史版本时无需重新请求模型。
+代码里有一行注释，写着「保留这个字段，兼容旧客户端」。两年后，谁也说不清当时指的是哪个客户端、它是否还在使用，又是谁在什么情况下做了这个决定。
 
-## 运行参考模型
+线索可能散落在一条发布分支、另一个仓库的协议定义，以及一份比两者都早的设计文档里。只读今天的代码，AI 或许能给出一个听起来合理的解释。可要决定这个字段能不能删，维护者得找到当年的理由，再看看它今天是否仍然成立。
 
-仓库提供 v1 设计和可执行的 Lean 模型。生产索引器与数据库服务仍需实现。安装 Git 和 Lean 4.19.0 后，在仓库根目录运行以下命令。
+我们想让这些来龙去脉随代码一起留下来。TriAI 把每个版本的源码、依赖、文档与运行记录关联起来。开发者和 AI 助手可以查阅同一份知识快照，即使离开代码仓也能回到当时的现场。
 
-```sh
-cd lean
-lake build
-lake env lean --run Demo.lean
-```
+## 可以问 TriAI 什么？
 
-示例输出六个结果。最后一个 `none` 表示初始库校验失败。合法数据库中查不到指定元组时返回 `some false`。
+- **谁还在读这个字段？** 从声明沿着协议追到其他仓库、其他语言的消费方，再看某次部署中实际观测到了哪些读取。
+- **当初为什么保留它？** 找到记录决定的原文、讨论过的替代方案和适用版本。原文没写的理由，AI 的推测也只能作为线索。
+- **现在删掉它，会影响什么？** 对比两个修订，追踪受影响的调用方、接口契约、示例和文档，逐项回到出处。
 
-## 已经验证了什么？
-
-[System.fromInput](lean/TriAI/System.lean) 将初始化、任意有限次更新和最终查询连在一起。[System.rebuild](lean/TriAI/System.lean) 证明缓存答案与按提交终态重算一致。[85 项关系](spec/relations.md)各有一项求值等价证明和一项读取范围证明。
-
-证明从给定事实开始。语言适配器是否忠实、提取的主张是否真实、存储引擎能否持久保存数据，仍需按[发布协议](spec/protocol.md)验收。
-
-```sh
-# 在 lean/ 目录中执行
-bash check.sh
-lake env lean -DwarningAsError=true Projection.lean
-```
-
-## 为什么是一滴蜂蜜？
-
-《荷马颂歌·致赫尔墨斯》中，阿波罗提到帕尔纳索斯山上的三位有翼姐妹。她们吃了蜂蜜，才会说出真话。颂歌没有写出她们的名字，她们或许就是 Thriai。TriAI 的名字由此而来。
-
-投石者众，解读者寡。TriAI 为每个答案保留可供查证的依据。
-
-[Apache License 2.0](LICENSE)
+代码仓告诉我们改了什么。TriAI 希望留下读懂这些变化所需的上下文。

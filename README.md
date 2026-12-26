@@ -1,70 +1,34 @@
 <p align="center">
-  <a href="spec/README.md"><img src="assets/triai.svg" alt="TriAI — Even prophets need honey." width="100%"></a>
+  <img src="assets/triai.svg" width="100%" alt="The three winged sisters of Parnassus and a drop of honey">
 </p>
 
 <h1 align="center">TriAI</h1>
 
 <p align="center">
-  A versioned knowledge base for code, documents, and design decisions<br>
-  Trace a call, check a change, or read the evidence behind a decision. Offline.
+  A versioned knowledge base for code and the decisions behind it.<br>
+  <a href="README.zh-CN.md">简体中文</a> &ensp;·&ensp; <a href="spec/README.md">Design</a>
 </p>
 
-<p align="center">
-  <a href="spec/README.md">Specification</a> &ensp;·&ensp;
-  <a href="spec/storage.md">Storage</a> &ensp;·&ensp;
-  <a href="spec/field-audit.md">Field audit</a> &ensp;·&ensp;
-  <a href="lean/README.md">Lean proofs</a> &ensp;·&ensp;
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
+## Even prophets need honey
 
-```lean
-import TriAI.System
-open TriAI.System
+Three nymphs of Parnassus, the Thriai, taught mortals to cast stones—yet many cast, few interpret.
 
--- Does workspace 0 select revision 1 of repository 0?
-#eval execute demoDB demoQ []                            -- some false
-#eval execute demoDB demoQ [attach]                      -- some true
-#eval execute demoDB demoQ [attach, malformed]           -- some true
-#eval execute demoDB demoQ [attach, dropRef]             -- some false
-```
+In the *Homeric Hymn to Hermes*, Apollo describes three winged sisters with grain-dust in their hair: fed honey, they speak truth; without it, they lie. Unnamed, they may be the Thriai.
 
-The first update attaches a branch reference. The next example tries to remove it and insert a malformed replacement in one batch. The whole batch fails, so readers still see the reference. A valid removal changes the answer.
+Hence our name, and a drop of honey.
 
 ## Why TriAI?
 
-- **Follow a call across repositories.** Start from the revision selected for a particular workspace. Follow the declaration, possible dispatch targets, and protocol bindings. Check which path a recorded run actually took.
-- **Ask why an API looks this way.** Follow a symbol to a decision, the chosen option, and the passage that explains it. Review conflicting evidence alongside the original text.
-- **Review a change in context.** Compare two pinned releases. Find affected callers and documentation links, including cases where a declaration split and a caller needs a migration decision.
-- **Replay a release offline.** Keep source bytes, documents, build inputs, and reviewed Agent outputs together. A historical query never regenerates an answer by asking a model again.
+A comment says, “Keep this field for older clients.” Two years later, nobody remembers which clients, whether they still ship, or where the decision was made.
 
-## Try the reference model
+The answer might be scattered across a release branch, a schema in another repository, and a design note that predates both. An AI assistant looking at today’s code can offer a plausible explanation. What a maintainer needs is the original decision and a way to check whether it still applies.
 
-The repository contains the v1 design and an executable Lean model. The production indexer and database service are outside this release. With Git and Lean 4.19.0 installed, run the example from a checkout.
+We’re building TriAI to keep that context with the code. Each release brings together the source, its dependencies, the documents that explain it, and observations from running systems. Developers and their AI tools can ask questions about the same snapshot, even offline.
 
-```sh
-cd lean
-lake build
-lake env lean --run Demo.lean
-```
+## What can you ask?
 
-The demo prints six results. The last one, `none`, means the initial database failed validation. A valid database can return `some false` when a tuple is absent.
+- **Who still reads this field?** Follow it from a declaration through a protocol to consumers in other languages and repositories. Check which consumers were observed in a particular deployment.
+- **Why did we keep it?** Find the passage that records the decision, the alternatives considered, and the versions it covers. When the reason was never written down, an AI suggestion stays a suggestion.
+- **What would break if we removed it?** Compare two revisions and trace affected callers, contracts, examples, and documentation back to their sources.
 
-## What has been checked?
-
-[System.fromInput](lean/TriAI/System.lean) connects initialization, an arbitrary finite update sequence, and the final query. [System.rebuild](lean/TriAI/System.lean) proves the cached answer agrees with recomputation from the committed facts. Each of the [85 relations](spec/relations.md) has a query equivalence proof and a proof of which inputs suffice for reuse.
-
-The proofs start with supplied facts. They do not establish the fidelity of a language adapter, the truth of an extracted claim, or the durability of a storage engine. The [release protocol](spec/protocol.md) defines acceptance tests for implementations. The linked technical specifications are in Chinese.
-
-```sh
-# From lean/
-bash check.sh
-lake env lean -DwarningAsError=true Projection.lean
-```
-
-## Why the honey?
-
-In the *Homeric Hymn to Hermes*, Apollo describes three winged sisters on Parnassus. Fed honey, they speak the truth. The hymn leaves them unnamed. They may be the Thriai, the inspiration for our name.
-
-Many cast the stones. Few can interpret them. TriAI keeps the evidence behind each answer.
-
-[Apache License 2.0](LICENSE)
+A repository supplies the changes. TriAI keeps the context you need to interpret them.
