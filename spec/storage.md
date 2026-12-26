@@ -1,6 +1,6 @@
 # 存储设计 · Storage architecture
 
-[系统规范](README.md) · [字段审计](field-audit.md) · [关系目录](relations.md) · [发布协议](protocol.md)
+[系统规范](README.md) · [字段审计](field-audit.md) · [关系目录](relations.md) · [发布协议](protocol.md) · [单机引擎](engine.md)
 
 **v1 使用一个事务目录和一个不可变对象区。** 目录承载结构化事实、身份、出处及发布指针。对象区承载原始字节。两者可以由同一数据库实现。默认用关系约束管理目录，用键值接口读取对象，用有序索引遍历图。无需创建 160 张物理表，也无需部署六套服务。
 
