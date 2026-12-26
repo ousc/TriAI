@@ -1,0 +1,64 @@
+✔ [2/9] Built TriAI.Information
+✔ [3/9] Built TriAI.Closure
+✔ [4/9] Built TriAI.Agent
+✔ [5/9] Built TriAI.Queries
+✔ [6/9] Built TriAI.Limits
+✔ [7/9] Built TriAI.Incremental
+✔ [8/9] Built TriAI
+Build completed successfully.
+'TriAI.Agent.extensional' depends on axioms: [propext, Quot.sound]
+'TriAI.Agent.order' depends on axioms: [propext, Quot.sound]
+'TriAI.Agent.duplicate' depends on axioms: [propext, Quot.sound]
+'TriAI.Agent.conflict' depends on axioms: [propext, Quot.sound]
+'TriAI.Agent.frozen' depends on axioms: [propext, Quot.sound]
+'TriAI.Agent.proposalNotRuling' does not depend on any axioms
+'TriAI.Agent.noSourceOnlyReplay' does not depend on any axioms
+'TriAI.Agent.distinctLabels' depends on axioms: [propext, Quot.sound]
+'TriAI.Agent.firstWinsFails' depends on axioms: [propext]
+'TriAI.Closure.minimal' does not depend on any axioms
+'TriAI.Closure.closed' does not depend on any axioms
+'TriAI.Closure.fixed' depends on axioms: [propext, Quot.sound]
+'TriAI.Closure.iterSound' does not depend on any axioms
+'TriAI.Closure.whenStable' depends on axioms: [propext, Quot.sound]
+'TriAI.Closure.expandMono' does not depend on any axioms
+'TriAI.Closure.reach' does not depend on any axioms
+'TriAI.Closure.noSelfSupport' does not depend on any axioms
+'TriAI.Incremental.trace' depends on axioms: [propext]
+'TriAI.Incremental.refreshCorrect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Incremental.replay' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Incremental.applyDelta' depends on axioms: [propext, Quot.sound]
+'TriAI.Incremental.emptyLookup' does not depend on any axioms
+'TriAI.Incremental.readsBound' depends on axioms: [propext, Quot.sound]
+'TriAI.Incremental.checkBound' depends on axioms: [propext, Quot.sound]
+'TriAI.Incremental.refreshBound' depends on axioms: [propext, Quot.sound]
+'TriAI.Info.factor' depends on axioms: [Classical.choice]
+'TriAI.Info.current' does not depend on any axioms
+'TriAI.Info.stable' depends on axioms: [Quot.sound]
+'TriAI.Info.lowerBound' depends on axioms: [Quot.sound]
+'TriAI.Info.hit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Info.deletion' does not depend on any axioms
+'TriAI.Info.recover' does not depend on any axioms
+'TriAI.Info.obsUpdate' does not depend on any axioms
+'TriAI.Info.obsRead' does not depend on any axioms
+'TriAI.Info.coarserFails' does not depend on any axioms
+'TriAI.Limits.bridgeIff' depends on axioms: [propext, Quot.sound]
+'TriAI.Limits.needLibrary' does not depend on any axioms
+'TriAI.Limits.needABI' does not depend on any axioms
+'TriAI.Limits.needSymbol' does not depend on any axioms
+'TriAI.Limits.needKnownTime' does not depend on any axioms
+'TriAI.Limits.currentInsufficient' does not depend on any axioms
+'TriAI.Limits.fanout' depends on axioms: [propext, Quot.sound]
+'TriAI.Limits.noConstantOutputBound' depends on axioms: [propext, Quot.sound]
+'TriAI.Limits.coverIff' depends on axioms: [propext]
+'TriAI.Limits.cheaperPair' depends on axioms: [propext]
+'TriAI.Queries.joinCorrect' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.correct' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.removedCorrect' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.directCall' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.offline' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.allPlans' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.sufficientReads' depends on axioms: [propext, Quot.sound]
+'TriAI.Queries.incCorrect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Queries.incAnswers' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Queries.compatibilityIff' depends on axioms: [propext, Classical.choice, Quot.sound]
+Checked 55 theorem declarations.

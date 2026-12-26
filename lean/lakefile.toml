@@ -1,0 +1,5 @@
+name = "triai"
+defaultTargets = ["TriAI"]
+
+[[lean_lib]]
+name = "TriAI"
