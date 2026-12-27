@@ -37,6 +37,9 @@ jobs:
       - name: Verify Rust host and tool versions
         shell: bash
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Source: $GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+          echo "Target: $TARGET runner=$RUNNER_ARCH jobs=$CARGO_BUILD_JOBS timeout=150m"
           echo "Image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           uname -a
           df -h .
@@ -60,6 +63,7 @@ jobs:
       - name: Locate OpenSSL on macOS
         if: runner.os == 'macOS'
         run: |
+          clang --version
           xcodebuild -version
           test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
           echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
@@ -100,6 +104,8 @@ jobs:
             }
             $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
           }
+          "Physical memory bytes: $((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
+          "MSVC: $((Get-Item (Get-Command cl.exe).Source).VersionInfo.FileVersion)"
           ninja --version
       - name: Record target OpenSSL archive and notice digests
         if: runner.os == 'macOS' || runner.os == 'Windows'
@@ -153,8 +159,18 @@ jobs:
       - name: Link LadybugDB and run the native integration tests
         shell: bash
         run: |
-          cargo test --locked -p triai-store --features native --test native -- --nocapture | tee "$RUNNER_TEMP/native-test.log"
-          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; .* 0 filtered out;' "$RUNNER_TEMP/native-test.log"
+          # Keep stderr separate so concurrent loaded-image diagnostics cannot
+          # interleave with libtest summaries. Both streams remain in the job log.
+          run_suite() {
+            local suite="$1" minimum="$2" log="$RUNNER_TEMP/$1.log"
+            shift 2
+            cargo test --locked -p triai-store --features native --test "$suite" -- "$@" | tee "$log"
+            local passed
+            passed=$(sed -nE 's/^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;.*/\1/p' "$log")
+            [[ "$passed" =~ ^[0-9]+$ && "$passed" -ge "$minimum" ]]
+            echo "$suite: $passed passed" >> "$GITHUB_STEP_SUMMARY"
+          }
+          run_suite native 3 --nocapture
           case "$RUNNER_OS" in
             macOS) find target/debug/deps -type f -name 'native-*' ! -name '*.d' -exec otool -L {} \; ;;
             Windows)
@@ -164,8 +180,11 @@ jobs:
               python -IB tools/release/windows/imports.py "${binaries[0]}"
               ;;
           esac
-          cargo test --locked -p triai-store --features native --test native_libraries --test native_cancel -- --nocapture
-          cargo test --locked -p triai-store --features native --test commit_crash
+          run_suite native_libraries 2 --nocapture
+          run_suite native_cancel 2 --nocapture
+          crash_cases=2
+          if [[ "$RUNNER_OS" == Windows ]]; then crash_cases=3; fi
+          run_suite commit_crash "$crash_cases"
       - name: Inspect the isolated macOS database archive
         if: runner.os == 'macOS'
         shell: bash
