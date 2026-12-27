@@ -7,7 +7,7 @@
 使用独立的干净工作树，读取器、核准记录及全新的输出路径均放在工作树外。输出文件名为 `triai-daemon.exe`。发布者和核准记录的 SHA-256 由独立验签方提供。
 
 ```powershell
-python -I -B tools/release/sign/windows/build_daemon.py $reader --pin $pin --pin-sha256 $pinSha256 --publisher $publisher --commit $commit --version $version --output $output
+python -I -B tools/release/sign/windows/build_daemon.py $reader --review $review --pin $pin --pin-sha256 $pinSha256 --publisher $publisher --commit $commit --version $version --output $output
 ```
 
 仅在退出码为零时保存标准输出的 `triai-windows-daemon-build/1` 记录。此步骤不执行候选程序、不签署、不授权。后续按[签后配对与安装复核](../../windows/README.md#签后配对与安装复核)核对安装清单、签署记录和读取器启动结果。

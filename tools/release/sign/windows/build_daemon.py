@@ -135,10 +135,10 @@ def checkout(commit, version, env):
     return digest(ROOT / "Cargo.lock")
 
 
-def build(reader, pin, pin_sha256, publisher, commit, version, output):
+def build(reader, pin, pin_sha256, publisher, commit, version, output, review):
     win = Windows()
     with ExitStack() as locks:
-        for path, folder in ((reader, False), (pin, False), (output.parent, True)):
+        for path, folder in ((reader, False), (pin, False), (review, True), (output.parent, True)):
             win.validate(path)
             require(not path.is_relative_to(ROOT), "keep build inputs and outputs outside checkout")
             for parent in reversed(path.parents):
@@ -166,13 +166,13 @@ def build(reader, pin, pin_sha256, publisher, commit, version, output):
             base = Path(tmp)
             target = base / "build"
             env["CARGO_TARGET_DIR"] = str(target)
-            check_native_ssl(TARGET, Path(env["OPENSSL_DIR"]).resolve(strict=True))
+            check_native_ssl(review, TARGET, Path(env["OPENSSL_DIR"]).resolve(strict=True))
             tree = capture("cargo.exe", "tree", *options, "-e", "features", "-i", "lbug")
             check_source(TARGET, (ROOT / "Cargo.lock").read_text(encoding="utf-8"), tree, env)
             subprocess.run(["cargo.exe", "build", *options, "--release", "--bin", "triai-daemon",
                             "--target-dir", target], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                            stdout=sys.stderr, check=True, timeout=7200)
-            check_native_ssl(TARGET, Path(env["OPENSSL_DIR"]).resolve(strict=True))
+            check_native_ssl(review, TARGET, Path(env["OPENSSL_DIR"]).resolve(strict=True))
             program = target / TARGET / "release" / DAEMON
             check_isolated_archive(program.parent, TARGET)
             win.validate(program)
@@ -202,6 +202,7 @@ def build(reader, pin, pin_sha256, publisher, commit, version, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reader", type=Path)
+    parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--pin", type=Path, required=True)
     parser.add_argument("--pin-sha256", required=True)
     parser.add_argument("--publisher", required=True)

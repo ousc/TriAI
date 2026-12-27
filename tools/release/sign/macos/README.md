@@ -84,7 +84,7 @@ python3 -I -B tools/release/sign/macos/reader_pin.py "$READER" --team "$TEAM" --
 工作树外，由构建用户独占，权限为 0700。每种架构使用独立目录。
 
 ```sh
-python3 -I -B tools/release/sign/macos/build_daemon.py "$READER" \
+python3 -I -B tools/release/sign/macos/build_daemon.py "$READER" --review "$REVIEW" \
   --pin "$PIN" --pin-sha256 "$PIN_SHA256" --team "$TEAM" \
   --target "$TARGET" --commit "$COMMIT" --output "$OUT/triai-daemon" \
   > "$OUT/daemon-build.json"
