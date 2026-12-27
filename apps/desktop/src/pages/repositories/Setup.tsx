@@ -73,6 +73,9 @@ export function Setup({picker}:{picker:SetupPicker}){
   const reselectHint=useId()
   const failureId=useId()
   const showReselect=reselect&&!busy&&!failure
+  // The installed producer creates its store once. Clearing the selection
+  // would leave that store behind without the receipt needed to identify it.
+  const preserveSelection=!!(built&&picker.requiresFreshSelection)
   const canBuild=!!(saved&&picker.build&&!picker.open&&!built&&!resetRequired&&!reselect)
   const canBindApi=canBuild&&saved?.restored===false&&saved.repositories.length===2&&typeof picker.buildApi==='function'
   const pending=useRef<symbol|null>(null)
@@ -148,6 +151,7 @@ export function Setup({picker}:{picker:SetupPicker}){
   }
   async function run(action:Operation,recheck=false){
     if(pending.current||revoked)return
+    if(action==='clear'&&preserveSelection)return
     if(action==='pick'&&(saved||resetRequired||repos.length>=2))return
     if(action==='save'&&(saved||resetRequired||!repos.length))return
     if(action==='build'&&!canBuild)return
@@ -327,7 +331,7 @@ export function Setup({picker}:{picker:SetupPicker}){
         disabled={!!busy} onClick={()=>void run('save')}>
         <Save aria-hidden="true"/>{busy==='save'?'保存中…':'保存'}
       </button>}
-      {(visible.length>0||resetRequired)&&<button className="setup-clear" type="button"
+      {!preserveSelection&&(visible.length>0||resetRequired)&&<button className="setup-clear" type="button"
         aria-describedby={showReselect?reselectHint:undefined}
         disabled={!!busy} onClick={()=>void run('clear')}>
         <X aria-hidden="true"/>清空
