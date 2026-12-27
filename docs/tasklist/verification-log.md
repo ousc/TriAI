@@ -818,3 +818,10 @@
 
 - 25.03　[Intel Mac 路径过滤](https://github.com/ousc/TriAI/actions/runs/52089046806/job/161063239355) 仍在 process-exec 查询退出 116。mac154 与 win154 在服务器通过目标类型检查。[1bf7ccf](https://github.com/ousc/TriAI/actions/runs/52091743521) 的诊断构建在接收输入前检查固定系统程序的执行是否被明确拒绝。Windows 对照仅使用临时配置的系统返回目录，分开检查宿主和子进程的环境变量。生产权限未变。
 - 25.05　[dbcf5ea Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52088071583/job/161060100823) 宿主已通过。该提交含首次建库后保留仓库选择的改动，尚未在已安装的应用里实测这一步。
+
+### 2026-12-27 · Windows 桌面导入与签前核对
+
+- 25.06　[0ec547b Windows](https://github.com/ousc/TriAI/actions/runs/52091292663/job/161070481915) 的实际桌面宿主经 LLVM 与 PE 描述符交叉核对通过，延迟导入为空。48 项桥接、446 项前端与 36 项宿主检查均通过。尚未覆盖随包后台的 DLL。
+- 25.03　[Windows 空输入对照](https://github.com/ousc/TriAI/actions/runs/52091743521/job/161071952299) 基准报错 2，仅宿主设置临时目录报错 203。将临时配置目录加入子进程环境后，进程创建成功，在恢复前的 LPAC 令牌核查失败。配置已删除。win155 类型检查通过，[9d677d8](https://github.com/ousc/TriAI/actions/runs/52092338893) 只记录失败的令牌类别、长度或系统错误。
+- 25.04　npm155 校验 178 项锁定依赖。仅提取内嵌 @tybys/wasm-util 0.10.3 的 MIT 声明字段，许可原文缺口保留，前端待查 4 项。
+- 27.06　trust155 签前入口在缺少输入时退出 3，既有隔离检查通过 3 项。未使用凭据或执行签署，尚无真实六件交接记录。

@@ -15,6 +15,20 @@
 
 时间使用 UTC Unix 秒，下界包含，上界排除。摘要使用文件原始字节的 SHA-256。所有审查输入只保留身份、范围、状态和不可逆摘要，不写令牌、密钥、证书密码或环境变量的值。
 
+## 签名前的只读核对
+
+在申请签名权限之前，使用独立归档的五个安装包和清单核对来源。控制面在 ROOT 之外提供三份快照。
+
+```sh
+python3 -I -B tools/release/trust/unsigned_preflight.py "$ROOT" \
+  --candidate-policy "$CANDIDATE_POLICY" --actions-policy "$ACTIONS_POLICY" \
+  --handoff-policy "$HANDOFF_POLICY"
+```
+
+候选快照字段为 `issued_at expires_at event ref protected created tag_oid commit main_ancestor unpublished version run_id attempt internal_sha256`。事件须为新建受保护版本标签的 push，提交属于主分支历史，版本尚未发布。此阶段 ACTIONS_POLICY 的 `policy_sha256` 绑定候选快照。HANDOFF_POLICY 绑定对应的 Actions 快照和清单交接记录。
+
+核对成功只说明六份输入匹配。正式签名审查仍需单独提供 SIGN_POLICY 及绑定它的快照。
+
 ## 签名权限记录
 
 ```sh

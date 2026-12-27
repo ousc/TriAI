@@ -22,10 +22,33 @@ NOTICE = re.compile(r"(?:notices?|copyright|third[ _-]?party(?:[ _-]?(?:notices?
 KEY = re.compile(r"  /((?:@[a-z0-9][a-z0-9.-]*/)?[a-z0-9][a-z0-9.-]*)@"
                  r"(\d+\.\d+\.\d+)((?:\([a-zA-Z0-9@./_-]+\))*):")
 SRI = re.compile(r"    resolution: \{integrity: (sha512-[A-Za-z0-9+/]{86}==)\}")
+OXIDE = "@tailwindcss/oxide-wasm32-wasi@4.3.5"
+OXIDE_SRI = ("sha512-OJhFmlEfdzMr+avACdi40RPtnkW0B6hXyxL/8r+tnEHBWZji36CYRjEXrrvgBmaY"
+             "sD3oEOBqwYFRKsYvzFe7Bw==")
+WASM_UTIL = "@tybys/wasm-util"
+WASM_PATH = "node_modules/" + WASM_UTIL
+WASM_MANIFEST = "25f12211a053d9b47c9c4604191a8367317898a25445c8455f329a90741c5b61"
+WASM_LICENSE = re.compile(rb'"license"[ \t\r\n]*:[ \t\r\n]*"MIT"')
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def declaration_review(row, child, raw):
+    """Retain just the original license field, never authors or install scripts."""
+    require(row["key"] == OXIDE and row["integrity"] == OXIDE_SRI
+            and WASM_UTIL in row.get("locked_bundles", [])
+            and child["name"] == WASM_UTIL and child["path"] == WASM_PATH
+            and child.get("version") == "0.10.3" and "missing_root_license" in child["gaps"]
+            and child.get("manifest_sha256") == WASM_MANIFEST and child.get("declared_license") == "MIT"
+            and isinstance(raw, str) and raw.isascii() and len(raw) <= 128
+            and WASM_LICENSE.fullmatch(raw.encode("ascii")),
+            "unexpected bundled declaration")
+    return dict(status="pending", declaration_only=True,
+                parent=OXIDE, integrity=OXIDE_SRI, member=WASM_PATH + "/package.json",
+                name=WASM_UTIL, version=child["version"], manifest_sha256=child["manifest_sha256"],
+                declaration=raw, sha256=sha(raw.encode("utf-8")))
 
 
 def read(path, limit):
@@ -88,6 +111,17 @@ def check_lock(report, *, audited=False):
         locked = bundles.get(expected["key"], [])
         if audited:
             require(actual.get("locked_bundles", []) == locked, "changed embedded npm dependency list")
+            pinned = actual["key"] == OXIDE and actual["integrity"] == OXIDE_SRI
+            children = actual.get("archive_bundles", [])
+            if pinned:
+                require(sum(child["path"] == WASM_PATH for child in children) == 1,
+                        "missing or duplicate locked wasm-util")
+            for child in children:
+                if "archive_review" in child or (pinned and child["path"] == WASM_PATH):
+                    item = child.get("archive_review")
+                    require(isinstance(item, dict) and item.get("declaration_only") is True
+                            and item == declaration_review(actual, child, item.get("declaration")),
+                            "changed bundled declaration")
         else:
             actual.pop("archive_bundles", None)
             actual.pop("locked_bundles", None)
@@ -315,7 +349,17 @@ def compare(cache, row, installed):
     package = json.loads(manifest.decode("utf-8-sig"), object_pairs_hook=unique_object)
     if not isinstance(package, dict) or package.get("name") != row["name"] or package.get("version") != row["version"]:
         return "archive_identity_mismatch"
+    # bundled_packages consumes the manifests. Keep the exact member from
+    # the SRI-verified parent only until the declaration is extracted.
+    pinned = row["key"] == OXIDE and integrity == OXIDE_SRI
+    raw = nested.get(WASM_PATH, {}).get("package.json") if pinned else None
     details, notices = bundled_packages(nested)
+    if pinned:
+        require(raw is not None and sha(raw) == WASM_MANIFEST, "changed wasm-util manifest")
+        child = next(item for item in details if item["path"] == WASM_PATH)
+        matches = WASM_LICENSE.findall(raw)
+        require(len(matches) == 1, "missing or ambiguous bundled declaration")
+        child["archive_review"] = declaration_review(row, child, matches[0].decode("ascii"))
     row["archive_manifest"] = dict(sha256=sha(manifest), **manifest_source(package))
     license_id = package.get("license")
     if not isinstance(license_id, str):
