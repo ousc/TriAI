@@ -1,0 +1,301 @@
+//! One instance per SDK peer. Every active request exclusively owns a
+//! transport. A parked cursor is exclusive to its exact continuation.
+use rmcp::{RoleServer,service::RequestContext};
+use serde_json::Value;
+use std::{collections::BTreeSet,sync::{Arc,Mutex},time::{Duration,Instant}};
+use triai_cli::{client::ClientError,local::{self,Local},tools::Exchange};
+use triai_daemon::protocol::Error;
+
+const BAD_CURSOR:ClientError=ClientError::Tool(Error::BadCursor);
+const BUSY:ClientError=ClientError::Tool(Error::Busy);
+const CANCELLED:ClientError=ClientError::Tool(Error::Cancelled);
+// Expire parked sockets before the native server's idle timeout.
+const LIFETIME:Duration=Duration::from_secs(25);
+const MAX_PARKED:usize=4;
+const MAX_SUBJECTS:usize=1024;
+
+#[derive(Default)]
+struct Control {
+    stopped:bool,
+    interrupt:Option<Box<dyn FnOnce()+Send>>,
+}
+type Shared=Arc<Mutex<Control>>;
+
+// Even when the SDK drops the request future, release this waiter by
+// closing only its dedicated socket. No other request can receive a late reply.
+#[derive(Default)]
+struct Guard(Shared);
+impl Drop for Guard{
+    fn drop(&mut self){
+        let mut c=self.0.lock().unwrap_or_else(|e|e.into_inner());
+        c.stopped=true;
+        if let Some(shutdown)=c.interrupt.take(){shutdown()}
+    }
+}
+
+struct Worker {
+    io:Local,
+    control:Shared,
+    #[cfg(target_os = "linux")]
+    workspace: Option<Arc<str>>,
+}
+impl Exchange for Worker {
+    fn send(&mut self,op:&str,args:Value)->Result<Value,ClientError>{
+        if self.io.0.is_none() {
+            #[cfg(target_os = "linux")]
+            let connection = match self.workspace.as_deref() {
+                Some(id) => local::connect_desktop(id)?,
+                None => local::connect()?,
+            };
+            #[cfg(not(target_os = "linux"))]
+            let connection = local::connect()?;
+            self.io.0 = Some(connection);
+        }
+        {
+            let mut c=self.control.lock().map_err(|_|ClientError::Disconnected)?;
+            if c.stopped{return Err(CANCELLED)}
+            #[cfg(any(target_os="linux",target_os="macos",windows))]
+            {c.interrupt=Some(Box::new(self.io.0.as_ref().ok_or(ClientError::Disconnected)?.interrupt_handle()?));}
+        }
+        self.io.send(op,args)
+    }
+}
+
+struct Parked {
+    io:Local,
+    expiry:Instant,
+    cursor:Option<String>,
+    subjects:BTreeSet<Subject>,
+    // Some marks a one-time loan. Earlier handles continue to occupy server
+    // capacity but are accessible through their independent original peer.
+    prior:Option<usize>,
+}
+type Subject = [String;3];
+fn subject(args:&Value,id:&str)->Subject {
+    [args["workspace"].as_str().unwrap_or_default().to_owned(),
+     args["release"].as_str().unwrap_or_default().to_owned(),id.to_owned()]
+}
+fn remember(ids:&mut BTreeSet<Subject>,value:&Value){
+    for item in value["items"].as_array().into_iter().flatten().chain([&value["result"]]) {
+        if let Some(id)=item["honey_id"].as_str(){
+            ids.insert(subject(value,id));
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Session {
+    #[cfg(target_os = "linux")]
+    workspace: Option<Arc<str>>,
+    parked:Arc<Mutex<Vec<Parked>>>,
+    active:Mutex<std::collections::HashSet<rmcp::model::RequestId>>,
+}
+
+struct Live<'a>(&'a Session,rmcp::model::RequestId);
+impl Drop for Live<'_>{
+    fn drop(&mut self){if let Ok(mut ids)=self.0.active.lock(){ids.remove(&self.1);}}
+}
+
+// Bind the entire validated request including the cursor. Never log these keys.
+fn key(op:&str,args:&Value)->String {format!("{op}:{args}")}
+fn resume(op:&str,args:&Value)->Option<String>{
+    let container=if op=="query"{&args["request"]}else{args};
+    container.get("cursor").map(|_|key(op,args))
+}
+fn continuation(op:&str,mut args:Value,out:&Value)->Option<String>{
+    let page=if op=="query" || op=="explain"{&out["result"]}else{out};
+    let cursor=page.get("next_cursor")?.as_str()?;
+    let dst=if op=="query"{&mut args["request"]}else{&mut args};
+    dst["cursor"]=Value::String(cursor.into());
+    Some(key(op,&args))
+}
+impl Session{
+    #[cfg(target_os = "linux")]
+    pub(super) fn desktop(workspace: String) -> Self {
+        Self { workspace: Some(workspace.into()), ..Self::default() }
+    }
+
+    // Check scope before consuming a parked cursor or a honey-bound peer.
+    #[cfg(target_os = "linux")]
+    fn bind(&self, op: &str, mut args: Value) -> Result<Value, ClientError> {
+        if let Some(id) = self.workspace.as_deref() {
+            if op == "context" && args.is_object() && args.get("workspace").is_none() {
+                args["workspace"] = Value::String(id.to_owned());
+            } else if args["workspace"].as_str().is_none() {
+                return Err(ClientError::Tool(Error::BadQuery));
+            } else if args["workspace"].as_str() != Some(id) {
+                return Err(ClientError::Tool(Error::Forbidden));
+            }
+        }
+        Ok(args)
+    }
+
+    fn start(&self,id:rmcp::model::RequestId)->Result<Live<'_>,ClientError>{
+        let mut ids=self.active.lock().map_err(|_|BUSY)?;
+        if ids.len()>=16{return Err(BUSY)}
+        if !ids.insert(id.clone()){return Err(ClientError::Tool(Error::DuplicateRequest))}
+        Ok(Live(self,id))
+    }
+    fn checkout(&self,token:Option<String>,honey:Option<Subject>,now:Instant)->Result<Parked,ClientError>{
+        self.checkout_page(token,honey,now,0)
+    }
+    fn checkout_page(&self,token:Option<String>,honey:Option<Subject>,now:Instant,reserve:usize)->Result<Parked,ClientError>{
+        let mut parked=self.parked.lock().map_err(|_|BUSY)?;
+        parked.retain(|v|v.expiry>now);
+        if token.is_some(){
+            let i=parked.iter().position(|p|p.cursor==token).ok_or(BAD_CURSOR)?;
+            let p=&parked[i];
+            if let Some(prior)=p.prior{
+                // Never move a continuation to a new connection or consume
+                // its cursor when the next page could exhaust this peer.
+                if reserve>MAX_SUBJECTS.saturating_sub(prior+p.subjects.len()){return Err(BUSY)}
+            }
+            return Ok(parked.remove(i))
+        }
+        if let Some(honey)=honey {
+            if let Some(i)=parked.iter().position(|p|p.subjects.contains(&honey)){
+                if parked[i].cursor.is_some(){return Err(BUSY)}
+                return Ok(parked.remove(i))
+            }
+        }
+        Ok(Parked{io:Local::default(),expiry:now,cursor:None,subjects:BTreeSet::new(),prior:None})
+    }
+    fn ordinary(&self,args:&Value,now:Instant)->Result<Parked,ClientError>{
+        let fresh=Parked{io:Local::default(),expiry:now,cursor:None,subjects:BTreeSet::new(),prior:None};
+        let (Some(workspace),Some(release))=(args["workspace"].as_str(),args["release"].as_str())
+            else{return Ok(fresh)};
+        if workspace.trim().is_empty() || release.trim().is_empty(){return Ok(fresh)}
+        let limit=args.get("limit").map_or(100,|v|v.as_u64().unwrap_or(0));
+        if !(1..=100).contains(&limit){return Ok(fresh)}
+        let mut peers=self.parked.lock().map_err(|_|BUSY)?;
+        peers.retain(|p|p.expiry>now);
+        // Cancellation shuts down the entire socket. Borrow only a redundant
+        // peer whose complete set of handles survives independently, for at
+        // least as long, on another idle socket in this same MCP session.
+        let spare=peers.iter().enumerate().position(|(i,p)|{
+            p.prior.is_none() && p.cursor.is_none() && !p.subjects.is_empty()
+                && p.subjects.len()<=MAX_SUBJECTS-limit as usize
+                && p.subjects.iter().all(|[w,r,_]|w==workspace && r==release)
+                && peers[i+1..].iter().any(|other|other.cursor.is_none()
+                    && other.expiry>=p.expiry && p.subjects.is_subset(&other.subjects))
+        });
+        // Only newly returned handles may acquire a fresh lifetime or become
+        // coupled to a new cursor. The older handles stay on their own peer.
+        Ok(match spare{
+            Some(i)=>{
+                let peer=peers.remove(i);
+                Parked{io:peer.io,prior:Some(peer.subjects.len()),..fresh}
+            }
+            None=>fresh,
+        })
+    }
+    #[cfg(test)]
+    fn park(&self,cursor:Option<String>,io:Local,subjects:BTreeSet<Subject>)->Result<(),ClientError> {
+        self.park_with_prior(cursor,io,subjects,None)
+    }
+    fn park_with_prior(&self,cursor:Option<String>,io:Local,subjects:BTreeSet<Subject>,prior:Option<usize>)->Result<(),ClientError> {
+        let expiry=Instant::now()+LIFETIME;
+        let mut map=self.parked.lock().map_err(|_|BUSY)?;
+        if cursor.is_some() && map.iter().any(|entry|entry.cursor==cursor){return Err(BUSY)}
+        if map.len()>=MAX_PARKED {
+            let i=map.iter().position(|p|p.cursor.is_none()).ok_or(BUSY)?;
+            map.remove(i);
+        }
+        map.push(Parked{io,expiry,cursor,subjects,prior});
+        // A cursor may never be presented. Reclaim without another request.
+        let weak=Arc::downgrade(&self.parked);
+        tokio::spawn(async move{
+            tokio::time::sleep_until(expiry.into()).await;
+            if let Some(map)=weak.upgrade(){
+                if let Ok(mut entries)=map.lock(){entries.retain(|v|v.expiry>Instant::now())}
+            }
+        });
+        Ok(())
+    }
+    pub(super) async fn call(&self,op:&'static str,args:Value,context:RequestContext<RoleServer>)->Result<Value,ClientError>{
+        let _live=self.start(context.id)?;
+        if context.ct.is_cancelled(){return Err(CANCELLED)}
+        #[cfg(target_os = "linux")]
+        let args = self.bind(op, args)?;
+        let honey=args["subject"]["honey_id"].as_str().map(|id|subject(&args,id));
+        let token=resume(op,&args);
+        let Parked{io,mut subjects,prior,..}=if token.is_none() && honey.is_none()
+            && matches!(op,"calls"|"search"|"references"|"trace"|"impact"){
+            self.ordinary(&args,Instant::now())?
+        }else if token.is_some() && matches!(op,"calls"|"references"|"trace"|"impact"){
+            self.checkout_page(token,honey,Instant::now(),args["limit"].as_u64().unwrap_or(100) as usize)?
+        }else{
+            self.checkout(token,honey,Instant::now())?
+        };
+        let guard=Guard::default();
+        let mut worker = Worker {
+            io,
+            control: guard.0.clone(),
+            #[cfg(target_os = "linux")]
+            workspace: self.workspace.clone(),
+        };
+        let task=tokio::task::spawn_blocking(move||{
+            let value=local::dispatch(&mut worker,op,args.clone())?;
+            Ok::<_,ClientError>((worker.io,continuation(op,args,&value),value))
+        });
+        let (io,token,value)=tokio::select!{
+            biased;
+            _=context.ct.cancelled()=>return Err(CANCELLED),
+            _=tokio::time::sleep(Duration::from_secs(30))=>return Err(ClientError::Timeout),
+            result=task=>result.map_err(|_|ClientError::Disconnected)??,
+        };
+        if context.ct.is_cancelled(){return Err(CANCELLED)}
+        guard.0.lock().map_err(|_|BUSY)?.interrupt=None;
+        remember(&mut subjects,&value);
+        if token.is_some() || !subjects.is_empty(){self.park_with_prior(token,io,subjects,prior)?}
+        Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn honey_requires_original_peer_and_release(){
+        let session=Session::default();
+        let packet=json!({"workspace":"w","release":"r","result":{"honey_id":"h"}});
+        let mut ids=BTreeSet::new();
+        remember(&mut ids,&packet);
+        let handle=Some(subject(&packet,"h"));
+        session.park(None,Local::default(),ids.clone()).unwrap();
+        let wrong=Some(subject(&json!({"workspace":"w","release":"r2"}),"h"));
+        assert!(session.checkout(None,wrong,Instant::now()).unwrap().subjects.is_empty());
+        assert!(Session::default().checkout(None,handle.clone(),Instant::now()).unwrap().subjects.is_empty());
+        assert_eq!(session.checkout(None,handle,Instant::now()).unwrap().subjects,ids);
+    }
+
+    #[tokio::test]
+    async fn cursor_requires_exact_context_and_expires() {
+        let session=Session::default();
+        let foreign=Session::default();
+        let mut q=json!({"workspace":"w","release":"old","request":{"op":"select","args":[null],"limit":1}});
+        let key=continuation("query",q.clone(),&json!({"result":{"next_cursor":"page"}})).unwrap();
+        session.park(Some(key),Local::default(),BTreeSet::new()).unwrap();
+        q["request"]["cursor"]=json!("page");
+        let mut wrong=q.clone();
+        wrong["release"]=json!("new");
+        assert!(matches!(session.checkout(resume("query",&wrong),None,Instant::now()),Err(BAD_CURSOR)));
+        assert!(matches!(foreign.checkout(resume("query",&q),None,Instant::now()),Err(BAD_CURSOR)));
+        assert!(matches!(session.checkout(resume("query",&q),None,Instant::now()+LIFETIME),Err(BAD_CURSOR)));
+        assert!(matches!(session.checkout(resume("query",&q),None,Instant::now()),Err(BAD_CURSOR)));
+    }
+
+    #[test]
+    fn request_ids_reused_by_another_proxy_are_independent(){
+        let a=Session::default();
+        let b=Session::default();
+        let id=rmcp::model::RequestId::Number(4);
+        let first=a.start(id.clone()).unwrap();
+        let _other=b.start(id.clone()).unwrap();
+        assert!(a.start(id.clone()).is_err());
+        drop(first);
+        assert!(a.start(id.clone()).is_ok());
+        assert!(b.start(id).is_err());
+    }
+}

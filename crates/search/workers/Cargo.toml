@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+
+[package]
+name = "triai-embed-worker"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "worker"
+path = "fastembed.rs"
+
+[dependencies]
+triai-search = { path = ".." }
+fastembed = { version = "=5.11.0", default-features = false, features = ["ort-load-dynamic"] }

@@ -1,0 +1,78 @@
+{
+  "cangjie/before.cj": {
+    "bytes": 146,
+    "declaration": [
+      45,
+      51
+    ],
+    "caller": [
+      94,
+      101
+    ],
+    "reference": [
+      133,
+      139
+    ],
+    "call": [
+      133,
+      143
+    ]
+  },
+  "cangjie/after.cj": {
+    "bytes": 150,
+    "declaration": [
+      45,
+      53
+    ],
+    "caller": [
+      96,
+      103
+    ],
+    "reference": [
+      135,
+      143
+    ],
+    "call": [
+      135,
+      147
+    ]
+  },
+  "arkts/before.ets": {
+    "bytes": 155,
+    "declaration": [
+      41,
+      47
+    ],
+    "caller": [
+      102,
+      109
+    ],
+    "reference": [
+      141,
+      147
+    ],
+    "call": [
+      141,
+      151
+    ]
+  },
+  "arkts/after.ets": {
+    "bytes": 159,
+    "declaration": [
+      41,
+      49
+    ],
+    "caller": [
+      104,
+      111
+    ],
+    "reference": [
+      143,
+      151
+    ],
+    "call": [
+      143,
+      155
+    ]
+  }
+}

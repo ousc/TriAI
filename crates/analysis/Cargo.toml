@@ -1,0 +1,29 @@
+[package]
+name = "triai-analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "triai-analyzer"
+path = "src/bin/triai-analyzer.rs"
+
+[dependencies]
+notify = "8"
+cap-std = "3"
+gix = { version = "=0.73.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+triai-core.workspace = true
+
+pulldown-cmark = { version = "0.13", default-features = false }
+tree-sitter = "=0.25.10"
+
+[dev-dependencies]
+tree-sitter-json = "=0.24.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

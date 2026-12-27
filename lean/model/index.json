@@ -426,15 +426,15 @@
     "module": "E2EG"
   },
   "68": {
-    "note": "否决追踪。保留被排除项的来源，区分无提议和有提议但遭否决。",
-    "base": "candidateItem · published · rejected · taskInput",
-    "formula": "R68 snap item claim ⇔ ex(task,frag,taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item))",
+    "note": "当前清单有可回溯任务来源的明确否决项，包含直接拒绝与有记录的撤回。",
+    "base": "candidateAt · candidateItem · published · rejected · taskInput",
+    "formula": "R68 snap item claim ⇔ ex(frag,task,candidateAt(snap,frag,claim,item) and taskInput(task,frag) and candidateItem(task,item,claim) and rejected(snap,item) and not published(snap,item))",
     "module": "E2EG"
   },
   "69": {
-    "note": "确认已排除全部同目标候选，其他未否决提议可独立保留。",
-    "base": "candidateItem · category · completeRanges · docRange · published · rangeAtDoc · rejected · releaseNo · tagAt · taskInput",
-    "formula": "R69 snap frag claim ⇔ ex(task,item,doc,rangeAtDoc(frag,doc) and R55(doc,snap,1) and taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item)) and not ex(label,R61(snap,frag,label,claim))",
+    "note": "文档适用且同片段同主张的清单完整、非空，每个成员均有任务来源并已明确否决。",
+    "base": "candidateAt · candidateItem · completeCandidates · completeRanges · docRange · published · rangeAtDoc · rejected · releaseNo · taskInput",
+    "formula": "R69 snap frag claim ⇔ ex(doc,rangeAtDoc(frag,doc) and R55(doc,snap,1)) and completeCandidates(snap,frag,claim) and ex(item,candidateAt(snap,frag,claim,item)) and not ex(item,candidateAt(snap,frag,claim,item) and not (ex(task,taskInput(task,frag) and candidateItem(task,item,claim)) and rejected(snap,item) and not published(snap,item)))",
     "module": "E2EG"
   },
   "70": {

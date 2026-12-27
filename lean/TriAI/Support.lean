@@ -22,12 +22,14 @@ def arities : List (String × Nat) := [
   ("byteSize", 2),
   ("callArity", 2),
   ("calleeName", 2),
+  ("candidateAt", 4),
   ("candidateItem", 3),
   ("captured", 2),
   ("category", 2),
   ("childAt", 3),
   ("clauseSpan", 2),
   ("closedGroup", 2),
+  ("completeCandidates", 3),
   ("completeDocRefs", 2),
   ("completeDomain", 2),
   ("completeOccurrenceMap", 1),
@@ -233,8 +235,8 @@ def deps : Atom → List String
   | .R65 _ _ _ _ _ => ["captured", "coveredInstance", "eventKey", "eventRow", "fullCapture"]
   | .R66 _ _ => ["closedGroup", "eventRow", "parentInput"]
   | .R67 _ _ _ _ => ["arguesAgainst", "asOf", "considered", "enabledIn", "envelope", "scopeOf", "statement"]
-  | .R68 _ _ _ => ["candidateItem", "published", "rejected", "taskInput"]
-  | .R69 _ _ _ => ["candidateItem", "category", "completeRanges", "docRange", "published", "rangeAtDoc", "rejected", "releaseNo", "tagAt", "taskInput"]
+  | .R68 _ _ _ => ["candidateAt", "candidateItem", "published", "rejected", "taskInput"]
+  | .R69 _ _ _ => ["candidateAt", "candidateItem", "completeCandidates", "completeRanges", "docRange", "published", "rangeAtDoc", "rejected", "releaseNo", "taskInput"]
   | .R70 _ _ => ["asOf", "baseline", "buildPath", "byteSize", "callArity", "completeOccurrenceMap", "completeScope", "envelope", "expects", "exported", "fileIn", "formalArity", "judgement", "lexical", "manifestAt", "memberOf", "occurrenceKey", "optionAt", "parameterType", "proposed", "rangeAt", "requiresFlag", "scopeFile", "scopeLink", "spelling", "targetUnit", "validTarget"]
   | .R71 _ _ _ _ => ["asOf", "baseline", "buildPath", "byteSize", "callArity", "completeDomain", "completeScope", "envelope", "expects", "exported", "fileIn", "formalArity", "judgement", "lexical", "manifestAt", "memberOf", "optionAt", "parameterType", "postCase", "preCase", "proposed", "rangeAt", "requiresFlag", "scopeFile", "scopeLink", "spelling", "targetUnit", "validTarget"]
   | .R72 _ _ _ => ["postCase", "preCase"]
@@ -1430,6 +1432,7 @@ theorem support (a b : Base) (dom : a.ids = b.ids) (q : Atom)
   | R68 x0 x1 x2 =>
     simp only [deps] at same
     have e := R68_reads a b dom
+      (same "candidateAt" (by decide))
       (same "candidateItem" (by decide))
       (same "published" (by decide))
       (same "rejected" (by decide))
@@ -1439,15 +1442,15 @@ theorem support (a b : Base) (dom : a.ids = b.ids) (q : Atom)
   | R69 x0 x1 x2 =>
     simp only [deps] at same
     have e := R69_reads a b dom
+      (same "candidateAt" (by decide))
       (same "candidateItem" (by decide))
-      (same "category" (by decide))
+      (same "completeCandidates" (by decide))
       (same "completeRanges" (by decide))
       (same "docRange" (by decide))
       (same "published" (by decide))
       (same "rangeAtDoc" (by decide))
       (same "rejected" (by decide))
       (same "releaseNo" (by decide))
-      (same "tagAt" (by decide))
       (same "taskInput" (by decide))
     change R69B a x0 x1 x2 = R69B b x0 x1 x2
     rw [e]

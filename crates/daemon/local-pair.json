@@ -1,0 +1,11 @@
+{
+  "request": {
+    "id": "90071992547409931234567",
+    "op": "job_events",
+    "args": { "workspace": "fixture", "job_id": "build-a", "after": "90071992547409931234567" }
+  },
+  "reply": {
+    "id": "90071992547409931234567",
+    "result": { "sequence": "90071992547409931234568", "events": ["event-a"], "gap": false }
+  }
+}

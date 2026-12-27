@@ -1,0 +1,24 @@
+{
+  "lbug": {
+    "version":"0.24.1",
+    "checksum":"49b9e16e050aace886686d44491ea086d76738d9092940fe4197e09f783d0594",
+    "link":"static",
+    "arrow":false
+  },
+  "cpp":"20",
+  "cmake_min":"3.15",
+  "python_min":"3.9",
+  "openssl_major":3,
+  "targets":{
+    "aarch64-apple-darwin":{"compiler":"Xcode 16+","sdk":"macOS 14.0 deployment","runtime":"system libc++"},
+    "x86_64-apple-darwin":{"compiler":"Xcode 16+","sdk":"macOS 14.0 deployment","runtime":"system libc++"},
+    "x86_64-unknown-linux-gnu":{"compiler":"system GCC and G++ 13","sdk":"Ubuntu 24.04","runtime":"/usr/lib/x86_64-linux-gnu/libstdc++.so.6"},
+    "x86_64-pc-windows-msvc":{"compiler":"MSVC 2022","sdk":"Windows SDK x64","runtime":"MSVC 14 x64"}
+  },
+  "external":{
+    "x86_64-apple-darwin":{
+      "file":"liblbug-osx-x86_64.tar.gz",
+      "sha256":"d1fa5d829597a7dc94471cef9842beae90d641bfb74bc43eca04e0522d663993"
+    }
+  }
+}

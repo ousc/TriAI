@@ -1,0 +1,25 @@
+{
+  "repository": "https://github.com/harmony-contrib/tree-sitter-arkts.git",
+  "commit": "9a97c1e6ac93bc07732c15050a0e560bc63c8d78",
+  "version": "0.3.0",
+  "abi": 14,
+  "license": "MIT",
+  "sha256": {
+    "Cargo.toml": "059a60ca06115616af713aa0a1c8831a7546086f681b2a858739f52f1b0f635b",
+    "LICENSE": "048e4dcb7a71fb725495ebb3e7052d0e76dcb6705b828af8b9b461df10bcd8ca",
+    "bindings/rust/build.rs": "72ab37fc08af83bd59897d075cdacc76eb231ed0443ef23104942f0026d91bbc",
+    "bindings/rust/lib.rs": "3d4a3196cac00a004c55d8727a45ba4477ddff4ff18fe926c3822f3becd508dc",
+    "common/scanner.h": "4bf405a29f86c49fd97b8835271981069358bc795b9a05bb7171246611b39fb1",
+    "queries/highlights.scm": "0b69681350bc7c578aac76ebc5d860ad0ffa1b2e81d362cbc860c27f1c0c36c8",
+    "queries/locals.scm": "c3680f9b56276fb2ccc9f1d5f4d03dbca5d64bdf3e6d52ce5a4ad342cec162d5",
+    "queries/tags.scm": "d7ab3318f0ebe9949baa0235e1ef0153beab61858e5da4caebdf9c16fa954e0c",
+    "src/grammar.json": "3e968a6a426eff3c64b24aa0c0aa0c817cbb2735df6bdc3faa0c2832aeb7f92b",
+    "src/node-types.json": "784632499277cbbe23b9a463a9fa2ac778097664f15981ef6d48cb9fcdc2ead2",
+    "src/parser.c": "8d79c37bd1e426135657937863b8b30c6dc116847ada9225ba71996aa3469706",
+    "src/scanner.c": "07d8c0aba514af510ce21bfecafcf8d464af3f17d718beb37c82c01f02f823fa",
+    "src/tree_sitter/alloc.h": "b29c1c9fb7cc82f58c84b376df1297d6e2737a1d655fd356db0859e3c29c2fea",
+    "src/tree_sitter/array.h": "4ff743903dc46f5db6aa54f31c6b4d160a8a9779e5b2ab1ee59ae7ebcd850ea1",
+    "src/tree_sitter/parser.h": "a1f6ef161fbaf48a0e10fca90ef5290a062462b307b3898aa562993853b9f80a",
+    "tree-sitter.json": "4f97d6c8a3e7ce626d5e43ebcbe9417989bcabb4b165720eff10687990d80044"
+  }
+}

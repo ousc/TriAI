@@ -1,8 +1,8 @@
-# 160 个输入关系的字段审计
+# 162 个输入关系的字段审计
 
 [系统规范](README.md) · [存储设计](storage.md) · [反向依赖](schema.md) · [三个局部化简的 Lean 证明](../lean/Projection.lean)
 
-**160 是当前规则的叶谓词数量。418 个列位中，18 个有具体的 Lean 删列反例，其余 400 个不能称为已经证明必需。** 这 18 个见证只在各自的 Base 模型中成立。它们没有证明两份输入同时满足完整的发布包约束，更没有排除从原文、字典或其他编码取得相同信息的可能性。
+**162 是当前规则的叶谓词数量。425 个列位中，18 个有具体的 Lean 删列反例，其余 407 个不能称为已经证明必需。** 这 18 个见证只在各自的 Base 模型中成立。它们没有证明两份输入同时满足完整的发布包约束，更没有排除从原文、字典或其他编码取得相同信息的可能性。
 
 ## 1　怎样判断一列是否必需
 
@@ -56,12 +56,14 @@ lake env lean -DwarningAsError=true Projection.lean
 | [byteSize](schema.md#byteSize) | 字节视图 | `0 blob` — · `1 size` 字节长度视图 |
 | [callArity](schema.md#callArity) | 语法视图 | `0 ref` — · `1 n` — |
 | [calleeName](schema.md#calleeName) | 语法视图 | `0 site` — · `1 ref` — |
+| [candidateAt](schema.md#candidateAt) | 任务归档 | `0 snap` — · `1 frag` — · `2 claim` — · `3 item` — |
 | [candidateItem](schema.md#candidateItem) | 任务归档 | `0 task` — · `1 item` — · `2 clause` — |
 | [captured](schema.md#captured) | 运行与协议 | `0 snap` — · `1 eventId` — |
 | [category](schema.md#category) | 发布与构建 | `0 snap` — · `1 label` — |
 | [childAt](schema.md#childAt) | 语法视图 | `0 site` — · `1 i` — · `2 arg` — |
 | [clauseSpan](schema.md#clauseSpan) | 文档与裁定 | `0 clause` — · `1 frag` — |
 | [closedGroup](schema.md#closedGroup) | 覆盖证书 | `0 eventId` — · `1 group` — |
+| [completeCandidates](schema.md#completeCandidates) | 覆盖证书 | `0 snap` — · `1 frag` — · `2 claim` — |
 | [completeDocRefs](schema.md#completeDocRefs) | 覆盖证书 | `0 new` — · `1 f2` — |
 | [completeDomain](schema.md#completeDomain) | 覆盖证书 | `0 old` — · `1 new` — |
 | [completeOccurrenceMap](schema.md#completeOccurrenceMap) | 覆盖证书 | `0 change` — |

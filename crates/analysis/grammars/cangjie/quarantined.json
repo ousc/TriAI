@@ -1,0 +1,24 @@
+{
+  "repository": "https://gitcode.com/2301_81676461/tree-sitter-cangjie.git",
+  "commit": "62cdce1d6b39e9397b25bd6993eae15823349997",
+  "version": "0.1.0",
+  "abi": 15,
+  "license": null,
+  "sha256": {
+    "Cargo.toml": "85191a4f05bfbf795641142cec923b921e56ba3490f02f4ddc95b6bb0a97c631",
+    "build.rs": "7a5188fbb14e1f4c2a93a140d2a0fb3b51321bd033235f0b40bc7c52fdb6cee0",
+    "grammar/tree-sitter.json": "19ec271b08826ad04f77e7b6c483f09eccac1421cae1abb6ed6e6e10ceaf0691",
+    "lib.rs": "3ff1b49332e9a305eeeecdde8ad4aa404c3efe8597f537164ed392161d422894",
+    "queries/highlights.scm": "f873492d3dc4802f0ffeca10f9e3974f92e6b1a86f6bddbd7b795bdc1ca2f681",
+    "queries/indents.scm": "66250d320d825c942df40adfb27b142e5352762c7a175b0b91a30caaa8c97a62",
+    "queries/tags.scm": "58e03d47b5e9b2c678d643ea2246a815d5148c04eaf4373650716f1c7cfbe372",
+    "queries/textobjects.scm": "8332619cbe6c3ec36d07531c7e2cf311be1187ddd2fc4aee2c5a2964c402ae9c",
+    "scanner.rs": "68a183679a5cd7e257a533bad455be548085564a94f93acbc98ce23b005c7501",
+    "src/grammar.json": "6106418e7040930293d9545efae1828c8164dd15ddb90efa7cd5de2ae8d0025f",
+    "src/node-types.json": "9d8d26061cd071c4d85f78a154b4f4d10f18c5d030e8095c75d663aac1f9ad96",
+    "src/parser.c": "b579d6c46dbad1750b67895674b3fcca2c9e668485f24d729fb43e95d4bf8e98",
+    "src/tree_sitter/alloc.h": "b29c1c9fb7cc82f58c84b376df1297d6e2737a1d655fd356db0859e3c29c2fea",
+    "src/tree_sitter/array.h": "5bdf6ed1a78e3409fd443e085ca967a64c188a5d082aaf7f819bccd53a471c94",
+    "src/tree_sitter/parser.h": "180b893c8734778fd32f372dfbc27bd6ad1cd2221f26150b31256ff6716320d2"
+  }
+}

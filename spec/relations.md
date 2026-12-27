@@ -946,29 +946,29 @@ R67 snap decision alternative reason ⇔ ex(ev,v,k,asOf(snap,v,k) and visibleAt(
 
 ## R68　已否决的提议
 
-否决追踪。保留被排除项的来源，区分无提议和有提议但遭否决。
+当前清单有可回溯任务来源的明确否决项，包含直接拒绝与有记录的撤回。
 
 ```text
-R68 snap item claim ⇔ ex(task,frag,taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item))
+R68 snap item claim ⇔ ex(frag,task,candidateAt(snap,frag,claim,item) and taskInput(task,frag) and candidateItem(task,item,claim) and rejected(snap,item) and not published(snap,item))
 ```
 
 [证明 R68_correct 和 R68_reads](../lean/TriAI/E2EG.lean) · [推导与依据](../lean/README.md#rel68)
 
-依赖表　[candidateItem](schema.md#candidateItem)、[published](schema.md#published)、[rejected](schema.md#rejected)、[taskInput](schema.md#taskInput)
+依赖表　[candidateAt](schema.md#candidateAt)、[candidateItem](schema.md#candidateItem)、[published](schema.md#published)、[rejected](schema.md#rejected)、[taskInput](schema.md#taskInput)
 
 <a id="R69"></a>
 
 ## R69　同一主张的候选全部排除
 
-确认已排除全部同目标候选，其他未否决提议可独立保留。
+文档适用且同片段同主张的清单完整、非空，每个成员均有任务来源并已明确否决。
 
 ```text
-R69 snap frag claim ⇔ ex(task,item,doc,rangeAtDoc(frag,doc) and R55(doc,snap,1) and taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item)) and not ex(label,R61(snap,frag,label,claim))
+R69 snap frag claim ⇔ ex(doc,rangeAtDoc(frag,doc) and R55(doc,snap,1)) and completeCandidates(snap,frag,claim) and ex(item,candidateAt(snap,frag,claim,item)) and not ex(item,candidateAt(snap,frag,claim,item) and not (ex(task,taskInput(task,frag) and candidateItem(task,item,claim)) and rejected(snap,item) and not published(snap,item)))
 ```
 
 [证明 R69_correct 和 R69_reads](../lean/TriAI/E2EG.lean) · [推导与依据](../lean/README.md#rel69)
 
-依赖表　[candidateItem](schema.md#candidateItem)、[category](schema.md#category)、[completeRanges](schema.md#completeRanges)、[docRange](schema.md#docRange)、[published](schema.md#published)、[rangeAtDoc](schema.md#rangeAtDoc)、[rejected](schema.md#rejected)、[releaseNo](schema.md#releaseNo)、[tagAt](schema.md#tagAt)、[taskInput](schema.md#taskInput)
+依赖表　[candidateAt](schema.md#candidateAt)、[candidateItem](schema.md#candidateItem)、[completeCandidates](schema.md#completeCandidates)、[completeRanges](schema.md#completeRanges)、[docRange](schema.md#docRange)、[published](schema.md#published)、[rangeAtDoc](schema.md#rangeAtDoc)、[rejected](schema.md#rejected)、[releaseNo](schema.md#releaseNo)、[taskInput](schema.md#taskInput)
 
 <a id="R70"></a>
 

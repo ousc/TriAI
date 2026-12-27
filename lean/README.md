@@ -2,7 +2,7 @@
 
 [在线设计与证明进度](https://triai-code-knowledge-atlas.toasty-hippo-0960.chatgpt.site/#proofs) · [证明边界](#scopeLean) · [知识库正文](#map) · [Agent 与增量更新](#agent)
 
-以 [v1 系统规范](../spec/README.md) 为实现入口。共 457 条定理。其中 427 条覆盖 85 项关系的求值和读取范围、组合查询、更新与离线回答。另有 30 条检验[行为组合与生成集](../spec/composition.md)，包括 Worker 监听器的两轮观测。组合定理从给定单步语义开始，System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
+以 [v1 系统规范](../spec/README.md) 为实现入口。当前源码含 162 个基础签名、425 个参数位置与 459 条定理声明。其中 429 条涉及 85 项关系的求值和读取范围、组合查询、更新与离线回答，另有 30 条检验[行为组合与生成集](../spec/composition.md)，包括 Worker 监听器的两轮观测。组合定理从给定单步语义开始，System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
 
 ## 如何复查
 
@@ -16,7 +16,7 @@ bash check.sh
 lake env lean --run Demo.lean
 ```
 
-[TriAI.lean](TriAI.lean) 导入全部模块。[check.sh](check.sh) 逐文件将警告视为错误，并逐项执行 `#print axioms`。[audit.txt](audit.txt) 为本次检查记录。部分定理使用经典选择、命题外延和商类型公理。无占位证明。
+[TriAI.lean](TriAI.lean) 导入全部模块。[check.sh](check.sh) 逐文件将警告视为错误，并逐项执行 `#print axioms`。[audit.txt](audit.txt) 保留主分支的 457 条历史审计记录，其中 30 条涉及行为组合与生成集。本分支修改了 R68、R69 及读取范围，新增两条审核不变量，尚未重新审计。[Demo.lean](Demo.lean) 会先检查 12 组审核样本和一组增量序列，失败时抛出错误，成功后沿用原有六行输出。新规则、证明及示例需在 Lean 4.19.0 下重新执行上述检查。部分定理使用经典选择、命题外延和商类型公理。无占位证明。
 
 ## 证明索引
 
@@ -49,6 +49,7 @@ lake env lean --run Demo.lean
 | [ListenerComposition.lean](TriAI/ListenerComposition.lean) | 监听器身份去重、顺序组合与两轮状态恢复 | 7 |
 | [Optimizer.lean](TriAI/Optimizer.lean) | 有限候选的全局最优性 | 9 |
 | [Queries.lean](TriAI/Queries.lean) | 关系代数基础模型 | 10 |
+| [Review.lean](TriAI/Review.lean) | 否决互斥、清单完整与逐项拒绝 | 2 |
 | [Routing.lean](TriAI/Routing.lean) | 部署上下文与资源重叠 | 7 |
 | [Support.lean](TriAI/Support.lean) | 原子查询的充分读取范围 | 1 |
 | [System.lean](TriAI/System.lean) | 合法性、提交、拒绝、离线复用与端到端等价 | 20 |
@@ -106,6 +107,8 @@ lake env lean --run Demo.lean
 **Optimizer**　`enumerates`、`enumerateCount`、`bestCorrect`、`passesIff`、`feasibleIff`、`globalMinimum`、`noSolutionIff`、`exhaustive`、`decoder`
 
 **Queries**　`joinCorrect`、`correct`、`removedCorrect`、`directCall`、`offline`、`allPlans`、`sufficientReads`、`incCorrect`、`incAnswers`、`compatibilityIff`
+
+**Review**　`rejectionExclusive`、`allRejected`
 
 **Routing**　`overlap`、`adjacentExcluded`、`necessary`、`sameContext`、`wrongDeployment`、`resourceScoped`、`wrongResourceContext`
 
@@ -2241,21 +2244,23 @@ RPC 与 HTTP 按服务、方法、路由模板、部署映射及版本协商关�
 
 #### R68　已否决的提议
 
-**Lean 已验证** [R68_correct 与 R68_reads](TriAI/E2EG.lean) 　否决追踪。保留被排除项的来源，区分无提议和有提议但遭否决。
+**待复验** [R68_correct 与 R68_reads](TriAI/E2EG.lean) 　当前清单有可回溯任务来源的明确否决项，包含直接拒绝与有记录的撤回。
 
-充分输入表（另需相同活动域）　candidateItem · published · rejected · taskInput
+充分输入表（另需相同活动域）　candidateAt · candidateItem · published · rejected · taskInput
 
-> R68 snap item claim ⇔ ex(task,frag,taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item))
+> R68 snap item claim ⇔ ex(frag,task,candidateAt(snap,frag,claim,item) and taskInput(task,frag) and candidateItem(task,item,claim) and rejected(snap,item) and not published(snap,item))
 
 <a id="rel69"></a>
 
 #### R69　同一主张的候选全部排除
 
-**Lean 已验证** [R69_correct 与 R69_reads](TriAI/E2EG.lean) 　确认已排除全部同目标候选，其他未否决提议可独立保留。
+**待复验** [R69_correct 与 R69_reads](TriAI/E2EG.lean) 　文档适用且同片段同主张的清单完整、非空，每个成员均有任务来源并已明确否决。
 
-充分输入表（另需相同活动域）　candidateItem · category · completeRanges · docRange · published · rangeAtDoc · rejected · releaseNo · tagAt · taskInput
+充分输入表（另需相同活动域）　candidateAt · candidateItem · completeCandidates · completeRanges · docRange · published · rangeAtDoc · rejected · releaseNo · taskInput
 
-> R69 snap frag claim ⇔ ex(task,item,doc,rangeAtDoc(frag,doc) and R55(doc,snap,1) and taskInput(task,frag) and candidateItem(task,item,claim) and published(snap,item) and rejected(snap,item)) and not ex(label,R61(snap,frag,label,claim))
+> R69 snap frag claim ⇔ ex(doc,rangeAtDoc(frag,doc) and R55(doc,snap,1)) and completeCandidates(snap,frag,claim) and ex(item,candidateAt(snap,frag,claim,item)) and not ex(item,candidateAt(snap,frag,claim,item) and not (ex(task,taskInput(task,frag) and candidateItem(task,item,claim)) and rejected(snap,item) and not published(snap,item)))
+
+[审核不变量](TriAI/Review.lean)约束同一快照内的发布和否决结果。任务和候选可跨快照复用，`candidateAt` 只枚举当前快照中指定片段与主张的成员。完整性见证 `completeCandidates` 需由发布外围核对冻结清单和来源。待审项或仅缺少 R61 都不能证明全部否决。直接拒绝和有明确决定的撤回均投影为当前否决，具体原因从审核归档回放。
 
 <a id="rel74"></a>
 

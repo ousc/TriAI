@@ -1,0 +1,30 @@
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "triai-search-lance"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+text = ["triai-search/text"]
+
+[dependencies]
+triai-core = { path = "../../core" }
+triai-search = { path = ".." }
+arrow-array = "56.2"
+arrow-schema = "56.2"
+futures = "0.3"
+lancedb = { version = "=0.22.3", default-features = false }
+
+[dev-dependencies]
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -93,12 +93,12 @@ theorem R67_reads (db alt : Base) (_domainEq : db.ids = alt.ids)
     h_asOf,
     h_considered]
 
--- 否决追踪。保留被排除项的来源，区分无提议和有提议但遭否决。
+-- 当前清单有可回溯任务来源的明确否决项，包含直接拒绝与有记录的撤回。
 def R68P (db : Base) (snap item claim : Nat) : Prop :=
-  (∃ task ∈ db.ids, (∃ frag ∈ db.ids, ((fact db "taskInput" [task, frag]) ∧ (fact db "candidateItem" [task, item, claim]) ∧ (fact db "published" [snap, item]) ∧ (fact db "rejected" [snap, item]))))
+  (∃ frag ∈ db.ids, (∃ task ∈ db.ids, ((fact db "candidateAt" [snap, frag, claim, item]) ∧ (fact db "taskInput" [task, frag]) ∧ (fact db "candidateItem" [task, item, claim]) ∧ (fact db "rejected" [snap, item]) ∧ (¬ (fact db "published" [snap, item])))))
 
 def R68B (db : Base) (snap item claim : Nat) : Bool :=
-  (someId db (fun task => (someId db (fun frag => ((scan db "taskInput" [task, frag]) && (scan db "candidateItem" [task, item, claim]) && (scan db "published" [snap, item]) && (scan db "rejected" [snap, item]))))))
+  (someId db (fun frag => (someId db (fun task => ((scan db "candidateAt" [snap, frag, claim, item]) && (scan db "taskInput" [task, frag]) && (scan db "candidateItem" [task, item, claim]) && (scan db "rejected" [snap, item]) && (!(scan db "published" [snap, item])))))))
 
 theorem R68_correct (db : Base) (snap item claim : Nat) :
     R68B db snap item claim = true ↔ R68P db snap item claim := by
@@ -107,6 +107,7 @@ theorem R68_correct (db : Base) (snap item claim : Nat) :
 
 -- Changing any other base tables preserves this answer.
 theorem R68_reads (db alt : Base) (_domainEq : db.ids = alt.ids)
+    (h_candidateAt : scan db "candidateAt" = scan alt "candidateAt")
     (h_candidateItem : scan db "candidateItem" = scan alt "candidateItem")
     (h_published : scan db "published" = scan alt "published")
     (h_rejected : scan db "rejected" = scan alt "rejected")
@@ -116,34 +117,35 @@ theorem R68_reads (db alt : Base) (_domainEq : db.ids = alt.ids)
   simp only [R68B,
     someId,
     _domainEq,
+    h_candidateAt,
     h_candidateItem,
     h_published,
     h_rejected,
     h_taskInput]
 
--- 确认已排除全部同目标候选，其他未否决提议可独立保留。
+-- 文档适用且同片段同主张的清单完整、非空，每个成员均有任务来源并已明确否决。
 def R69P (db : Base) (snap frag claim : Nat) : Prop :=
-  ((∃ task ∈ db.ids, (∃ item ∈ db.ids, (∃ doc ∈ db.ids, ((fact db "rangeAtDoc" [frag, doc]) ∧ (R55P db doc snap 1) ∧ (fact db "taskInput" [task, frag]) ∧ (fact db "candidateItem" [task, item, claim]) ∧ (fact db "published" [snap, item]) ∧ (fact db "rejected" [snap, item]))))) ∧ (¬ (∃ label ∈ db.ids, (R61P db snap frag label claim))))
+  ((∃ doc ∈ db.ids, ((fact db "rangeAtDoc" [frag, doc]) ∧ (R55P db doc snap 1))) ∧ (fact db "completeCandidates" [snap, frag, claim]) ∧ (∃ item ∈ db.ids, (fact db "candidateAt" [snap, frag, claim, item])) ∧ (¬ (∃ item ∈ db.ids, ((fact db "candidateAt" [snap, frag, claim, item]) ∧ (¬ ((∃ task ∈ db.ids, ((fact db "taskInput" [task, frag]) ∧ (fact db "candidateItem" [task, item, claim]))) ∧ (fact db "rejected" [snap, item]) ∧ (¬ (fact db "published" [snap, item]))))))))
 
 def R69B (db : Base) (snap frag claim : Nat) : Bool :=
-  ((someId db (fun task => (someId db (fun item => (someId db (fun doc => ((scan db "rangeAtDoc" [frag, doc]) && (R55B db doc snap 1) && (scan db "taskInput" [task, frag]) && (scan db "candidateItem" [task, item, claim]) && (scan db "published" [snap, item]) && (scan db "rejected" [snap, item])))))))) && (!(someId db (fun label => (R61B db snap frag label claim)))))
+  ((someId db (fun doc => ((scan db "rangeAtDoc" [frag, doc]) && (R55B db doc snap 1)))) && (scan db "completeCandidates" [snap, frag, claim]) && (someId db (fun item => (scan db "candidateAt" [snap, frag, claim, item]))) && (!(someId db (fun item => ((scan db "candidateAt" [snap, frag, claim, item]) && (!((someId db (fun task => ((scan db "taskInput" [task, frag]) && (scan db "candidateItem" [task, item, claim])))) && (scan db "rejected" [snap, item]) && (!(scan db "published" [snap, item])))))))))
 
 theorem R69_correct (db : Base) (snap frag claim : Nat) :
     R69B db snap frag claim = true ↔ R69P db snap frag claim := by
   simp only [R69B, R69P,
-    and_assoc, or_assoc, scan_ok, someId_ok, Bool.and_eq_true, Bool.or_eq_true, neg_ok, decide_eq_true_eq, R55_correct, R61_correct]
+    and_assoc, or_assoc, scan_ok, someId_ok, Bool.and_eq_true, Bool.or_eq_true, neg_ok, decide_eq_true_eq, R55_correct]
 
 -- Changing any other base tables preserves this answer.
 theorem R69_reads (db alt : Base) (_domainEq : db.ids = alt.ids)
+    (h_candidateAt : scan db "candidateAt" = scan alt "candidateAt")
     (h_candidateItem : scan db "candidateItem" = scan alt "candidateItem")
-    (h_category : scan db "category" = scan alt "category")
+    (h_completeCandidates : scan db "completeCandidates" = scan alt "completeCandidates")
     (h_completeRanges : scan db "completeRanges" = scan alt "completeRanges")
     (h_docRange : scan db "docRange" = scan alt "docRange")
     (h_published : scan db "published" = scan alt "published")
     (h_rangeAtDoc : scan db "rangeAtDoc" = scan alt "rangeAtDoc")
     (h_rejected : scan db "rejected" = scan alt "rejected")
     (h_releaseNo : scan db "releaseNo" = scan alt "releaseNo")
-    (h_tagAt : scan db "tagAt" = scan alt "tagAt")
     (h_taskInput : scan db "taskInput" = scan alt "taskInput") :
     R69B db = R69B alt := by
   funext snap frag claim
@@ -151,8 +153,9 @@ theorem R69_reads (db alt : Base) (_domainEq : db.ids = alt.ids)
     someId,
     _domainEq,
     (R55_reads db alt _domainEq h_completeRanges h_docRange h_releaseNo),
-    (R61_reads db alt _domainEq h_candidateItem h_category h_completeRanges h_docRange h_published h_rangeAtDoc h_rejected h_releaseNo h_tagAt h_taskInput),
+    h_candidateAt,
     h_candidateItem,
+    h_completeCandidates,
     h_published,
     h_rangeAtDoc,
     h_rejected,

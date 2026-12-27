@@ -1,0 +1,560 @@
+{
+  "protocol": 1,
+  "errors": [
+    "BAD_PROTOCOL",
+    "BAD_FRAME",
+    "DUPLICATE_REQUEST",
+    "UNAUTHORIZED",
+    "FORBIDDEN",
+    "NO_RELEASE",
+    "BAD_QUERY",
+    "BAD_CURSOR",
+    "INDEX_NOT_READY",
+    "BUSY",
+    "TIMEOUT",
+    "CANCELLED",
+    "BAD_PACKAGE",
+    "BAD_SOURCE",
+    "INVALID_BASE",
+    "STALE_PARENT",
+    "DUPLICATE_RELEASE",
+    "REPLAY_MISMATCH",
+    "INTERNAL"
+  ],
+  "operations": {
+    "calls": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "target",
+        "symbol",
+        "direction",
+        "scope",
+        "limit",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "target",
+        "symbol",
+        "direction",
+        "scope"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "coverage",
+        "next_cursor",
+        "items"
+      ]
+    },
+    "context": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release"
+      ],
+      "required": [],
+      "output": [
+        "workspace",
+        "release",
+        "rule_version",
+        "targets",
+        "snapshots",
+        "changes"
+      ]
+    },
+    "explain": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "subject",
+        "view",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "subject",
+        "view"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "rule_version",
+        "result"
+      ]
+    },
+    "impact": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "change",
+        "limit",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "change"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "coverage",
+        "next_cursor",
+        "items"
+      ]
+    },
+    "query": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "request"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "request"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "result"
+      ]
+    },
+    "references": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "target",
+        "declaration",
+        "limit",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "target",
+        "declaration"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "coverage",
+        "next_cursor",
+        "items"
+      ]
+    },
+    "search": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "text",
+        "mode",
+        "limit",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "text",
+        "mode"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "coverage",
+        "next_cursor",
+        "items"
+      ]
+    },
+    "trace": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "run",
+        "send",
+        "limit",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "run",
+        "send"
+      ],
+      "output": [
+        "workspace",
+        "release",
+        "coverage",
+        "next_cursor",
+        "items"
+      ]
+    },
+    "init": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "package"
+      ],
+      "required": [
+        "workspace",
+        "package"
+      ],
+      "output": [
+        "release"
+      ]
+    },
+    "commit": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "parent",
+        "package",
+        "patch"
+      ],
+      "required": [
+        "workspace",
+        "parent",
+        "package",
+        "patch"
+      ],
+      "output": [
+        "release"
+      ]
+    },
+    "restore": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "package",
+        "log"
+      ],
+      "required": [
+        "workspace",
+        "package",
+        "log"
+      ],
+      "output": [
+        "release"
+      ]
+    },
+    "propose": {
+      "permission": "propose",
+      "input": [
+        "workspace",
+        "release",
+        "proposal"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "proposal"
+      ],
+      "output": [
+        "proposal_id"
+      ]
+    },
+    "cancel": {
+      "permission": "read",
+      "input": [
+        "request_id"
+      ],
+      "required": [
+        "request_id"
+      ],
+      "output": [
+        "cancelled"
+      ]
+    },
+    "workspace_get": {
+      "permission": "manage",
+      "input": [
+        "workspace"
+      ],
+      "required": [
+        "workspace"
+      ],
+      "output": [
+        "revision",
+        "configuration"
+      ]
+    },
+    "workspace_save": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "revision",
+        "configuration"
+      ],
+      "required": [
+        "workspace",
+        "revision",
+        "configuration"
+      ],
+      "output": [
+        "revision"
+      ]
+    },
+    "workspace_remove": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "revision"
+      ],
+      "required": [
+        "workspace",
+        "revision"
+      ],
+      "output": [
+        "removed"
+      ]
+    },
+    "build": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "revision"
+      ],
+      "required": [
+        "workspace",
+        "revision"
+      ],
+      "output": [
+        "job_id"
+      ]
+    },
+    "jobs": {
+      "permission": "read",
+      "input": [
+        "workspace"
+      ],
+      "required": [
+        "workspace"
+      ],
+      "output": [
+        "job_ids"
+      ]
+    },
+    "job_cancel": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "job_id"
+      ],
+      "required": [
+        "workspace",
+        "job_id"
+      ],
+      "output": [
+        "cancelled"
+      ]
+    },
+    "job_retry": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "job_id"
+      ],
+      "required": [
+        "workspace",
+        "job_id"
+      ],
+      "output": [
+        "job_id"
+      ]
+    },
+    "job_events": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "job_id",
+        "after"
+      ],
+      "required": [
+        "workspace",
+        "job_id",
+        "after"
+      ],
+      "output": [
+        "sequence",
+        "events",
+        "gap"
+      ]
+    },
+    "overview": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release"
+      ],
+      "required": [
+        "workspace",
+        "release"
+      ],
+      "output": [
+        "release",
+        "summary"
+      ]
+    },
+    "history": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "cursor"
+      ],
+      "required": [
+        "workspace"
+      ],
+      "output": [
+        "releases",
+        "next_cursor"
+      ]
+    },
+    "symbol": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "symbol"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "symbol"
+      ],
+      "output": [
+        "release",
+        "label",
+        "location"
+      ]
+    },
+    "compare": {
+      "permission": "read",
+      "input": [
+        "workspace",
+        "release",
+        "other_release",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "other_release"
+      ],
+      "output": [
+        "release",
+        "other_release",
+        "differences",
+        "next_cursor"
+      ]
+    },
+    "review_queue": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "release",
+        "cursor"
+      ],
+      "required": [
+        "workspace",
+        "release"
+      ],
+      "output": [
+        "release",
+        "candidates",
+        "next_cursor"
+      ]
+    },
+    "review_decide": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "release",
+        "revision",
+        "decision"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "revision",
+        "decision"
+      ],
+      "output": [
+        "job_id"
+      ]
+    },
+    "source": {
+      "permission": "replay",
+      "input": [
+        "workspace",
+        "release",
+        "object_id",
+        "offset",
+        "length"
+      ],
+      "required": [
+        "workspace",
+        "release",
+        "object_id",
+        "offset",
+        "length"
+      ],
+      "output": [
+        "release",
+        "chunk"
+      ]
+    },
+    "settings_get": {
+      "permission": "manage",
+      "input": [
+        "workspace"
+      ],
+      "required": [
+        "workspace"
+      ],
+      "output": [
+        "revision",
+        "settings"
+      ]
+    },
+    "settings_save": {
+      "permission": "manage",
+      "input": [
+        "workspace",
+        "revision",
+        "settings"
+      ],
+      "required": [
+        "workspace",
+        "revision",
+        "settings"
+      ],
+      "output": [
+        "revision",
+        "effective_scope"
+      ]
+    },
+    "diagnostics": {
+      "permission": "manage",
+      "input": [
+        "workspace"
+      ],
+      "required": [
+        "workspace"
+      ],
+      "output": [
+        "report"
+      ]
+    }
+  }
+}
