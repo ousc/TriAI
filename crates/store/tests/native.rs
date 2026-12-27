@@ -50,6 +50,15 @@ fn expect_duplicate(result: Result<(), Error>, name: &str) {
 
 #[test]
 fn composite_key_commit_rollback_and_reopen() -> TestResult {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetACP() -> u32;
+        }
+        // SAFETY: GetACP takes no arguments and returns the process code page.
+        assert_eq!(unsafe { GetACP() }, 65001, "missing UTF-8 process manifest");
+    }
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("知识 库.lbug");
     let args = "[256,18446744073709551615]";
@@ -73,8 +82,12 @@ fn composite_key_commit_rollback_and_reopen() -> TestResult {
         assert_eq!(facts(&c, REV)?.len(), 2);
         c.query("ROLLBACK")?;
         assert_eq!(facts(&c, REV)?, expected);
+        #[cfg(windows)]
+        eprintln!("native: committed and rolled back, closing Unicode database");
     }
     {
+        #[cfg(windows)]
+        eprintln!("native: first close complete, reopening Unicode database");
         let db = open(&path)?;
         let c = Connection::new(&db)?;
         assert_eq!(facts(&c, REV)?, expected);
