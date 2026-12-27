@@ -8,7 +8,7 @@ import re
 import sys
 import tarfile
 
-from inventory import TARGETS, digest, encode, inventory, regular, require, snapshot, tomllib
+from inventory import TARGETS, digest, encode, inventory, nested_license, regular, require, snapshot, tomllib
 from verify_artifacts import unique_object
 
 NOTICE = re.compile(r"(?:licen[sc]es?|notices?|copying|copyright)(?:[._-].+)?", re.I)
@@ -38,7 +38,8 @@ def read_archive(name, pin):
             path = "/".join(parts[1:])
             if parts[1:3] == ["lbug-src", "third_party"] and len(parts) > 4:
                 vendors.add(parts[3])
-            if path not in ("Cargo.toml", VCS, NATIVE_BUILD) and not NOTICE.fullmatch(parts[-1]):
+            if (path not in ("Cargo.toml", VCS, NATIVE_BUILD)
+                    and not NOTICE.fullmatch(parts[-1]) and not nested_license(path)):
                 continue
             require(path not in records and 0 < entry.size <= remaining, "bad notice: " + path)
             with source.extractfile(entry) as stream:

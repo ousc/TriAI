@@ -294,19 +294,20 @@ pub(super) fn run(
         // failure. Even if a child never consumes stdin it cannot own the clock.
         let running = child;
         check()?;
-        let mut sending = Some(thread::Builder::new().spawn_scoped(scope, move || {
+        let sending = thread::Builder::new().spawn_scoped(scope, move || {
             let mut pipe = File::from(writer);
             pipe.write_all(input)
-        }).map_err(|_| IO)?);
+        }).map_err(|_| IO)?;
         let mut bytes = Vec::new();
         let mut eof = false;
         loop {
             check()?;
-            if sending.as_ref().is_some_and(|task| task.is_finished()) {
-                sending.take().ok_or(IO)?.join().map_err(|_| IO)?.map_err(|_| IO)?;
-            }
+            // An early denial can close stdin before the write completes.
+            // Only the pinned child's exit code can classify that failure.
+            let exited = running.exited()?;
             if !eof { eof = drain(&mut reply, &mut bytes)?; }
-            if running.exited()? && eof && sending.is_none() {
+            if exited && eof && sending.is_finished() {
+                sending.join().map_err(|_| IO)?.map_err(|_| IO)?;
                 if !running.empty()? { return Err(IO); }
                 check()?;
                 return Ok(bytes);

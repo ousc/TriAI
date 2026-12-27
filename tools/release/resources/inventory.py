@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 try:
     import tomllib
@@ -21,6 +22,13 @@ COMPONENTS = ROOT / "apps/desktop/src/components/kokonutui"
 LOCKS = ("Cargo.lock", "apps/desktop/src-tauri/Cargo.lock", "pnpm-lock.yaml",
          "crates/search/lance/Cargo.lock", "crates/search/lance/daemon/Cargo.lock",
          "crates/search/workers/Cargo.lock")
+
+
+def nested_license(path):
+    """Collect SPDX-shaped texts as review material, not proof of a root license."""
+    parent, _, name = path.rpartition("/")
+    return (parent.rpartition("/")[2].lower() in ("licenses", "licences")
+            and re.fullmatch(r"[a-z0-9][a-z0-9.-]*\+?\.(?:txt|md)", name, re.I | re.ASCII) is not None)
 
 
 def encode(data):

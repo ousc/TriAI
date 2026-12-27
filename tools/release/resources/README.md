@@ -135,3 +135,5 @@ macOS 按架构使用对应 Homebrew 的 openssl@3，Windows 使用 vcpkg 的 x6
 Lance 路线的 `lance-datagen` 启用了 `random_word` 英文词表。汇编时按归档、提交和压缩词表的 Git 对象标识核对 [ENABLE 声明](https://github.com/MitchellRhysHall/random_word/blob/0a981a4bcba1bdb91d93454817421aff64f68cbf/src/license/en.txt)。`cargo.json` 中的 `dictionary_review` 只对应英语词表，Rust 包本身仍需核对许可原件。
 原生签署流程的 build_daemon.py 通过 `--review` 指向同一受审目录，读取该目标已核准的 TRIAI_RESOURCES_SHA256，
 在编译前后比对版本和两个归档的摘要。Linux 继续使用系统动态库，省略这两个选项。
+
+`selectors 0.36.1` 的归档声明位于 `lib.rs` 前三行。汇编按归档摘要、提交和声明关联 [Mozilla 发布的 MPL 2.0 全文](https://www.mozilla.org/media/MPL/2.0/index.f75d2927d3c1.txt)，在 `license_text_review` 保留来源和摘要。包内 `LICENSES` 和 `LICENCES` 目录下的许可文本也按原路径收集，子目录材料与归档根许可分别核对。
