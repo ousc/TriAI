@@ -20,6 +20,12 @@ COFF = re.compile(rb"^\s*[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(SECT[0-9A-Fa-f]+|UNDEF)"
                   rb"\s+.*?\b(External|WeakExternal)\s*\|\s*(\S+)")
 
 
+# dumpbin /symbols also prints local C helpers, unlike nm -g. A defined
+# section-local symbol cannot satisfy an external reference or a required API.
+COFF_LOCAL = re.compile(rb"\s*[0-9A-Fa-f]+\s+[0-9A-Fa-f]{8}\s+SECT[0-9A-Fa-f]+\s+"
+                        rb"notype\s+(?:\(\)\s+)?Static\s*\|\s*(?:triai_lbug_)?ZSTD_[A-Za-z0-9_]+\s*")
+
+
 def command(target):
     host = platform.system()
     if host == "Darwin" and target in APPLE:
@@ -48,8 +54,11 @@ def inventory(lines, target):
         if target == WINDOWS:
             match = COFF.match(line)
             if not match:
+                if COFF_LOCAL.fullmatch(line):
+                    continue
                 if re.search(rb"\|\s*(?:__imp_)?_?(?:triai_lbug_)?ZSTD_", line):
-                    raise ValueError("unrecognized COFF compression symbol")
+                    fields = line.partition(b"|")[0][:96]
+                    raise ValueError(f"unrecognized COFF compression symbol fields: {fields!r}")
                 continue
             section, storage, name = match.groups()
             defined = section != b"UNDEF" and storage == b"External"
