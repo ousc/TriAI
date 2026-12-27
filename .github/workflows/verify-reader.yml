@@ -3,6 +3,17 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - 'tools/rules/plan.json'
+      - 'lean/model/columns.txt'
+      - 'lean/model/*.rules'
+      - 'Cargo.toml'
+      - '.cargo/**'
+      - 'tools/release/stage_bundle.py'
+      - 'tools/release/verify_artifacts.py'
+      - 'crates/daemon/Cargo.toml'
+      - 'crates/store/Cargo.toml'
+      - 'crates/core/**'
+      - 'crates/store/src/**'
       - '.github/workflows/verify-reader.yml'
       - 'crates/daemon/build_reader.py'
       - 'crates/daemon/src/reader*'

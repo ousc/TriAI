@@ -3,12 +3,18 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - '.github/workflows/verification.yml'
+      - 'tools/rules/plan.json'
+      - 'lean/model/columns.txt'
+      - 'lean/model/*.rules'
       - '.github/workflows/native.yml'
       - '.cargo/**'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'crates/**'
       - 'tools/ci/**'
+      - '!tools/ci/*desktop*'
+      - '!tools/ci/check_tasks.py'
       - 'tests/**'
       - 'fixtures/**'
       - 'spec/**'

@@ -3,6 +3,10 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - '.github/workflows/linux-host.yml'
+      - 'tools/rules/plan.json'
+      - 'lean/model/columns.txt'
+      - 'lean/model/*.rules'
       - 'apps/**'
       - 'assets/**'
       - 'crates/**'
