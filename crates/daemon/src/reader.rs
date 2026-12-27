@@ -408,7 +408,7 @@ pub fn verify_installed_pair() -> Result<(), Error> {
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait().map_err(|_| Error::Internal)? {
             if status.code() == Some(65) {
-                return Ok(());
+                return macos::transfer::verify_empty_eof(&mut child);
             }
             return Err(Error::Forbidden);
         }
