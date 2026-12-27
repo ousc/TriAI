@@ -28,6 +28,29 @@ pub fn build_enabled() -> bool {
     bootstrap::enabled()
 }
 
+// Only an installed Linux host promises both initial indexing and reopening.
+// An unpinned standalone host may intentionally support selection alone.
+pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> (bool, bool, Option<&'static str>) {
+    let can_open = || config().is_some_and(|root| open_enabled(&root.join("selection")));
+    #[cfg(all(installed_bootstrap, target_os = "linux"))]
+    if std::env::var_os("TRIAI_INITIAL_HOST").is_none()
+        && (cfg!(feature = "local-grammar")
+            || option_env!("TRIAI_INSTALLED_RESOURCES_SHA256").is_some()
+            || option_env!("TRIAI_INSTALLED_BOOTSTRAP_SHA256").is_some())
+    {
+        return match bootstrap::installed_build_available() {
+            Err(_) => (false, false, Some("installation")),
+            Ok(true) => (true, false, None),
+            Ok(false) => {
+                let open = can_open();
+                (false, open, (!open).then_some("selection"))
+            }
+        };
+    }
+    let build = build_enabled();
+    (build, !build && can_open(), None)
+}
+
 pub fn api_binding_enabled() -> bool {
     cfg!(all(installed_bootstrap, target_os = "linux"))
         && std::env::var_os("TRIAI_INITIAL_HOST").is_none()

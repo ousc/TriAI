@@ -8,6 +8,11 @@
       url.username || url.password || url.href.split('#')[0].includes('?') ||
       !(root || url.pathname === '/' || url.pathname === '/index.html')) return
 
+  const issue = 'ok'/*SETUP_ISSUE*/
+  if (issue !== 'ok') {
+    Object.defineProperty(window, 'triAISetup', {value:Object.freeze({issue})})
+    return
+  }
   const buildEnabled = false/*BUILD_ENABLED*/
   const freshSelection = false/*FRESH_SELECTION*/
   const openEnabled = false/*OPEN_ENABLED*/

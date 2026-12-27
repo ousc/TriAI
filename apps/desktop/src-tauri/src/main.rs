@@ -113,10 +113,11 @@ fn main() {
                     setup::install_roots(resources, data);
                 }
             }
-            let build_enabled = setup_window && setup::build_enabled();
-            let open_enabled = setup_window && !build_enabled && app.path().app_config_dir()
-                .is_ok_and(|root| setup::open_enabled(&root.join("selection")));
-            let setup_enabled = setup_window && setup_capability(build_enabled, open_enabled)
+            let (build_enabled, open_enabled, issue) = if setup_window {
+                setup::startup(|| app.path().app_config_dir().ok())
+            } else { (false, false, None) };
+            // A diagnostic window has no picker, selection or producer permissions.
+            let setup_enabled = setup_window && issue.is_none() && setup_capability(build_enabled, open_enabled)
                 .is_some_and(|acl| app.add_capability(acl.as_str()).is_ok());
             if !setup_enabled {
                 session.close();
@@ -142,10 +143,12 @@ fn main() {
                 .initialization_script(include_str!("startup.js"));
             let window = match bootstrap {
                 Some(script) => window.initialization_script(&script),
-                None if setup_enabled => {
+                None if setup_enabled || issue.is_some() => {
                     let loading = session.clone();
                     let reader = bridge.clone();
                     let script = include_str!("setup-bridge.js").replace(
+                        "'ok'/*SETUP_ISSUE*/", &serde_json::json!(issue.unwrap_or("ok")).to_string(),
+                    ).replace(
                         "false/*BUILD_ENABLED*/", if build_enabled { "true" } else { "false" },
                     ).replace(
                         "false/*OPEN_ENABLED*/", if open_enabled { "true" } else { "false" },
