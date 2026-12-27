@@ -12,6 +12,10 @@ on:
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'crates/**'
+      # Platform confinement is compiled and exercised by verify-reader.yml.
+      - '!crates/daemon/src/reader/windows*'
+      - '!crates/daemon/src/reader/windows/**'
+      - '!crates/daemon/src/reader/macos*'
       - 'tools/ci/**'
       - '!tools/ci/*desktop*'
       - '!tools/ci/check_tasks.py'
