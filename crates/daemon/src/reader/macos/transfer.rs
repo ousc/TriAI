@@ -1,5 +1,5 @@
 //! One bounded exchange on an authenticated reader's existing pipes.
-//! The installation probe never calls this path.
+//! The installation probe checks EOF without entering the data exchange.
 use super::spawn::Running;
 use crate::{
     protocol::Error,
@@ -32,6 +32,22 @@ fn nonblocking(pipe: &File, direction: i32) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// READY has already been consumed. Once the exact child has exited, any
+/// data or a surviving writer invalidates the empty-input diagnostic.
+pub(in crate::reader) fn verify_empty_eof(child: &mut Running) -> Result<(), Error> {
+    if child.stdin.is_some()
+        || child.try_wait().map_err(|_| Error::Internal)?.and_then(|s| s.code()) != Some(65)
+    {
+        return Err(Error::Forbidden);
+    }
+    let mut output = child.stdout.take().ok_or(Error::Forbidden)?;
+    nonblocking(&output, libc::O_RDONLY)?;
+    match output.read(&mut [0u8; 1]) {
+        Ok(0) => Ok(()),
+        _ => Err(Error::Forbidden),
+    }
 }
 
 // Wait only when an operation would block. HUP may accompany buffered
