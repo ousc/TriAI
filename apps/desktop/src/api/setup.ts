@@ -115,6 +115,8 @@ export function setupPicker():SetupPicker|undefined {
   let reading:Promise<SavedSetup|null>|undefined
   let pending=false
   let retired=false
+  // Only a launch rejection can mark this receipt as consumed by publication.
+  const reopenRequired=new Error('REOPEN_REQUIRED')
   const authorized=()=>!retired&&current()===bridge&&bridge.pick===pick&&bridge.clear===clear&&
     bridge.save===save&&bridge.saved===saved&&bridge.build===build&&bridge.buildApi===buildApi&&bridge.open===open&&
     bridge.requiresFreshSelection===requiresFreshSelection
@@ -135,6 +137,11 @@ export function setupPicker():SetupPicker|undefined {
       if(!authorized()||code==='FORBIDDEN'||code==='UNAUTHORIZED'){
         retired=true
         throw new Error('FORBIDDEN')
+      }
+      if(error===reopenRequired){
+        retired=true
+        receipt=undefined
+        throw new Error('REOPEN_REQUIRED')
       }
       if(['BUSY','BAD_FRAME','BAD_REPOSITORY','DUPLICATE','LIMIT','STALE'].includes(code))throw new Error(code)
       throw new Error('UNAVAILABLE')
@@ -215,6 +222,7 @@ export function setupPicker():SetupPicker|undefined {
           return result
         }catch(error){
           const code=error instanceof Error?error.message:''
+          if(code==='REOPEN_REQUIRED')throw reopenRequired
           if(code==='STALE')receipt=undefined
           if(['STALE','BUSY','BAD_FRAME','FORBIDDEN','UNAUTHORIZED'].includes(code))throw error
           throw new Error('UNAVAILABLE')

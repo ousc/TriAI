@@ -545,7 +545,16 @@ impl Activation {
         trusted_document(webview)?;
         let reader = self.0.as_ref().ok_or("FORBIDDEN")?;
         pending.finish_setup()?;
-        crate::boundary::promote(webview, reader)?;
+        if let Err(code) = crate::boundary::promote(webview, reader) {
+            // The setup document has already retired. Let close exit the
+            // window instead of minimizing it with a disconnected reader.
+            // Drop still owns the connection and the publication is intact.
+            pending.session.close();
+            return Err(match code {
+                "UNAVAILABLE" => "REOPEN_REQUIRED",
+                other => other,
+            });
+        }
         self.0 = None;
         Ok(())
     }

@@ -68,13 +68,16 @@ def without_triai(text):
     return "".join(kept)
 
 
-def preview(client: str, executable: Path, existing: str = "", store=None, desktop=None) -> Preview:
+def preview(client: str, executable: Path, existing: str = "", store=None, desktop=None,
+            *, appimage: bool = False) -> Preview:
     if desktop is not None:
         if store is not None:
             raise ValueError("choose either desktop or store")
         if not isinstance(desktop, str) or not re.fullmatch(r"local-[0-9a-f]{64}", desktop):
             raise ValueError("expected a desktop workspace ID")
     arguments = ["mcp"] if desktop is None else ["mcp", "--desktop", desktop]
+    if appimage:
+        arguments.insert(0, "--cli")
     if not executable.is_absolute() or ".." in executable.parts:
         raise ValueError("expected a stable absolute executable path")
     if not executable.is_file() or not os.access(executable, os.X_OK):
@@ -89,7 +92,7 @@ def preview(client: str, executable: Path, existing: str = "", store=None, deskt
     if client == "codex":
         root = "mcp_servers"
         config = tomllib.loads(existing)
-        if desktop is not None:
+        if desktop is not None or appimage:
             template = template.replace('args = ["mcp"]', "args = " + json.dumps(arguments))
         # JSON basic string escapes are TOML compatible for filesystem paths.
         section = template.replace('"__TRIAI_EXE__"', encode(command).replace("\x7f", "\\u007f"))
@@ -103,7 +106,7 @@ def preview(client: str, executable: Path, existing: str = "", store=None, deskt
         snippet = read_json(template)
         entry = snippet[root]["triai"]
         entry["command"] = command
-        if desktop is not None and entry.get("args") == ["mcp"]:
+        if (desktop is not None or appimage) and entry.get("args") == ["mcp"]:
             entry["args"] = arguments
         if store is not None:
             entry["env"] = {"TRIAI_STORE": str(store)}
@@ -135,13 +138,16 @@ def main():
     parser.add_argument("client", choices=TEMPLATES)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--existing", type=Path)
+    parser.add_argument("--appimage", action="store_true",
+                        help="launch the Linux triAI AppImage in CLI mode")
     route = parser.add_mutually_exclusive_group()
     route.add_argument("--store", type=Path, help="absolute path to the local triAI store")
     route.add_argument("--desktop", help="Linux desktop workspace ID (local- and 64 lowercase hex digits)")
     args = parser.parse_args()
     try:
         text = args.existing.read_text(encoding="utf-8") if args.existing else ""
-        result = preview(args.client, args.executable, text, args.store, args.desktop)
+        result = preview(args.client, args.executable, text, args.store, args.desktop,
+                         appimage=args.appimage)
     except (OSError, ValueError):
         parser.error("cannot preview this configuration or executable")
     print(result.action, file=sys.stderr)
