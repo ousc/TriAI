@@ -124,10 +124,15 @@ impl Child {
             WAIT_OBJECT_0 => {
                 let mut status = 0;
                 // SAFETY: the process is signalled and status is writable.
-                if unsafe { GetExitCodeProcess(handle, &mut status) } == 0 || status != 0 {
+                if unsafe { GetExitCodeProcess(handle, &mut status) } == 0 {
                     return Err(IO);
                 }
-                Ok(true)
+                match status {
+                    0 => Ok(true),
+                    triai_daemon::selection_binding::SELECTION_CHANGED => Err("STALE"),
+                    triai_daemon::selection_binding::SELECTION_DENIED => Err("FORBIDDEN"),
+                    _ => Err(IO),
+                }
             }
             _ => Err(IO),
         }

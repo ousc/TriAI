@@ -7,6 +7,13 @@ use sha2::{Digest, Sha256};
 pub const MAX_POLICY: usize = 16 * 1024 * 1024;
 const ERROR: &str = "BAD_PROFILE";
 
+// The Windows launcher deliberately inherits no diagnostic stream. Keep
+// branch movement distinct from a crash, without forwarding private text.
+#[cfg(windows)]
+pub const SELECTION_CHANGED: u32 = 0x5452_0001;
+#[cfg(windows)]
+pub const SELECTION_DENIED: u32 = 0x5452_0002;
+
 /// Both ends pass a strictly decoded desktop record. Encode fields in
 /// wire-independent order (serde_json feature unification can change map order).
 pub fn digest(
