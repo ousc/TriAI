@@ -36,9 +36,12 @@ STATIC_HOSTS = {
 }
 
 
-def build(target, debug, triple=None):
+def build(target, debug, triple=None, *, probe=False):
     env = os.environ.copy()
     env.pop("LD_RUN_PATH", None)
+    env.pop("TRIAI_READER_PROBE", None)
+    if probe:
+        env["TRIAI_READER_PROBE"] = "1"
     cmd = ["cargo", "build", "--locked", "--no-default-features", "-p", "triai-daemon",
            "--bin", NAME, "--target-dir", str(target), "--message-format=json-render-diagnostics"]
     if triple:
@@ -155,7 +158,15 @@ def mac_readiness(path, triple, checksum):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not select.select([child.stdout], [], [], remaining)[0]:
                     raise ValueError("macOS reader readiness timeout")
-                if child.stdout.read(1) != bytes([byte]):
+                actual = child.stdout.read(1)
+                if not actual:
+                    status = child.wait(timeout=max(0, deadline - time.monotonic()))
+                    stages = ("task", "descriptors", "pipes", "core", "cpu", "file size",
+                              "reserve", "memory size", "address limit", "address enforcement",
+                              "sandbox", "fd limit", "task recheck", "fd recheck", "pipe recheck")
+                    name = stages[status - 80] if 80 <= status < 80 + len(stages) else "unknown"
+                    raise ValueError(f"macOS reader closed before READY: {name}, exit={status}")
+                if actual != bytes([byte]):
                     raise ValueError("missing macOS reader readiness signal")
             child.stdin.close()
             if child.wait(timeout=max(0, deadline - time.monotonic())) != 65 or child.stdout.read(1):
@@ -180,7 +191,7 @@ def compile_candidate(target, stage, debug, triple, probe_macos=False):
     from stage_bundle import binary as check_header
     from verify_artifacts import digest
 
-    source = build(target, debug, triple)
+    source = build(target, debug, triple, probe=probe_macos)
     name = NAME + "-" + triple + (".exe" if system == "Windows" else "")
     stage.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=stage.parent) as tmp:

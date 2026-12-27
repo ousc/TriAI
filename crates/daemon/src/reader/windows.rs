@@ -114,16 +114,22 @@ pub unsafe fn start_windows_reader(
         check()?;
         if Instant::now() >= deadline { Err(Timeout) } else { Ok(()) }
     };
-    let worker = std::env::current_exe().map_err(|_| Forbidden)?.with_file_name("triai-reader.exe");
-    let job = ReaderJob::new(1024 * 1024 * 1024, Duration::from_secs(5)).map_err(|_| Forbidden)?;
+    let failed = |phase: &'static str| move |error: io::Error| {
+        if option_env!("TRIAI_READER_PROBE") == Some("1") {
+            eprintln!("reader startup: {phase}, win32={:?}", error.raw_os_error());
+        }
+        Forbidden
+    };
+    let worker = std::env::current_exe().map_err(failed("host"))?.with_file_name("triai-reader.exe");
+    let job = ReaderJob::new(1024 * 1024 * 1024, Duration::from_secs(5)).map_err(failed("job"))?;
     // SAFETY: the caller excludes concurrent inheritance. Identity::open
     // authenticates the fixed sibling against the daemon's build-time digest.
-    let mut child = unsafe { job.create_suspended(&worker) }.map_err(|_| Forbidden)?;
+    let mut child = unsafe { job.create_suspended(&worker) }.map_err(failed("suspended process"))?;
     guard()?;
-    child.resume().map_err(|_| Forbidden)?;
+    child.resume().map_err(failed("resume"))?;
     loop {
         guard()?;
-        if child.ready().map_err(|_| Forbidden)? {
+        if child.ready().map_err(failed("ready"))? {
             guard()?;
             return Ok(WindowsReader(child));
         }

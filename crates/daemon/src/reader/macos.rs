@@ -258,20 +258,30 @@ fn confine() -> Result<(), Error> {
     Ok(())
 }
 
+// The isolated reader has no stderr. A diagnostic build reports only a
+// fixed failure stage via exit status, never handles, names or input data.
+fn stage<T>(code: i32, result: Result<T, Error>) -> Result<T, Error> {
+    if result.is_err() && option_env!("TRIAI_READER_PROBE") == Some("1") {
+        std::process::exit(code);
+    }
+    result
+}
+
 pub(super) fn isolate() -> Result<(), Error> {
-    task_size()?;
-    descriptors(true)?;
-    let original = pipes()?;
-    restrict(libc::RLIMIT_CORE, 0)?;
-    restrict(libc::RLIMIT_CPU, 30)?;
-    restrict(libc::RLIMIT_FSIZE, 0)?;
-    if !can_reserve()? { return Err(DENY); }
-    restrict(libc::RLIMIT_AS, task_size()?.checked_add(GROWTH as u64).ok_or(DENY)?)?;
-    if can_reserve()? { return Err(DENY); }
-    confine()?;
-    restrict(libc::RLIMIT_NOFILE, 2)?;
-    task_size()?;
-    descriptors(false)?;
-    if pipes()? != original { return Err(DENY); }
+    stage(80, task_size())?;
+    stage(81, descriptors(true))?;
+    let original = stage(82, pipes())?;
+    stage(83, restrict(libc::RLIMIT_CORE, 0))?;
+    stage(84, restrict(libc::RLIMIT_CPU, 30))?;
+    stage(85, restrict(libc::RLIMIT_FSIZE, 0))?;
+    if !stage(86, can_reserve())? { return stage(86, Err(DENY)); }
+    let ceiling = stage(87, task_size())?.checked_add(GROWTH as u64).ok_or(DENY)?;
+    stage(88, restrict(libc::RLIMIT_AS, ceiling))?;
+    if stage(89, can_reserve())? { return stage(89, Err(DENY)); }
+    stage(90, confine())?;
+    stage(91, restrict(libc::RLIMIT_NOFILE, 2))?;
+    stage(92, task_size())?;
+    stage(93, descriptors(false))?;
+    if stage(94, pipes())? != original { return stage(94, Err(DENY)); }
     Ok(())
 }
