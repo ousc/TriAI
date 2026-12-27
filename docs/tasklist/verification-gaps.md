@@ -5,7 +5,7 @@
 | 缺口 | 关闭条件 | 负责任务 |
 |---|---|---|
 | 审核不变量与缓存失效 | 在同一提交运行 Lean 审核模块和 Demo，核对拒绝与发布互斥、待审项或完整性见证撤回使 R69 失效、快照间互不干扰。保留托管日志和退出码 | [02.03](02.03.md) |
-| 四目标原生事务与取消 | [207cea5 四平台构建](https://github.com/ousc/TriAI/actions/runs/52102469442) 的 Linux 和 [Windows](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387459) 原生作业已通过。Windows 四组原生用例共 10 项通过，零忽略、零过滤，COFF 归档核对通过。仍待同一提交的 Intel Mac 与 Apple Silicon 原生结果 | [04.04](04.04.md) |
+| 四目标原生事务与取消 | [207cea5 四平台构建](https://github.com/ousc/TriAI/actions/runs/52102469442) 的 Linux 和 [Windows](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387459) 原生作业已通过。Windows 四组原生用例共 10 项通过，零忽略、零过滤，COFF 归档核对通过。同提交 [Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387123) 已通过 9 项，仍待 Intel Mac 原生结果 | [04.04](04.04.md) |
 | 托管检查与失败阻断 | 保存同组失败和修复后的运行链接。覆盖缺项、跳过、取消、生成物漂移、证明与审核预期错误、锁和构建错误、四目标矩阵缺跑 | [05.01](05.01.md)、[05.03](05.03.md)、[05.04](05.04.md)、[05.05](05.05.md) |
 | Windows 目录持久性 | 在 Windows 执行断电重启，核对目录恢复与发布状态。Linux 已完成提交中断和重开检查 | [07.05](07.05.md) |
 | 85 项关系三方差分 | 持久化后端和 Rust 全量结果已核对。补同提交 Lean 独立结果、85 行正反例与有序枚举对照、回归和故意漏项失败日志 | [14.02](14.02.md) |

@@ -1048,3 +1048,19 @@
 - 25.02　[a461cc6 托管 Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52112742090/job/161139286360) 通过生产窗口和离线 CLI 核验。该作业未生成正式安装包，也未运行独立服务配对。
 - 25.04　scope188c 在隔离 Ubuntu 24.04 通过生产 Vite 配置重建 desk185b 对应前端，9 个文件的路径及摘要一致。5 个脚本块关联 9 个锁条目，未发现直接贡献代码的 @tybys/wasm-util 模块。3 个虚拟模块和非脚本资源另行核对。报告摘要 18a4d94b5a8f7e7e2349d9eab2a72deb98ae82378983f5b4a155c236e9c8d3b9。
 - 25.04　wasm188 复核 178 项前端锁定依赖，内存中移除嵌套 wasm-util 补件后复核拒绝。上游许可适用范围仍待审。
+
+### 2026-12-27 · Apple Silicon 原生作业与 Windows 安装目录
+
+进展　Apple Silicon 的事务、动态库、取消和中断恢复共 9 项通过，后台与首建程序链接成功。Windows 安装器在解包运行库前检查目录。
+
+[托管构建](https://github.com/ousc/TriAI/actions/runs/52102469442) 第一次执行，提交 207cea5761df3f8bb7964e5aeb34a059b8a1d55150f65c3d202d7f6438f10d43。下列作业使用 Rust 1.88.0，编译并行度 2，时限 150 分钟。四组通过数依次为事务、动态库、取消和中断恢复，均无忽略或过滤。
+
+| 目标 | 镜像 | CPU | 工作卷可用 | C++ 编译器 | CMake | 用时 | 通过数 |
+| --- | --- | ---: | --- | --- | --- | --- | --- |
+| [Linux x64](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387470) | ubuntu24 20261129.29.1 | 4 | 85 GiB | GCC 13.3.0 | 3.31.6 | 31 分 51 秒 | 3、2、2、2 |
+| [Windows x64](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387459) | win22 20261213.394.1 | 4 | 220 GiB | MSVC 19.44.35230.0 | 3.31.6 | 32 分 29 秒 | 3、2、2、3 |
+| [Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387123) | macos15 20261215.0602.1 | 3 | 44 GiB | Apple Clang 17.0.0 | 4.5.1 | 42 分 | 3、2、2、2 |
+
+- 04.04　实载运行库为 Ubuntu 系统 libstdc++.so.6.0.33、Windows System32 的 msvcp140.dll 和 Apple 系统 libc++.1.dylib。三端均通过冲突拒绝、回滚重开、连接间取消隔离与进程中断恢复。Windows 独立归档组另有断电用例未执行。Apple Silicon 静态归档 192 个重命名定义、13 个引用，后台和首建二进制架构检查通过。
+- 05.05　同提交 Intel Mac 已通过原生用例所在步骤，完整作业和托管负向阻断待核对。
+- 25.06　hooks189 在服务器使用 NSIS 3.08 编译中英双语钩子。安装前检查固定盘、盘符映射、已有目录重解析属性、最长 UTF-16 后缀及目录长度。仅用占位依赖编译，已删除输出。原生安装、重定向目录拒绝与中文目录成功路径待实测。
