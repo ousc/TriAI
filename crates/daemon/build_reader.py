@@ -165,6 +165,15 @@ def mac_readiness(path, triple, checksum):
                               "reserve", "memory size", "address limit", "address enforcement",
                               "sandbox", "fd limit", "task recheck", "fd recheck", "pipe recheck")
                     name = stages[status - 80] if 80 <= status < 80 + len(stages) else "unknown"
+                    if 100 <= status <= 121:
+                        operations = ("file-read-data", "file-write-data", "network-outbound",
+                                      "network-inbound", "mach-lookup", "mach-register",
+                                      "process-exec", "process-fork")
+                        sandbox = ("initialization", "initialization message",
+                                   *("allowed " + op for op in operations),
+                                   *("check error " + op for op in operations),
+                                   "read allowed", "read error", "write allowed", "write error")
+                        name = "sandbox " + sandbox[status - 100]
                     raise ValueError(f"macOS reader closed before READY: {name}, exit={status}")
                 if actual != bytes([byte]):
                     raise ValueError("missing macOS reader readiness signal")

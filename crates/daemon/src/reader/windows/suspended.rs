@@ -24,6 +24,12 @@ use windows_sys::Win32::{
 
 const WORKER: &str = "triai-reader.exe";
 
+fn startup_error(stage: &str, error: &io::Error) {
+    if option_env!("TRIAI_READER_PROBE") == Some("1") {
+        eprintln!("Windows reader: {stage}, win32={:?}", error.raw_os_error());
+    }
+}
+
 // The LPAC must not need a grant to enter the installation directory.
 // Never inherit the daemon's working directory or derive one from its environment.
 fn system_directory() -> io::Result<Vec<u16>> {
@@ -53,12 +59,13 @@ pub(super) struct Image {
 
 impl Image {
     pub(super) fn open(path: &Path) -> io::Result<Self> {
-        let identity = super::identity::Identity::open(path)?;
+        let identity = super::identity::Identity::open(path)
+            .inspect_err(|e| startup_error("image pin", e))?;
         let full = identity.path();
         full.parent().ok_or_else(denied)?;
         Ok(Self {
             executable: full.as_os_str().encode_wide().chain([0]).collect(),
-            directory: system_directory()?,
+            directory: system_directory().inspect_err(|e| startup_error("system directory", e))?,
             identity,
         })
     }
@@ -92,14 +99,17 @@ impl Image {
                 &mut info,
             )
         } == 0 {
-            return Err(Error::last_os_error());
+            let error = Error::last_os_error();
+            startup_error("CreateProcessW", &error);
+            return Err(error);
         }
         // SAFETY: successful CreateProcessW transfers one handle of each kind.
         // Guard both handles before any fallible checks.
         let handle = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
         let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
         let process = Process { handle, thread: Some(thread), exited: false };
-        self.identity.verify_process(process.handle.as_handle())?;
+        self.identity.verify_process(process.handle.as_handle())
+            .inspect_err(|e| startup_error("suspended image", e))?;
         Ok(process)
     }
 }
@@ -149,9 +159,11 @@ impl SuspendedReader {
             job: Some(job), process, input: Some(pipes.write_request),
             reply: File::from(pipes.read_reply), image,
         };
-        container::verify(child.process.handle.as_raw_handle(), Some(expected))?;
+        container::verify(child.process.handle.as_raw_handle(), Some(expected))
+            .inspect_err(|e| startup_error("LPAC token", e))?;
         let job = child.job.as_ref().ok_or_else(denied)?;
         if let Err(error) = job.verify_member(child.process.handle.as_handle()) {
+            startup_error("job membership", &error);
             child.cancel_and_wait()?;
             return Err(error);
         }
