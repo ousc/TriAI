@@ -1011,3 +1011,17 @@
 - 25.06　[Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52110137779/job/161130986046) 通过前端、宿主测试及 PE 导入检查。缺少安装资源，尚未从安装后的向导执行首建。
 - 25.03　[Windows 解析器](https://github.com/ousc/TriAI/actions/runs/52110703939/job/161132796193) 按固定 Git 对象构建，两种语言的四项范围检查通过。生产分析器在测试仓授权处返回 UnsafePath。仅规范化测试用临时父目录并记录路径拼写是否一致，[复核](https://github.com/ousc/TriAI/actions/runs/52111692475/job/161135956887) 保留生产路径约束。
 - 25.03　mac184 在服务器通过 Apple Silicon 和 Intel 两架构服务及读取器的四项类型检查。可执行文件身份和授权租约覆盖整次读取，未完成签名配对与原生查询。
+
+### 2026-12-27 · Windows 双语分析器
+
+进展　Windows 已用生产分析器读入 Git 提交中的仓颉和 ArkTS 文件，核对变更前后的代码范围。两种语言的编译器语义仍待验证。
+
+- 25.03　[b6a0ad9 原生复核](https://github.com/ousc/TriAI/actions/runs/52111692475/job/161135956887) 确认临时父目录的原始拼写与规范路径不一致。仅在建测试仓前规范化父路径后，grammar::live::pinned_native_grammar 通过，1 项、零忽略。生产授权检查保持不变。
+- 25.03　Windows 令牌信息类 46 与本地绑定一致。[微软问答中的复核](https://learn.microsoft.com/en-us/questions/6011619/gettokeninformation-supported-contract-for-tokenis) 也记录了此类查询的兼容问题。尚无已核实的等效鉴别方式，保留拒绝，不再重复同一查询实验。
+
+### 2026-12-27 · Linux 安装异常与恢复
+
+进展　Linux 客户端已能区分安装文件缺失和仓库配置失配。两种情况下都锁定配置。恢复文件后，移走源码仓库仍能打开原库，桌面、CLI 和 MCP 查询一致。
+
+- 25.02　desk185b 在隔离 Ubuntu 24.04 构建桌面程序 ef452e8faf54d3a8709799008eca4eb67d121be5a0eb9f222309191f2c946fde，私用安装包 a1001cd8e8f48ae6c133545aa9562a6e310c527b8685575f4bf79462fc57bb43。
+- 25.02　run185 从断网普通用户安装后的真实窗口选取两个 Git 仓库，首次构建并移走两仓。分别临时移走读取器和配置目录，原生窗口观测到对应提示，未出现可用的清空、保存或构建按钮。逐次还原后重开原库，桌面、CLI 和 MCP 核对调用 264 → 263、调用点 266、蜜和搜索结果。仍属私用包。
