@@ -1,0 +1,50 @@
+name: Verify installed CLI and analyzer
+
+on:
+  push:
+    branches: ['verification/triai-*']
+    paths:
+      - '.github/workflows/verify-clients.yml'
+      - 'tools/release/check_clients.py'
+      - 'crates/cli/**'
+      - 'crates/analysis/src/bin/triai-analyzer.rs'
+      - 'crates/analysis/src/grammar/**'
+      - 'crates/analysis/src/grammar.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clients:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - name: Preserve source bytes
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Inspect and start tools from a separate directory
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -IB tools/release/check_clients.py --target "$TARGET"
+          else
+            export MACOSX_DEPLOYMENT_TARGET=14.0
+            python3 -IB tools/release/check_clients.py --target "$TARGET"
+          fi
