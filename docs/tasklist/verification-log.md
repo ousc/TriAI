@@ -866,3 +866,9 @@
 - 04.04　[1452a32 Intel Mac](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591652) 通过事务、取消、实际库加载、提交中断恢复等 9 项，后台与首建程序均完成链接和架构检查。两者仍引用 Homebrew 下的 libssl.3.dylib 与 libcrypto.3.dylib。
 - 25.03　[164d455 四目标任务](https://github.com/ousc/TriAI/actions/runs/52097244522) 对 Mac 使用仅含 OpenSSL 3 静态库的链接目录，Windows 改用静态库和动态 MSVC 运行库，核对实际导入。服务器 ssl163 仅验证归档暂存逻辑，mac163 两个 Mac 目标的传输与子进程回收通过 Rust 类型检查。未启用 Mac 快照读取。
 - 25.05　f70e64f 的排队任务被包含相同桌面修改的 [164d455 Mac 宿主](https://github.com/ousc/TriAI/actions/runs/52097244588) 取代，尚无挂载结果。
+
+### 2026-12-27 · Apple Silicon 原生存储和打包工具
+
+- 04.04　[4f1c297 Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034411) 原生集成、静态库隔离检查两步成功，后台与首建程序还在链接中。
+- 25.04　cli164 对照 [crates.io 索引](https://index.crates.io/ta/ur/tauri-cli) 中 2.11.5 的摘要校验源码归档，在服务器离线提取内嵌锁、Apache 和 MIT 原件。生成阶段从独立缓存读回，核对 11266 字节的许可汇编和 Cargo.lock 摘要 57a5e896062bb7310791351b5b57656caeedb3e6c07f586a4d5a0534119bc4fd。仓库构建版本变量未能读取，仅作待审候选。未安装 CLI 或修改审批。
+- 25.06　含配置保存和重开状态调整的 f70e64f 已通过 [Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52095977435/job/161085542802) 和 [Linux 宿主](https://github.com/ousc/TriAI/actions/runs/52095977443/job/161085542560) 检查。
