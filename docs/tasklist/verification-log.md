@@ -783,3 +783,9 @@
 - 26.02　review148 使用 2f58c0d8cd63f953ab5a695ec44e66d8be60a41c 的统计程序从原始记录复算路径报告，逐字节一致。与 rel122c 的原生报告核对机器和提交一致。原始摘要、逐场景延迟和下一轮比较阈值见[编号卡](26.02.md)。
 - fault148 通过中间状态回放、同父竞争、进程中断重开。隔离提交未收录两份桌面测试输入，连接测试首次编译缺文件。conn148 从相同提交归档，另补 routes.ts（摘要前缀 63448618d202）及 local.generated.ts（7db38174dcfb），目标连接中断与过期回调两项通过。没有改动性能采集用的程序和数据。
 - query123、receipt123 覆盖跨端答案。首轮阈值仅用于同机回归复查，不把后台独立发布对照计为真实热切版耗时。
+
+### 2026-12-27 · Windows 原生库与读取器启动
+
+- 04.04　[Windows 原生链接](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434517) 出现 LNK1248 和 LNK1189。64a498c 仅对 MSVC 单配置 Ninja 关闭未用 DLL，把 LadybugDB 的 Debug 构建改为优化静态库并启用运行时检查。Rust 仍用测试配置。[四目标验证](https://github.com/ousc/TriAI/actions/runs/52088888766) 已启动。
+- 25.03　dbcf5ea [Windows](https://github.com/ousc/TriAI/actions/runs/52088071569/job/161060171243) 核对短路径文件身份后 CreateProcessW 仍返回 2。[Intel Mac](https://github.com/ousc/TriAI/actions/runs/52088071569/job/161060171247) 已进入沙箱，process-exec 查询出错，诊断码 116。
+- win149 和 mac149 在服务器完成 Windows 与 Intel Mac 类型检查。fbe48f5 的[启动诊断](https://github.com/ousc/TriAI/actions/runs/52089046806) 仅在探针构建中传入系统取得的 SystemRoot、读取 Job 计数并用具体系统路径核查 Mac 执行限制。生产模式仍要求原有隔离检查通过。
