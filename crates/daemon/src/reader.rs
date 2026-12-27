@@ -7,7 +7,7 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-#[cfg(not(any(windows, all(target_os = "macos", feature = "native"))))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::process::{Command, Stdio};
 use triai_core::{
     honey,
@@ -20,6 +20,8 @@ use triai_core::{
 use triai_store::catalog::{self, Catalog, ReadLease};
 
 pub(crate) mod wire;
+#[cfg(any(windows, all(target_os = "macos", feature = "native")))]
+mod request;
 
 const MAX_TRANSFER: u64 = 64 * 1024 * 1024;
 
@@ -115,6 +117,8 @@ fn map_store(e: catalog::Error) -> Error {
     }
 }
 
+// The standalone Darwin reader links the protocol but cannot dispatch jobs.
+#[cfg_attr(all(target_os = "macos", not(feature = "native")), allow(dead_code))]
 pub struct Job<'a> {
     input: Input,
     lease: &'a ReadLease,
@@ -192,14 +196,14 @@ impl<'a> Job<'a> {
         self.run_checked(installed_worker,grant,||Ok(()))
     }
 
-    // A Windows worker needs a dedicated, isolated launcher. Never fall
-    // through to the ordinary stdio launcher if the startup gate changes.
-    #[cfg(windows)]
+    // Never let a platform requiring an authenticated launcher fall back to
+    // a bare Command, even if the host-side readiness gate changes later.
+    #[cfg(any(windows, all(target_os = "macos", not(feature = "native"))))]
     pub fn run_checked(self, _: &Path, _: &Grant, _: impl Fn() -> Result<(), Error>) -> Result<Reply, Error> {
         Err(Error::Forbidden)
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, all(target_os = "macos", not(feature = "native")))))]
     pub fn run_checked(self,installed_worker:&Path,grant:&Grant,check:impl Fn()->Result<(),Error>)->Result<Reply,Error>{
         #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
         require_verified_reader()?;
@@ -208,12 +212,35 @@ impl<'a> Job<'a> {
         if !installed_worker.is_absolute() {
             return Err(Error::Forbidden);
         }
-        #[cfg(all(target_os = "macos", feature = "native"))]
-        let mut child = macos::authenticated_reader(installed_worker, || {
-            check()?;
-            self.lease.revision(grant).map(|_| ()).map_err(map_store)
-        })?;
-        #[cfg(not(all(target_os = "macos", feature = "native")))]
+        #[cfg(target_os = "macos")]
+        let bytes = {
+            let authorized = || {
+                check()?;
+                self.lease.revision(grant).map(|_| ()).map_err(map_store)
+            };
+            let data = request::encode(&self.input, &authorized)?;
+            let child = macos::authenticated_reader(installed_worker, &authorized)?;
+            macos::transfer::exchange(child, &data, authorized)?
+        };
+        #[cfg(not(target_os = "macos"))]
+        let bytes = self.exchange_stdio(installed_worker, grant, &check)?;
+        self.lease.revision(grant).map_err(map_store)?;
+        check()?;
+        let reply=serde_json::from_slice::<Result<Reply, Error>>(&bytes).map_err(|_| Error::BadFrame)??;
+        match (&self.input.operation,&reply) {
+            (Operation::Ask(_),Reply::Member(_)) | (Operation::Explain{..},Reply::Honey(_)) => (),
+            (Operation::Wire{..},Reply::Wire{value,..}) if value["workspace"]==self.input.workspace &&
+                value["release"]==self.input.release => (),
+            _ => return Err(Error::BadFrame),
+        }
+        self.lease.revision(grant).map_err(map_store)?;
+        check()?;
+        Ok(reply)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn exchange_stdio(&self, installed_worker: &Path, grant: &Grant,
+                      check: &impl Fn() -> Result<(), Error>) -> Result<Vec<u8>, Error> {
         let mut child = Command::new(installed_worker)
             .env_clear()
             .current_dir(std::path::MAIN_SEPARATOR_STR)
@@ -224,7 +251,7 @@ impl<'a> Job<'a> {
             .map_err(|_| Error::Internal)?;
         let input=child.stdin.take().ok_or(Error::Internal)?;
         let output=child.stdout.take().ok_or(Error::Internal)?;
-        let bytes=std::thread::scope(|threads| {
+        std::thread::scope(|threads| {
             let write=threads.spawn(||{
                 let mut pipe=std::io::BufWriter::new(input);
                 serde_json::to_writer(&mut pipe,&self.input).map_err(|_|Error::Internal)?;
@@ -262,19 +289,7 @@ impl<'a> Job<'a> {
             let bytes=read.join().map_err(|_|Error::Internal)??;
             if bytes.len() as u64>MAX_TRANSFER{return Err(Error::Internal)}
             Ok(bytes)
-        })?;
-        self.lease.revision(grant).map_err(map_store)?;
-        check()?;
-        let reply=serde_json::from_slice::<Result<Reply, Error>>(&bytes).map_err(|_| Error::BadFrame)??;
-        match (&self.input.operation,&reply) {
-            (Operation::Ask(_),Reply::Member(_)) | (Operation::Explain{..},Reply::Honey(_)) => (),
-            (Operation::Wire{..},Reply::Wire{value,..}) if value["workspace"]==self.input.workspace &&
-                value["release"]==self.input.release => (),
-            _ => return Err(Error::BadFrame),
-        }
-        self.lease.revision(grant).map_err(map_store)?;
-        check()?;
-        Ok(reply)
+        })
     }
 }
 
