@@ -9,15 +9,35 @@ pub(super) fn load(dir: &Path) -> Reply<Option<Value>> {
     storage::load(dir)
 }
 
+pub(super) fn create_checked(
+    dir: &Path, profile: &Value, check: impl FnOnce() -> Reply<()>,
+) -> Reply<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    { storage::create(dir, profile, check) }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    { check()?; storage::create(dir, profile) }
+}
+
+pub(super) fn clear_if_checked(
+    dir: &Path, expected: Option<&Value>, check: impl FnOnce() -> Reply<()>,
+) -> Reply<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    { storage::clear_if(dir, expected, check) }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    { check()?; storage::clear_if(dir, expected) }
+}
+
+#[cfg(all(test, unix))]
 pub(super) fn create(dir: &Path, profile: &Value) -> Reply<()> {
-    storage::create(dir, profile)
+    create_checked(dir, profile, || Ok(()))
 }
 
+#[cfg(all(test, unix))]
 pub(super) fn clear_if(dir: &Path, expected: Option<&Value>) -> Reply<()> {
-    storage::clear_if(dir, expected)
+    clear_if_checked(dir, expected, || Ok(()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(super) fn clear(dir: &Path) -> Reply<()> {
     clear_if(dir, load(dir)?.as_ref())
 }
@@ -216,12 +236,13 @@ mod storage {
         Ok(read(&dir.0)?.map(|(value, _)| value))
     }
 
-    pub(super) fn create(path: &Path, profile: &Value) -> Reply<()> {
+    pub(super) fn create(path: &Path, profile: &Value, check: impl FnOnce() -> Reply<()>) -> Reply<()> {
         let bytes = serde_json::to_vec(profile).map_err(|_| INVALID)?;
         decode(&bytes)?;
         let locked = directory(path, true)?.ok_or(IO)?;
         let dir = &locked.0;
         if read(dir)?.is_some() { return Err("STALE"); }
+        check()?;
         let temp = format!(".profile-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed));
         let flags = base() | OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY;
         let mut file = File::from(openat(dir, temp.as_str(), flags, Mode::from_raw_mode(0o600)).map_err(|_| IO)?);
@@ -240,14 +261,20 @@ mod storage {
         dir.sync_all().map_err(|_| IO)
     }
 
-    pub(super) fn clear_if(path: &Path, expected: Option<&Value>) -> Reply<()> {
+    pub(super) fn clear_if(
+        path: &Path, expected: Option<&Value>, check: impl FnOnce() -> Reply<()>,
+    ) -> Reply<()> {
         // None means that the caller observed an empty selection. It never
         // authorizes deleting a receipt created since that observation.
         let absent = || if expected.is_none() { Ok(()) } else { Err("STALE") };
         let Some(locked) = directory(path, false)? else { return absent() };
         let dir = &locked.0;
         let Some((current, file)) = read(dir)? else { return absent() };
-        if Some(&current) != expected || !same(dir, NAME, &file) { return Err("STALE"); }
+        if Some(&current) != expected { return Err("STALE"); }
+        // Bootstrap holds a shared lock on this same directory across
+        // publication. Recheck the store after taking our exclusive lock.
+        check()?;
+        if !same(dir, NAME, &file) { return Err("STALE"); }
         unlinkat(dir, NAME, AtFlags::empty()).map_err(|_| IO)?;
         dir.sync_all().map_err(|_| IO)
     }

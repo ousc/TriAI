@@ -17,7 +17,8 @@ if __name__ == "__main__" and __loader__ and hasattr(__loader__, "archive"):
 else:
     ARCHIVE = None
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from local_menu import ICON, directory, finish, menu_entry, menu_spec, publish_menu, require
+from local_menu import (ICON, app_roots, check_destination, directory, finish, menu_entry,
+                        menu_spec, publish_menu, require)
 
 
 def pack(source, output):
@@ -80,9 +81,15 @@ def verify_installation(prefix, *, check_menu, exact_modes):
         if exact_modes:
             require(stat.S_IMODE(meta.st_mode) == 0o700, f"安装目录权限不符 {folder}")
     require(set(prefix.rglob("*")) == files.keys() | dirs, "安装目录已变化，请核对文件")
-    if check_menu and os.path.lexists(menu):
-        directory(menu.parent)
-        files[menu] = (sha256(content).hexdigest(), 0o600)
+    if check_menu:
+        # An inaccessible menu must not be mistaken for an absent one.
+        try:
+            menu.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            directory(menu.parent)
+            files[menu] = (sha256(content).hexdigest(), 0o600)
     stamps = {}
     for path, (expected, mode) in files.items():
         meta = path.lstat()
@@ -103,6 +110,15 @@ def maintain(prefix, repair):
             publish_menu(rename_api(), menu, content)
         print("菜单已就绪", menu)
         return
+    # Check every unlink/rmdir parent before removing the first file.
+    parents = dirs | {prefix, prefix.parent}
+    if menu in files:
+        parents.add(menu.parent)
+    for folder in sorted(parents):
+        directory(folder)
+        require(os.access(folder, os.W_OK | os.X_OK, effective_ids=True)
+                and not os.statvfs(folder).f_flag & os.ST_RDONLY,
+                f"无法在此目录中删除文件，卸载已停止 {folder}")
     for path in files:
         directory(path.parent)
         meta = path.lstat()
@@ -111,7 +127,7 @@ def maintain(prefix, repair):
     for folder in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
         folder.rmdir()
     prefix.rmdir()
-    print("已卸载 triAI，知识库已保留")
+    print("已卸载 triAI，仓库配置和知识库已保留")
 
 
 def private_folder(folder, created):
@@ -144,9 +160,39 @@ def check_runtime(programs):
             raise ValueError(f"{program.name} 运行库检查失败 · " + " ".join(detail))
 
 
+def launch_help(prefix, menu):
+    if menu is not None:
+        print("菜单文件", menu)
+    print("本版启动程序", prefix / "bin/triai-desktop")
+    config, data = app_roots()
+
+    def present(path):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return False
+        return True
+
+    try:
+        store = present(data / "initial/knowledge")
+        profile = present(config / "selection/profile.json")
+    except OSError:
+        print("无法核对已有配置或知识库，请保留原配置和旧版程序。")
+    else:
+        if store and profile:
+            print("请先用本版「打开知识库」。若无法打开，请勿清空配置，改用原版本。")
+        elif store:
+            print("已有知识库，未找到对应的仓库配置。请保留原库并核对配置备份。")
+        elif profile:
+            print("已有仓库配置，请先核对分支和提交。升级时请保留原配置和旧版程序。")
+        else:
+            print("首次使用：添加仓库 → 选择分支 → 保存 → 构建索引")
+
+
 def install(prefix, no_menu):
     require(os.geteuid() != 0, "请以普通用户身份安装")
     prefix = prefix.absolute()
+    check_destination(prefix)
     parent = directory(prefix.parent)
     require(not os.statvfs(parent).f_flag & os.ST_NOEXEC, "此目录禁止执行程序")
     if os.path.lexists(prefix):
@@ -158,6 +204,7 @@ def install(prefix, no_menu):
         if not no_menu and menu not in files:
             publish_menu(rename_api(), menu, content)
         print("已安装当前版本 triAI", prefix)
+        launch_help(prefix, None if no_menu else menu)
         return
     entry = menu_spec(prefix) if no_menu else menu_entry(prefix)
     with ZipFile(ARCHIVE) as archive, tempfile.TemporaryDirectory(dir=parent) as temp:
@@ -184,7 +231,7 @@ def install(prefix, no_menu):
             private_folder(folder, created)
         finish(tree, prefix, None if no_menu else entry, rename_api())
     print("已安装 triAI", prefix)
-    print(prefix / "bin/triai-desktop" if no_menu else "应用菜单 → triAI → 添加仓库 → 构建索引")
+    launch_help(prefix, None if no_menu else entry[0])
 
 
 if __name__ == "__main__":

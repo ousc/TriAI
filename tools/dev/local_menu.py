@@ -27,6 +27,25 @@ def directory(path):
     return path
 
 
+def app_roots():
+    home = Path.home()
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+    require(all(p.is_absolute() and ".." not in p.parts for p in (config, data)),
+            "配置和数据目录须使用绝对路径")
+    return config / "com.ousc.triai", data / "com.ousc.triai"
+
+
+def check_destination(prefix):
+    # The installation is disposable. Configuration and published stores
+    # must survive removal, even when XDG roots use symbolic links.
+    require(prefix.is_absolute() and ".." not in prefix.parts, "请使用绝对安装路径")
+    for root in app_roots():
+        for path in (root, root.resolve()):
+            require(not prefix.is_relative_to(path) and not path.is_relative_to(prefix),
+                    "安装目录与 triAI 配置或数据目录重叠，请另选目录")
+
+
 def menu_spec(prefix):
     """Generate a desktop entry without shell expansion or desktop field codes."""
     require(os.geteuid() != 0, "请在自己的图形会话中安装菜单，勿使用 sudo")
