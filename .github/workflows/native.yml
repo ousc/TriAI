@@ -89,7 +89,7 @@ jobs:
           & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           foreach ($key in 'INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion') {
             $value = [Environment]::GetEnvironmentVariable($key)
-            if (!$value) { throw "Missing MSVC environment: $key" }
+            if (!$value) { throw "Missing MSVC variable $key" }
             "$key=$value" >> $env:GITHUB_ENV
           }
           foreach ($tool in 'ninja.exe','cl.exe','link.exe','dumpbin.exe','rc.exe','mt.exe') {
@@ -97,12 +97,18 @@ jobs:
             $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
           }
           ninja --version
-      - name: Isolate bundled Zstd in the native database build
-        if: runner.os != 'Linux'
+      - name: Isolate bundled Zstd in the macOS database build
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           toolchain="$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
-          if [[ "$RUNNER_OS" == Windows ]]; then toolchain=$(cygpath -am "$toolchain"); fi
+          test -f "$toolchain"
+          echo "CMAKE_TOOLCHAIN_FILE=$toolchain" >> "$GITHUB_ENV"
+      - name: Isolate bundled Zstd in the Windows database build
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          toolchain=$(cygpath -am "$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake")
           test -f "$toolchain"
           echo "CMAKE_TOOLCHAIN_FILE=$toolchain" >> "$GITHUB_ENV"
       - name: Check locked source and feature selection
@@ -113,13 +119,16 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           "$py" -B tools/ci/test_native_deps.py
           "$py" -B tools/ci/native_deps.py "$TARGET" --tree "$RUNNER_TEMP/native-tree.txt"
-      - name: Check reader architecture and imports without running it
-        if: runner.os != 'Linux'
+      - name: Check macOS reader architecture and imports without running it
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          py=python3
-          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
-          "$py" -B crates/daemon/build_reader.py --compile-only "$TARGET" --stage-dir "$RUNNER_TEMP/reader-check"
+          python3 -B crates/daemon/build_reader.py --compile-only "$TARGET" --stage-dir "$RUNNER_TEMP/reader-check"
+      - name: Check Windows reader architecture and imports without running it
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -B crates/daemon/build_reader.py --compile-only "$TARGET" --stage-dir "$RUNNER_TEMP/reader-check"
       - name: Audit actual Linux executables against the system ABI
         if: runner.os == 'Linux'
         run: |
@@ -140,13 +149,16 @@ jobs:
           esac
           cargo test --locked -p triai-store --features native --test native_libraries --test native_cancel -- --nocapture
           cargo test --locked -p triai-store --features native --test commit_crash
-      - name: Inspect the isolated native database archive
-        if: runner.os != 'Linux'
+      - name: Inspect the isolated macOS database archive
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          py=python3
-          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
-          "$py" -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
+          python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
+      - name: Inspect the isolated Windows database archive
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
       - name: Link macOS read service and initial catalogue builder
         if: runner.os == 'macOS'
         shell: bash

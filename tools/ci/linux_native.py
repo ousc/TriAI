@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -106,7 +107,11 @@ def prepare():
     require(re.search(r'^ID="?ubuntu"?$', release, re.M) and
             re.search(r'^VERSION_ID="?24\.04"?$', release, re.M), "Ubuntu 24.04 required")
     print(output("/usr/bin/dpkg-query", "-W", "gcc-13", "g++-13", "libstdc++6",
-                 "libstdc++-13-dev", "libssl-dev", "libc6", "binutils", "cmake"))
+                 "libstdc++-13-dev", "libssl-dev", "libc6", "binutils"))
+    # Hosted runners may install CMake outside the distribution package manager.
+    cmake = shutil.which("cmake")
+    require(cmake and Path(cmake).is_absolute(), "cmake executable required")
+    print(cmake, output(cmake, "--version"))
     for key in ("CC", "CXX"):
         tool = TOOLS[key]
         require(output(tool, "-dumpmachine").strip() == "x86_64-linux-gnu" and
