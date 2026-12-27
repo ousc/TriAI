@@ -103,6 +103,14 @@ python3 -B tools/release/resources/prepare_review.py "$TARGET" "$WORK/review" \
 
 仅 `fetch_npm.py` 访问 npm 仓库。它按锁文件校验 SHA-512，复用已核验的归档，不执行安装脚本。离线汇编时直接指定已填充的缓存。省略 `--npm-cache` 时只收集本机已安装包，并保留上游核对缺口。
 
+收集 Tauri CLI 材料时，给上面的 `prepare_review.py` 追加以下参数。版本取自构建配置，归档摘要取自 [crates.io 索引](https://index.crates.io/ta/ur/tauri-cli) 对应版本的 `cksum` 字段。
+
+```sh
+--tauri-cli "$TAURI_ARCHIVE" --tauri-version "$TRIAI_TAURI_CLI_VERSION" --tauri-sha256 "$TAURI_SHA256"
+```
+
+核对 `tauri-source.json` 的来源记录和 `tools/tauri-cli.LICENSE` 的原文。审查通过后，将 `tools.pending.json` 中的条目并入本目标审批清单的 `tools` 数组。正式生成时会从构建机缓存重新读取归档，核对内嵌锁和许可。候选版本与最终构建版本不一致时需要重新收集。
+
 可重复传入 `--cargo` 合并其他 Cargo 缓存。只读取普通目录中的归档，按锁文件校验 SHA-256。审查从 `review.json` 的 gaps 开始。按实际发货范围核对 `cargo.json` 和 `frontend.json`，其中包含开发依赖和未安装的可选包。缺少根许可时检查包内子目录、源文件声明和对应提交的上游许可。待审目录不产生授权文件。
 
 Cargo 清点覆盖工作区、桌面宿主、向量检索库、[可选 Linux 向量后台](../../../crates/search/lance/daemon/README.md) 和模型工作进程的五份锁。相同来源、版本与摘要的依赖只清点一次，`cargo.json` 的 `locks` 保留各自引用。向量后台独立锁的摘要也进入 `inputs.json`，变化后需要重新审查。是否随包交付按该目标的实际二进制核对。

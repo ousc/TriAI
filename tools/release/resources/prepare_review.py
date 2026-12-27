@@ -247,18 +247,29 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
                     f"{counts['with_gaps']} 个包有缺口，见 cargo.json 的 errors 与 gaps。")
 
 
-def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None, npm_cache=None):
+def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None, npm_cache=None,
+            tauri_cli=None, tauri_version=None, tauri_sha256=None):
     require(not destination.exists() and not destination.is_symlink(), "destination exists")
     require(npm_cache is None or frontend is not None, "--npm-cache requires --frontend")
+    supplied = [v is not None for v in (tauri_cli, tauri_version, tauri_sha256)]
+    require(all(supplied) or not any(supplied), "supply Tauri CLI archive, version and SHA-256 together")
     inputs = inventory(target)
     archives, fragments = collect(inputs)
     files, native, grammar = base_files(inputs, archives, fragments)
     gaps = [
         "核实 LadybugDB 标签与内嵌 C++ 源码的对应关系，逐项复核 vendor_directories、源码头部声明与静态链接范围。",
         "对照该平台实际打包文件和链接结果，核实 Cargo、前端及解析器依赖的分发范围。",
-        "补充 Tauri CLI 的源码包、内嵌锁与许可，核实其余实际打包工具及许可。",
         "核对解析程序的封存清单、二进制、依赖锁和许可汇编，再分别审查语法制品与整包。",
     ]
+    if tauri_cli is not None:
+        from tauri_archive import collect_cli
+        record, text, provenance = collect_cli(tauri_cli, tauri_version, tauri_sha256)
+        files["tools/tauri-cli.LICENSE"] = text
+        files["tools.pending.json"] = encode([record])
+        files["tauri-source.json"] = encode(provenance)
+        gaps.append("核对 Tauri CLI 与构建指定版本及源码包摘要，复核打包工具清单。")
+    else:
+        gaps.append("补充 Tauri CLI 的源码包、内嵌锁与许可，核实其余实际打包工具及许可。")
     for name, item in archives.items():
         if item["dirty"]:
             gaps.append(f"{name} 源码包标记为 dirty，须核对与所记提交的差异及许可适用范围。")
@@ -292,6 +303,8 @@ def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None,
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         out = Path(temp) / "review"
         (out / "upstream").mkdir(parents=True)
+        if tauri_cli is not None:
+            (out / "tools").mkdir()
         hashes = {}
         for name, data in files.items():
             path = out / name
@@ -319,5 +332,8 @@ if __name__ == "__main__":
     parser.add_argument("--npm-cache", type=Path, help="verify all locked frontend archives offline")
     parser.add_argument("--cargo", type=Path, action="append", help="Cargo home for the wider lock scan; repeat as needed")
     parser.add_argument("--runner-lock", type=Path)
+    parser.add_argument("--tauri-cli", type=Path, help="cached Tauri CLI .crate")
+    parser.add_argument("--tauri-version", help="candidate 2.x.y version")
+    parser.add_argument("--tauri-sha256", help="independent crates.io archive digest")
     summary = prepare(**vars(parser.parse_args()))
     print(f"{summary['target']}: pending ({len(summary['gaps'])} review items), see review.json")

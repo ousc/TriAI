@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import tarfile
 import tempfile
 
 from inventory import (COMPONENTS, ROOT, TARGETS, approved, digest, encode, inventory,
@@ -15,6 +14,7 @@ from resources import verify_agent_assets, verify_resources
 from cached_notices import check_texts, collect
 from npm_archives import check_inclusion
 from upstream import verify as verify_upstream
+from tauri_archive import collect_cli
 
 
 def tauri_source(version, record):
@@ -26,16 +26,8 @@ def tauri_source(version, record):
     archives = list(cache.glob(f"index.crates.io-*/{crate}.crate"))
     require(len(archives) == 1, "expected a unique cached Tauri CLI archive")
     archive = regular(cache, archives[0].relative_to(cache).as_posix())
-    require(record["source"] == f"https://crates.io/api/v1/crates/tauri-cli/{version}/download"
-            and digest(archive) == record["sha256"], "unapproved Tauri CLI archive")
-    # Read just the original embedded lock, never extract or execute the archive.
-    with tarfile.open(archive, "r:gz") as bundle:
-        locks = [m for m in bundle if m.name == f"{crate}/Cargo.lock"]
-        require(len(locks) == 1 and locks[0].isfile() and 0 < locks[0].size < 8_388_608,
-                "invalid Tauri CLI lock")
-        with bundle.extractfile(locks[0]) as stream:
-            require(hashlib.sha256(stream.read()).hexdigest() == record["lock_sha256"],
-                    "Tauri CLI dependency lock mismatch")
+    observed, _, _ = collect_cli(archive, version, record["sha256"])
+    require(observed == record, "Tauri CLI source, dependency lock or license mismatch")
 
 
 def tool_notices(review, tools):
