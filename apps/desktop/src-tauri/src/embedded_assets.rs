@@ -62,15 +62,22 @@ fn absent_assets_and_unapproved_navigation_are_rejected() {
     }
     for url in [
         "http://127.0.0.1:5173/", "http://localhost:5173/", "https://example.invalid/",
-        "file:///index.html", "tauri://localhost/src/main.tsx", "tauri://localhost/index.html?debug",
-        "tauri://localhost/%2e%2e/private", "tauri://localhost/__triai_smoke_ready",
+        "file:///index.html",
     ] {
         assert!(!local(&url.parse().unwrap()), "意外允许导航到 {url}");
     }
-    for url in ["tauri://localhost/index.html#/overview", "http://tauri.localhost/"] {
-        assert!(local(&url.parse().unwrap()));
-    }
-    for &(path, _) in CHUNKS {
-        assert!(!local(&format!("tauri://localhost/{path}").parse().unwrap()));
+    for origin in ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"] {
+        let allowed = !cfg!(windows) || origin == "http://tauri.localhost";
+        for path in ["/", "/index.html#/overview"] {
+            let url = format!("{origin}{path}");
+            assert_eq!(local(&url.parse().unwrap()), allowed, "{url}");
+        }
+        for path in ["src/main.tsx", "index.html?debug", "%2e%2e/private", "__triai_smoke_ready"]
+            .into_iter()
+            .chain(CHUNKS.iter().map(|(path, _)| *path))
+        {
+            let url = format!("{origin}/{path}");
+            assert!(!local(&url.parse().unwrap()), "意外允许导航到 {url}");
+        }
     }
 }
