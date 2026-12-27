@@ -39,10 +39,13 @@ fn first_launch(packaged: bool, bound: bool, configured: impl Fn(&str) -> bool) 
             .into_iter().any(configured)
 }
 
-fn setup_capability(build_enabled: bool, open_enabled: bool) -> Option<String> {
+fn setup_capability(build_enabled: bool, open_enabled: bool, published_only: bool) -> Option<String> {
     let mut capability: serde_json::Value =
         serde_json::from_str(include_str!("setup-capability.json")).ok()?;
     capability.get_mut("permissions")?.as_array_mut()?.retain(|permission| {
+        if published_only {
+            return permission == "allow-triai-setup-saved";
+        }
         if cfg!(windows) {
             if permission == "allow-triai-setup-build" {
                 return build_enabled && !open_enabled;
@@ -113,11 +116,11 @@ fn main() {
                     setup::install_roots(resources, data);
                 }
             }
-            let (build_enabled, open_enabled, issue) = if setup_window {
+            let setup::Startup { build: build_enabled, open: open_enabled, published_only, issue } = if setup_window {
                 setup::startup(|| app.path().app_config_dir().ok())
-            } else { (false, false, None) };
+            } else { setup::Startup::default() };
             // A diagnostic window has no picker, selection or producer permissions.
-            let setup_enabled = setup_window && issue.is_none() && setup_capability(build_enabled, open_enabled)
+            let setup_enabled = setup_window && issue.is_none() && setup_capability(build_enabled, open_enabled, published_only)
                 .is_some_and(|acl| app.add_capability(acl.as_str()).is_ok());
             if !setup_enabled {
                 session.close();
@@ -148,6 +151,8 @@ fn main() {
                     let reader = bridge.clone();
                     let script = include_str!("setup-bridge.js").replace(
                         "'ok'/*SETUP_ISSUE*/", &serde_json::json!(issue.unwrap_or("ok")).to_string(),
+                    ).replace(
+                        "false/*PUBLISHED_ONLY*/", if published_only { "true" } else { "false" },
                     ).replace(
                         "false/*BUILD_ENABLED*/", if build_enabled { "true" } else { "false" },
                     ).replace(
@@ -247,13 +252,16 @@ mod tests {
     fn setup_build_requires_a_configured_host() {
         for (build, open) in [(false, false), (true, false), (false, true), (true, true)] {
             let acl: serde_json::Value =
-                serde_json::from_str(&setup_capability(build, open).unwrap()).unwrap();
+                serde_json::from_str(&setup_capability(build, open, false).unwrap()).unwrap();
             let permissions = acl["permissions"].as_array().unwrap();
             let can_build = build && !open;
             let can_open = open && !build && !cfg!(windows);
             assert_eq!(permissions.len(), if can_build || can_open { 5 } else { 4 });
             assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-build"), can_build);
             assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-open"), can_open);
+            let summary: serde_json::Value =
+                serde_json::from_str(&setup_capability(build, open, true).unwrap()).unwrap();
+            assert_eq!(summary["permissions"], serde_json::json!(["allow-triai-setup-saved"]));
         }
     }
 

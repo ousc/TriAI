@@ -28,27 +28,41 @@ pub fn build_enabled() -> bool {
     bootstrap::enabled()
 }
 
-// Only an installed Linux host promises both initial indexing and reopening.
-// An unpinned standalone host may intentionally support selection alone.
-pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> (bool, bool, Option<&'static str>) {
-    let can_open = || config().is_some_and(|root| open_enabled(&root.join("selection")));
-    #[cfg(all(installed_bootstrap, target_os = "linux"))]
-    if std::env::var_os("TRIAI_INITIAL_HOST").is_none()
+#[derive(Default)]
+pub struct Startup {
+    pub build: bool,
+    pub open: bool,
+    pub published_only: bool,
+    pub issue: Option<&'static str>,
+}
+
+#[cfg(all(installed_bootstrap, unix))]
+fn installed_host() -> bool {
+    std::env::var_os("TRIAI_INITIAL_HOST").is_none()
         && (cfg!(feature = "local-grammar")
             || option_env!("TRIAI_INSTALLED_RESOURCES_SHA256").is_some()
             || option_env!("TRIAI_INSTALLED_BOOTSTRAP_SHA256").is_some())
-    {
+}
+
+// An unpinned standalone host may intentionally support selection alone.
+pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> Startup {
+    let can_open = || config().is_some_and(|root| open_enabled(&root.join("selection")));
+    #[cfg(all(installed_bootstrap, unix))]
+    if installed_host() {
         return match bootstrap::installed_build_available() {
-            Err(_) => (false, false, Some("installation")),
-            Ok(true) => (true, false, None),
+            Err(_) => Startup { issue: Some("installation"), ..Startup::default() },
+            Ok(true) => Startup { build: true, ..Startup::default() },
+            #[cfg(target_os = "macos")]
+            Ok(false) => Startup { published_only: true, ..Startup::default() },
+            #[cfg(target_os = "linux")]
             Ok(false) => {
                 let open = can_open();
-                (false, open, (!open).then_some("selection"))
+                Startup { open, issue: (!open).then_some("selection"), ..Startup::default() }
             }
         };
     }
     let build = build_enabled();
-    (build, !build && can_open(), None)
+    Startup { build, open: !build && can_open(), ..Startup::default() }
 }
 
 pub fn api_binding_enabled() -> bool {
@@ -71,14 +85,18 @@ pub fn open_enabled(dir: &Path) -> bool {
 
 // The producer publishes the complete store by a no-replace rename. A failed
 // build may leave its parent and a temporary sibling, neither is a publication.
-#[cfg(all(installed_bootstrap, target_os = "linux"))]
+#[cfg(all(installed_bootstrap, unix))]
 fn unpublished(data: &Path) -> Reply<()> {
     use rustix::{
         fs::{Mode, OFlags, open, openat},
         io::Errno,
     };
     if !data.is_absolute() { return Err("UNAVAILABLE"); }
-    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::PATH;
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    #[cfg(target_os = "linux")]
+    let flags = flags | OFlags::PATH;
+    #[cfg(target_os = "macos")]
+    let flags = flags | OFlags::RDONLY;
     let mut current = open("/", flags, Mode::empty()).map_err(|_| "UNAVAILABLE")?;
     for component in data.join("initial/knowledge").components().skip(1) {
         let Component::Normal(name) = component else { return Err("UNAVAILABLE") };
@@ -110,7 +128,12 @@ fn selection_check(webview: &tauri::Webview) -> impl FnOnce(&Value) -> Reply<()>
         let data = webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE");
         move |_: &Value| record::unpublished(&data?)
     }
-    #[cfg(not(any(windows, all(installed_bootstrap, target_os = "linux"))))]
+    #[cfg(all(installed_bootstrap, target_os = "macos"))]
+    {
+        let data = webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE");
+        move |_: &Value| if installed_host() { unpublished(&data?) } else { Ok(()) }
+    }
+    #[cfg(not(any(windows, all(installed_bootstrap, unix))))]
     { let _ = webview; |_: &Value| Ok(()) }
 }
 
@@ -492,6 +515,17 @@ fn authorize(webview: &tauri::Webview, bridge: &Bridge) -> Reply<()> {
     trusted_document(webview)
 }
 
+// An already-open picker can outlive a publication in another window.
+// Save and clear additionally repeat this check under the selection lock.
+fn authorize_edit(webview: &tauri::Webview, bridge: &Bridge) -> Reply<()> {
+    authorize(webview, bridge)?;
+    #[cfg(all(installed_bootstrap, target_os = "macos"))]
+    if installed_host() {
+        unpublished(&webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE")?)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn triai_setup_pick(
     webview: tauri::Webview,
@@ -499,20 +533,20 @@ pub async fn triai_setup_pick(
     session: tauri::State<'_, Arc<Session>>,
     request: Request<'_>,
 ) -> Reply<Value> {
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     no_args(request.body())?;
     let pick = session.inner().begin()?;
     let dir = directory(&webview)?;
     let check = dir.clone();
     tauri::async_runtime::spawn_blocking(move || vacant(&check))
         .await.map_err(|_| "UNAVAILABLE")??;
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     drop(pick.current()?);
     let selected = rfd::AsyncFileDialog::new()
         .set_parent(&webview.window())
         .set_title("选择 Git 仓库")
         .pick_folder().await;
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     drop(pick.current()?);
     let Some(folder) = selected else { return Ok(Value::Null); };
     let path = folder.path().to_owned();
@@ -523,7 +557,7 @@ pub async fn triai_setup_pick(
         if Root::resolve(&path)? != root { return Err("STALE"); }
         Ok::<_, &'static str>((root, metadata))
     }).await.map_err(|_| "UNAVAILABLE")?;
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     let (root, metadata) = inspected?;
     pick.accept(root, metadata)
 }
@@ -552,7 +586,7 @@ pub async fn triai_setup_save(
     session: tauri::State<'_, Arc<Session>>,
     request: Request<'_>,
 ) -> Reply<Value> {
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     let choices = selections(request.body())?;
     let check = selection_check(&webview);
     profile_action(&webview, &bridge, &session, move |op, dir| op.save_checked(dir, &choices, check)).await
@@ -607,7 +641,7 @@ pub async fn triai_setup_build(
     session: tauri::State<'_, Arc<Session>>,
     request: Request<'_>,
 ) -> Reply<Value> {
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     // The window may choose one fixed resolution rule, never a file path,
     // executable, repository grant or arbitrary module name.
     let api_slot = match request.body() {
@@ -669,7 +703,7 @@ pub async fn triai_setup_clear(
     session: tauri::State<'_, Arc<Session>>,
     request: Request<'_>,
 ) -> Reply<bool> {
-    authorize(&webview, &bridge)?;
+    authorize_edit(&webview, &bridge)?;
     no_args(request.body())?;
     let check = selection_check(&webview);
     profile_action(&webview, &bridge, &session, move |op, dir| op.clear_checked(dir, check)).await

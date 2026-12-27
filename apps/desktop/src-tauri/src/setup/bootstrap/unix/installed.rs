@@ -195,6 +195,14 @@ fn private_parent(path: &Path) -> Reply<()> {
 
 pub(crate) fn installed_build_available() -> Reply<bool> {
     let install = locate()?;
+    #[cfg(target_os = "macos")]
+    if crate::setup::installed_host() {
+        return match crate::setup::unpublished(&ROOTS.get().ok_or(DENY)?.data) {
+            Ok(()) => Ok(true),
+            Err("STALE") => Ok(false),
+            Err(code) => Err(code),
+        };
+    }
     Ok(matches!(install.store.symlink_metadata(),
         Err(error) if error.kind() == ErrorKind::NotFound))
 }

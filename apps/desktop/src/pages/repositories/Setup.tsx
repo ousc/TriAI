@@ -58,7 +58,7 @@ function SetupSteps({stage,finish}:{stage:number;finish:'index'|'open'|'save'|un
 export function Setup({picker}:{picker:SetupPicker}){
   if(picker.issue)return <Notice tone="error">{picker.issue==='installation'?
     '安装文件校验失败，请重新安装 triAI':'仓库配置与知识库不匹配，请核对原配置'}</Notice>
-  return <RepositorySetup picker={picker}/>
+  return <RepositorySetup key={picker.publishedOnly?'published':'setup'} picker={picker}/>
 }
 
 function RepositorySetup({picker}:{picker:SetupPicker}){
@@ -68,7 +68,7 @@ function RepositorySetup({picker}:{picker:SetupPicker}){
   const [built,setBuilt]=useState<{files:number;spans:number}>()
   const [apiSlot,setApiSlot]=useState(false)
   const [readFailed,setReadFailed]=useState<boolean|'reopen'>(false)
-  const [busy,setBusy]=useState<Operation>()
+  const [busy,setBusy]=useState<Operation|undefined>(picker.publishedOnly?'restore':undefined)
   const persistent=!!picker.save&&!!picker.saved
   const saveOnly=persistent&&!picker.build&&!picker.open
   const [failure,setFailure]=useState('')
@@ -107,7 +107,7 @@ function RepositorySetup({picker}:{picker:SetupPicker}){
     setFailure('')
     setRevoked(false)
     setResetRequired(false)
-    if(persistent)void run('restore')
+    if(persistent||picker.publishedOnly)void run('restore')
     const retire=()=>{
       window.clearTimeout(handoffTimer.current)
       pending.current=null
@@ -161,6 +161,7 @@ function RepositorySetup({picker}:{picker:SetupPicker}){
   }
   async function run(action:Operation,recheck=false){
     if(pending.current||revoked)return
+    if(picker.publishedOnly&&action!=='restore')return
     if(action==='clear'&&preserveSelection)return
     if(action==='pick'&&(saved||resetRequired||repos.length>=2))return
     if(action==='save'&&(saved||resetRequired||!repos.length))return
@@ -315,6 +316,16 @@ function RepositorySetup({picker}:{picker:SetupPicker}){
   const visible=saved?saved.repositories.map(({name,branch,commit})=>({
     name,branches:[{name:branch,commit}],
   })):repos
+  if(picker.publishedOnly){
+    if(!saved)return <Notice tone="error">未找到已发布知识库的仓库配置</Notice>
+    return <div className="setup-picker" data-filled>
+      <Notice>上次保存的配置 · 只读</Notice>
+      <div className="setup-choices">
+        {visible.map((repo,i)=><RepositoryChoice key={i} repo={repo} choice={0}
+          role={i===0?'主仓库':'依赖仓库'} busy={false}/>)}
+      </div>
+    </div>
+  }
   const finish=!persistent?undefined:picker.build&&!picker.open?'index':picker.open&&!picker.build?'open':'save'
   const stage=reselect||resetRequired||!visible.length?0:!saved?1:built||finish==='save'?3:2
   const hint=failure||built||resetRequired||reselect?undefined:

@@ -28,7 +28,7 @@ const LOCAL_GRAMMAR: bool = cfg!(all(target_os = "linux", feature = "local-gramm
 #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
 mod installed;
 
-#[cfg(all(installed_bootstrap, target_os = "linux"))]
+#[cfg(installed_bootstrap)]
 pub(crate) use installed::installed_build_available;
 
 #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
