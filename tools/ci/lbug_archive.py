@@ -16,8 +16,9 @@ WINDOWS = "x86_64-pc-windows-msvc"
 LINUX = "x86_64-unknown-linux-gnu"
 REQUIRED = {b"triai_lbug_ZSTD_compress", b"triai_lbug_ZSTD_decompress", b"triai_lbug_ZSTD_isError"}
 NM = re.compile(rb"^\s*(?:[0-9a-fA-F]+\s+)?([A-Za-z?])\s+(\S+)\s*$")
-COFF = re.compile(rb"^\s*[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(SECT[0-9A-Fa-f]+|UNDEF)"
-                  rb"\s+.*?\b(External|WeakExternal)\s*\|\s*(\S+)")
+COFF = re.compile(rb"\s*[0-9A-Fa-f]+\s+[0-9A-Fa-f]{8}\s+(SECT[0-9A-Fa-f]+|UNDEF)"
+                  rb"\s+notype\s+(?:\(\)\s+)?(External|WeakExternal)\s*\|\s*"
+                  rb"((?:__imp_)?(?:triai_lbug_)?ZSTD_[A-Za-z0-9_]+)\s*")
 
 
 # dumpbin /symbols also prints local C helpers, unlike nm -g. A defined
@@ -52,16 +53,19 @@ def inventory(lines, target):
         if b"ZSTD_" not in line:
             continue
         if target == WINDOWS:
-            match = COFF.match(line)
+            match = COFF.fullmatch(line)
             if not match:
                 if COFF_LOCAL.fullmatch(line):
                     continue
-                if re.search(rb"\|\s*(?:__imp_)?_?(?:triai_lbug_)?ZSTD_", line):
+                if re.search(rb"\|\s*_*(?:imp_+)*(?:triai_lbug_)?ZSTD_", line):
                     fields = line.partition(b"|")[0][:96]
                     raise ValueError(f"unrecognized COFF compression symbol fields: {fields!r}")
                 continue
             section, storage, name = match.groups()
-            defined = section != b"UNDEF" and storage == b"External"
+            # An import-address slot can itself have a section and external
+            # linkage. It must never stand in for the referenced function.
+            defined = (section != b"UNDEF" and storage == b"External"
+                       and not name.startswith(b"__imp_"))
             if defined and name in REQUIRED and b"()" not in line.partition(b"|")[0]:
                 raise ValueError("expected COFF compression functions")
         else:
