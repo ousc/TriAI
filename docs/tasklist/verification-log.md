@@ -1097,3 +1097,11 @@
 ### 2026-12-27 · Windows 原生初始化程序
 
 - [6fc7f90 · Windows 原生作业](https://github.com/ousc/TriAI/actions/runs/52108696387/job/161126435267) 成功。四组原生测试分别通过 3、2、2、3 项，均无跳过或过滤。triai-bootstrap.exe 已链接并通过导入检查，独立数据库归档检查通过。此处未运行安装后的受限读取器。
+
+### 2026-12-27 · 已保存配置与发布记录
+
+进展　Mac 和 Windows 在显示仓库摘要前核对发布记录。三个目标通过交叉类型检查，原生安装后重启仍待验证。
+
+- 25.05、25.06　mac194 与 win194 覆盖 Apple Silicon、Intel Mac、Windows x64 的 custom-protocol 配置。核对工作区、资源摘要、策略与选仓记录，再读配置以识别并发替换。此步骤没有启动读取器。
+- [此前的 Windows 宿主 5bf8499](https://github.com/ousc/TriAI/actions/runs/52116225613/job/161150337862) 已通过原生 release 链接、前端测试、36 项 Rust 测试和导入审计。该次运行早于本次绑定校验。
+- 04.04　Apple Silicon 原生作业在测试和链接阶段各编译一次 lbug。调整特性选择，链接后检查归档唯一性。gate194 已通过 actionlint、工作流策略和三目标关键依赖特性比对。[托管验证](https://github.com/ousc/TriAI/actions/runs/52118007134) 待结果。
