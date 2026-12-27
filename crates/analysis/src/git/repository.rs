@@ -299,7 +299,19 @@ pub(crate) mod tests {
     impl Fixture {
         pub(crate) fn new() -> Self {
             static N: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
+            let temp = std::env::temp_dir();
+            // On Windows the runner can supply a short-name alias. Resolve
+            // only the test-owned base, before creating the checkout. Never
+            // rewrite the path offered by an actual repository picker.
+            #[cfg(windows)]
+            let temp = {
+                let base = temp.canonicalize().expect("resolve fixture parent");
+                let plain = base.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+                eprintln!("fixture parent spelling matches local canonical path: {}",
+                    temp.as_os_str() == base.as_os_str() || temp.to_str() == plain);
+                base
+            };
+            let path = temp.join(format!(
                 "triai-git-{}-{}",
                 std::process::id(),
                 N.fetch_add(1, Ordering::Relaxed)
