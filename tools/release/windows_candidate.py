@@ -158,20 +158,17 @@ def _profile_control(output, probe_id, daemon, pin):
         identity = _folder_identity(private)
         env = {"SystemRoot": str(system), "PATH": str(system / "System32"), **folders,
                "TEMP": str(private), "TMP": str(private)}
-        for label in ("B", "C"):
-            if label == "C":
-                # The diagnostic host builds its own allowlisted child environment.
-                env["TRIAPROBE_FOLDER"] = str(private)
-            require(_folder_identity(private) == identity, "changed control folder")
-            print(f"Windows reader: profile control {label}, empty input", flush=True)
-            result = subprocess.run([host, "--verify-reader-startup"], cwd=pair, env=env,
-                                    stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
-            require(before == _stage_snapshot(pair, files) and digest(host) == daemon
-                    and digest(reader) == pin, "changed control pair")
-            require(_folder_identity(private) == identity, "changed control folder")
-            print(f"Windows reader: profile control {label} exit", result.returncode, flush=True)
-            if result.returncode == 0:
-                break
+        # Only the child environment with the verified profile directory
+        # reached token validation. Do not repeat the host-only control.
+        env["TRIAPROBE_FOLDER"] = str(private)
+        require(_folder_identity(private) == identity, "changed control folder")
+        print("Windows reader: profile control C, empty input", flush=True)
+        result = subprocess.run([host, "--verify-reader-startup"], cwd=pair, env=env,
+                                stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
+        require(before == _stage_snapshot(pair, files) and digest(host) == daemon
+                and digest(reader) == pin, "changed control pair")
+        require(_folder_identity(private) == identity, "changed control folder")
+        print("Windows reader: profile control C exit", result.returncode, flush=True)
     finally:
         for item in (actual, expected):
             if item:
