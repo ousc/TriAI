@@ -148,9 +148,23 @@ def windows_imports(path):
 def mac_readiness(path, triple, checksum):
     if platform.system() != "Darwin" or STATIC_HOSTS[triple][0] != "Darwin":
         raise ValueError("macOS reader diagnostics require a native macOS host")
+    from verify_artifacts import digest
+
+    empty = _mac_handshake(path, nonempty=False)
+    if digest(path) != checksum:
+        raise ValueError("macOS reader changed between startup checks")
+    rejected = _mac_handshake(path, nonempty=True)
+    return dict(schema="triai-macos-reader-readiness/1", target=triple, sha256=checksum,
+                isolation_ready=True, empty_input_exit=empty, nonempty_input_exit=rejected,
+                release_authorized=False)
+
+
+def _mac_handshake(path, *, nonempty):
     # Keep both peer descriptors open through the worker's pipe identity check.
     # communicate(input=b"") would close the writer before confinement.
-    deadline = time.monotonic() + 15
+    # Measure from launch, so a delayed observer cannot mistake a five-second
+    # idle timeout for a prompt refusal. The first run warms up the image.
+    deadline = time.monotonic() + (4 if nonempty else 15)
     with subprocess.Popen([path], cwd="/", env={}, close_fds=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0) as child:
         try:
@@ -177,14 +191,23 @@ def mac_readiness(path, triple, checksum):
                     raise ValueError(f"macOS reader closed before READY: {name}, exit={status}")
                 if actual != bytes([byte]):
                     raise ValueError("missing macOS reader readiness signal")
-            child.stdin.close()
-            if child.wait(timeout=max(0, deadline - time.monotonic())) != 65 or child.stdout.read(1):
-                raise ValueError(f"unexpected macOS reader readiness status {child.returncode}")
+            if nonempty:
+                # Keep stdin open. Neither EOF nor the worker's five-second
+                # idle timeout (also exit 77) may count as refusal of data.
+                if child.stdin.write(b"\x00") != 1:
+                    raise ValueError("macOS reader diagnostic byte not written")
+                expected = 77
+            else:
+                child.stdin.close()
+                expected = 65
+            status = child.wait(timeout=max(0, deadline - time.monotonic()))
+            os.set_blocking(child.stdout.fileno(), False)
+            if status != expected or time.monotonic() >= deadline or child.stdout.read(1) != b"":
+                raise ValueError(f"macOS reader expected silent exit {expected}, got {status}")
+            return status
         finally:
             if child.poll() is None:
                 child.kill()
-    return dict(schema="triai-macos-reader-readiness/1", target=triple, sha256=checksum,
-                isolation_ready=True, empty_input_exit=child.returncode, release_authorized=False)
 
 
 def compile_candidate(target, stage, debug, triple, probe_macos=False):
@@ -240,7 +263,7 @@ def main():
     mode.add_argument("--compile-only", choices=STATIC_HOSTS,
                       help="native macOS/Windows build and static inspection only")
     mode.add_argument("--probe-macos", choices=[t for t, (os_name, _) in STATIC_HOSTS.items() if os_name == "Darwin"],
-                      help="also run a bounded empty-input readiness diagnostic on a native macOS build")
+                      help="check native macOS reader readiness and refusal on EOF and one byte")
     args = parser.parse_args()
     target, stage = args.target_dir.resolve(), args.stage_dir.resolve()
     if stage.is_relative_to(target):
