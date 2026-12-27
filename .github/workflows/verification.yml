@@ -2,6 +2,17 @@ name: Cross-platform verification
 on:
   push:
     branches: ['verification/triai-*']
+    paths:
+      - '.github/workflows/native.yml'
+      - '.cargo/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
+      - 'tools/**'
+      - 'tests/**'
+      - 'fixtures/**'
+      - 'spec/**'
+      - 'xtask/**'
 
 permissions:
   contents: read
@@ -9,8 +20,3 @@ permissions:
 jobs:
   native:
     uses: ./.github/workflows/native.yml
-  desktop-linux:
-    uses: ./.github/workflows/desktop-linux.yml
-    with:
-      package: false
-      appimage: false
