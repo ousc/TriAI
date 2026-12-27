@@ -855,3 +855,8 @@
 - 25.06　62683c3 区分「配置已保存」和「上次保存的配置」。保存冲突且重读仍冲突时，保留草稿并提示重新打开窗口。服务器 ui161 通过 20 项组件检查和 TypeScript 类型检查，尚未实测 Windows 窗口。[Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52095977435) 与 [Linux 宿主](https://github.com/ousc/TriAI/actions/runs/52095977443) 已启动。
 - 25.05　f70e64f 对[临时 Mac 镜像](https://github.com/ousc/TriAI/actions/runs/52095977514)中的宿主和静态资源分别核对 0755 与 0644 权限。
 - 25.03　win161 完成 Windows MSVC 类型检查。[63b1b57](https://github.com/ousc/TriAI/actions/runs/52095848320) 移除临时应用容器配置与复用身份，托管诊断使用随机身份及系统目录，不继承用户目录，不发送数据。
+
+### 2026-12-27 · Linux 原目录重装与读取器传输
+
+- 25.02　pack162 使用 app136 的真实客户端程序，在 Ubuntu 24.04 断网普通用户环境以 umask 0002 安装到含中文和空格的目录。重复安装保持桌面程序 inode 和变更时间不变，--no-menu 未创建菜单，默认重装补回菜单，含额外文件时拒绝且保留该文件，卸载后重新安装成功。私用安装包 private162/triAI.pyz 的 SHA-256 为 fbf4ee0d7eac38b9da7cb8ebdc00e821af2cf5ed2e0795e63139316e84318031。
+- 25.03　[63b1b57 Windows](https://github.com/ousc/TriAI/actions/runs/52095848320/job/161085200302) 无临时配置的系统目录对照仍在创建进程时报错 2。服务器 mac162lib 核对两种 Mac 架构的原生功能库 Rust 类型。含仓库同步的交叉检查缺 tree-sitter 生成文件，未计入。非阻塞传输仍受读取门禁限制，未传入实际数据。
