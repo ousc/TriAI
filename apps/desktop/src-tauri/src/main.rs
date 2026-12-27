@@ -119,6 +119,9 @@ fn main() {
             let setup::Startup { build: build_enabled, open: open_enabled, published_only, issue } = if setup_window {
                 setup::startup(|| app.path().app_config_dir().ok())
             } else { setup::Startup::default() };
+            if published_only {
+                session.require_publication();
+            }
             // A diagnostic window has no picker, selection or producer permissions.
             let setup_enabled = setup_window && issue.is_none() && setup_capability(build_enabled, open_enabled, published_only)
                 .is_some_and(|acl| app.add_capability(acl.as_str()).is_ok());

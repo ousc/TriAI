@@ -237,6 +237,19 @@ pub(super) fn configured(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<H
     // Only the producer is runnable; no offline reader grants exist yet.
     #[cfg(target_os = "macos")]
     if roots.is_none() { return Err(DENY); }
+    describe(expected, roots)
+}
+
+#[cfg(all(installed_bootstrap, target_os = "macos"))]
+pub(super) fn verify_published_selection(expected: &Value, expected_workspace: &str) -> Reply<()> {
+    // No picker roots, no filesystem access to the saved checkout paths.
+    // Keep the description private: the summary confers no launch authority.
+    let host = describe(expected, None)?;
+    if host.workspace != expected_workspace { return Err("STALE"); }
+    host.check_publication(expected, false)
+}
+
+fn describe(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
     let installed = locate()?;
     let rows = expected["repositories"].as_array().ok_or(DENY)?;
     if expected["schema"] != "triai-selection/1" || !(1..=2).contains(&rows.len())

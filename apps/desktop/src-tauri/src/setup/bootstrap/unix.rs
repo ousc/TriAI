@@ -31,6 +31,11 @@ mod installed;
 #[cfg(installed_bootstrap)]
 pub(crate) use installed::installed_build_available;
 
+#[cfg(all(installed_bootstrap, target_os = "macos"))]
+pub(super) fn verify_published_selection(expected: &Value, workspace: &str) -> Reply<()> {
+    installed::verify_published_selection(expected, workspace)
+}
+
 #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
 pub(super) fn install_roots(resources: PathBuf, data: PathBuf) {
     if std::env::var_os("TRIAI_INITIAL_HOST").is_none() {
@@ -297,7 +302,7 @@ pub(super) fn reopen(expected: &Value) -> Reply<Host> {
     published(Some(expected)).map_err(|_| "STALE")?.ok_or(DENY)?.bind(expected, true)
 }
 
-// Read both private files relative to the same directory handle. Reject
+// Read publication files relative to the same directory handle. Reject
 // FIFOs, symlinks, hard links and oversized input before allocating.
 fn private_bytes(dir: &fs::File, name: &str, limit: usize) -> Reply<Vec<u8>> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW
@@ -397,15 +402,36 @@ impl Host {
             repo["path"].as_str().is_none_or(|path| root.to_str() != Some(path))
         }) { return Err("STALE"); }
         let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+        #[cfg(not(target_os = "macos"))]
         let dir = fs::File::from(open(&self.store, flags, Mode::empty()).map_err(|_| "STALE")?);
+        #[cfg(target_os = "macos")]
+        let dir = {
+            absolute(&self.store)?;
+            let mut dir = fs::File::from(open("/", flags, Mode::empty()).map_err(|_| "STALE")?);
+            for part in self.store.iter().skip(1) {
+                if !trusted(&dir.metadata().map_err(|_| "STALE")?, true) { return Err("STALE"); }
+                dir = fs::File::from(openat(&dir, part, flags, Mode::empty()).map_err(|_| "STALE")?);
+            }
+            dir
+        };
         let meta = dir.metadata().map_err(|_| "STALE")?;
         if meta.uid() != geteuid().as_raw() || meta.mode() & 0o077 != 0 { return Err("STALE"); }
+        #[cfg(target_os = "macos")]
+        if meta.mode() & 0o7777 != 0o700 || private_bytes(&dir, "workspace", 256)? != self.workspace.as_bytes() {
+            return Err("STALE");
+        }
         let bound = private_bytes(&dir, "selection.sha256", 64)?;
         if bound.len() != 64 { return Err("STALE"); }
         let policy = private_bytes(&dir, "policy.json", MAX_POLICY)?;
         let actual = digest_for(expected, &self.workspace, &self.release, &self.sha256, &policy, self.api_slot)
             .map_err(|_| "STALE")?;
         if bound != actual.as_bytes() { return Err("STALE"); }
+        #[cfg(target_os = "macos")]
+        {
+            let current = checked(&self.store, true).map_err(|_| "STALE")?;
+            let stamp = |m: &Metadata| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
+            if stamp(&current) != stamp(&meta) { return Err("STALE"); }
+        }
         #[cfg(all(target_os = "linux", feature = "local-grammar", not(feature = "offline-smoke")))]
         check_model_policy(&policy, installed::local_model(&self.program).map_err(|_| "STALE")?, _fresh)?;
         Ok(())

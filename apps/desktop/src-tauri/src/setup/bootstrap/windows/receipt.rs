@@ -1,4 +1,4 @@
-//! Verify a freshly published Windows store before displaying its counters.
+//! Verify a Windows publication before displaying counters or a saved summary.
 //! The caller supplies the original selection and the pinned resources.json
 //! digest. The child cannot choose which path, workspace or release to verify.
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,16 @@ pub(super) fn verify(
         return Err(INVALID);
     }
 
+    verify_binding(store, expected, workspace, grammar)?;
+    Ok(json!({"files": receipt.files, "spans": receipt.spans}))
+}
+
+pub(super) fn verify_binding(
+    store: &Path,
+    expected: &Value,
+    workspace: &str,
+    grammar: &str,
+) -> Result<(), &'static str> {
     // Keep all checked names pinned together through the binding comparison.
     // verify_root also requires the private objects directory, a nonempty
     // catalog and a store which needs no writable checkpoint recovery.
@@ -79,5 +89,5 @@ pub(super) fn verify(
     let actual = selection_binding::digest_for(expected, workspace, RELEASE, grammar, &raw, false)
         .map_err(|_| STALE)?;
     if bound != actual.as_bytes() { return Err(STALE); }
-    Ok(json!({"files": receipt.files, "spans": receipt.spans}))
+    Ok(())
 }
