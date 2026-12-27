@@ -270,12 +270,14 @@ impl GitMirror{
             return Err(Failure::Unauthorized)
         }
         if !root.try_exists().map_err(|_|Failure::Unauthorized)?{
-            let mut dir=fs::DirBuilder::new();
+            let dir=fs::DirBuilder::new();
             #[cfg(unix)]
-            {
+            let dir={
                 use std::os::unix::fs::DirBuilderExt;
+                let mut dir=dir;
                 dir.mode(0o700);
-            }
+                dir
+            };
             dir.create(&root).map_err(|_|Failure::Unauthorized)?;
             let mut init=command(&self.git,&root);
             init.args(["init","--quiet","--bare","--template=","--initial-branch=main"]);

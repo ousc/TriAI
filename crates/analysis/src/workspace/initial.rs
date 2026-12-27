@@ -62,11 +62,128 @@ fn map_git(error:repository::Error)->Failure{
     }
 }
 
+#[cfg(windows)]
+mod windows {
+    use super::Failure;
+    use std::{
+        ffi::c_void,
+        fs::{File, OpenOptions},
+        os::windows::{fs::{MetadataExt, OpenOptionsExt}, io::AsRawHandle},
+        path::{Component, Path, Prefix},
+    };
+
+    const FILE_LIST_DIRECTORY: u32 = 0x0001;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const FILE_ID_INFO_CLASS: i32 = 18;
+
+    // FILE_ID_INFO contains a FILE_ID_128 byte array, not a 64-bit file index.
+    #[repr(C)]
+    #[derive(Default, Clone, Copy, PartialEq, Eq)]
+    struct Identity {
+        volume: u64,
+        file: [u8; 16],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(
+            handle: *mut c_void, class: i32, buffer: *mut c_void, size: u32,
+        ) -> i32;
+    }
+
+    fn hold(path: &Path) -> Result<(File, Identity), Failure> {
+        let handle = OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path).map_err(|_| Failure::Unauthorized)?;
+        let meta = handle.metadata().map_err(|_| Failure::Unauthorized)?;
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Failure::Unauthorized);
+        }
+        let mut id = Identity::default();
+        // SAFETY: handle stays open and the writable C-layout buffer has
+        // exactly the size required by FileIdInfo.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(handle.as_raw_handle(), FILE_ID_INFO_CLASS,
+                (&raw mut id).cast(), size_of::<Identity>() as u32)
+        };
+        if ok == 0 || id.file == [0; 16] {
+            return Err(Failure::Unauthorized);
+        }
+        Ok((handle, id))
+    }
+
+    pub(super) struct Pins {
+        chain: Vec<Identity>,
+        root: Identity,
+        git: Identity,
+        // Keep the first observation live through capture and final recheck.
+        _handles: Vec<File>,
+    }
+
+    impl PartialEq for Pins {
+        fn eq(&self, other: &Self) -> bool {
+            self.chain == other.chain && self.root == other.root && self.git == other.git
+        }
+    }
+    impl Eq for Pins {}
+
+    impl Pins {
+        pub(super) fn new(root: &Path, directory: &Path) -> Result<Self, Failure> {
+            let mut parts = root.components();
+            let Some(Component::Prefix(prefix)) = parts.next() else {
+                return Err(Failure::Unauthorized);
+            };
+            if !matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::Disk(_))
+                || parts.next() != Some(Component::RootDir)
+                || parts.any(|part| !matches!(part, Component::Normal(_)))
+                || (directory != root && directory != root.join(".git"))
+            {
+                return Err(Failure::Unauthorized);
+            }
+            let mut chain: Vec<Identity> = Vec::new();
+            let mut handles = Vec::new();
+            // Match the picker's maximum of 128 components below the drive.
+            let ancestors: Vec<_> = root.ancestors().take(130).collect();
+            if ancestors.len() > 129 { return Err(Failure::Unauthorized); }
+            for ancestor in ancestors.iter().rev() {
+                let (file, id) = hold(ancestor)?;
+                if chain.first().is_some_and(|first| first.volume != id.volume) {
+                    return Err(Failure::Unauthorized);
+                }
+                handles.push(file);
+                chain.push(id);
+            }
+            let root_id = *chain.last().ok_or(Failure::Unauthorized)?;
+            let git = if directory == root {
+                root_id
+            } else {
+                let (file, id) = hold(directory)?;
+                if id.volume != root_id.volume { return Err(Failure::Unauthorized); }
+                handles.push(file);
+                id
+            };
+            Ok(Self { chain, root: root_id, git, _handles: handles })
+        }
+
+        pub(super) fn aliases(&self, other: &Self) -> bool {
+            [self.root, self.git].iter().any(|id| *id == other.root || *id == other.git)
+        }
+    }
+}
+
 #[derive(PartialEq,Eq)]
 struct Observation {
     directory:PathBuf,
     #[cfg(unix)]
     identity:(u64,u64),
+    #[cfg(windows)]
+    identity:windows::Pins,
     revision:Revision,
 }
 
@@ -92,11 +209,13 @@ impl Selected {
             let meta=directory.metadata().map_err(|_|Failure::Unauthorized)?;
             (meta.dev(),meta.ino())
         };
+        #[cfg(windows)]
+        let identity=windows::Pins::new(root,&directory)?;
         let revision=registry.resolve(&self.branch_mount()).map_err(map_git)?;
         if revision.commit!=self.commit || registry.resolve(&self.pinned()).map_err(map_git)?!=revision{
             return Err(Failure::Cancelled)
         }
-        Ok(Observation{directory,#[cfg(unix)] identity,revision})
+        Ok(Observation{directory,#[cfg(any(unix,windows))] identity,revision})
     }
 }
 
@@ -111,6 +230,8 @@ fn observe(
             if current.directory==prior.directory{return Err(Failure::Invalid)}
             #[cfg(unix)]
             if current.identity==prior.identity{return Err(Failure::Invalid)}
+            #[cfg(windows)]
+            if current.identity.aliases(&prior.identity){return Err(Failure::Invalid)}
         }
         pins.insert(selected.pinned(),current);
     }
