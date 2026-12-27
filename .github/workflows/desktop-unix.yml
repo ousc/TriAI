@@ -3,6 +3,9 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - 'tools/rules/plan.json'
+      - 'lean/model/columns.txt'
+      - 'lean/model/*.rules'
       - 'apps/**'
       - 'assets/**'
       - 'crates/**'
