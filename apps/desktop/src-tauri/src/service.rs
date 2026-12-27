@@ -19,19 +19,36 @@ pub use local::Bridge;
 #[cfg(any(target_os = "linux", target_os = "macos", all(windows,target_arch="x86_64")))]
 mod local;
 
+// The picker and explicit reader must agree on unsupported launch grants.
+// Keep the Windows pipe allowlist in force even when no store is supplied.
+pub(crate) fn unsupported_grant(configured: impl Fn(&str) -> bool) -> bool {
+    #[cfg(windows)]
+    if std::env::vars_os().any(|(key, _)| {
+        let key = key.as_encoded_bytes();
+        key.get(..6).is_some_and(|prefix|prefix.eq_ignore_ascii_case(b"TRIAI_"))
+        && !key.eq_ignore_ascii_case(b"TRIAI_STORE")
+        && !key.eq_ignore_ascii_case(b"TRIAI_WORKSPACE")
+    }) {
+        return true;
+    }
+    cfg!(any(target_os = "macos", windows))
+        && [
+            "TRIAI_INITIAL_HOST",
+            "TRIAI_POSITION_GRANT",
+            "TRIAI_OWNER_PID",
+            "TRIAI_REPOSITORY_SYNC_FD",
+            "TRIAI_TUI_FD",
+        ]
+        .into_iter()
+        .any(configured)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", all(windows,target_arch="x86_64")))]
 impl Default for Bridge {
     fn default() -> Self {
-        if cfg!(feature = "offline-smoke") {
-            return Self::configured(None, None);
-        }
-        #[cfg(windows)]
-        if std::env::vars_os().any(|(key, _)| {
-            let key = key.as_encoded_bytes();
-            key.get(..6).is_some_and(|prefix|prefix.eq_ignore_ascii_case(b"TRIAI_"))
-                && !key.eq_ignore_ascii_case(b"TRIAI_STORE")
-                && !key.eq_ignore_ascii_case(b"TRIAI_WORKSPACE")
-        }) {
+        if cfg!(feature = "offline-smoke")
+            || unsupported_grant(|key| std::env::var_os(key).is_some())
+        {
             return Self::configured(None, None);
         }
         let bridge = Self::configured(
