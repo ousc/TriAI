@@ -1,0 +1,96 @@
+"""Read-only preflight for an external signed reader and its pre-sign daemon.
+
+Run on the matching native Mac in a clean checkout before starting packaging.
+Supply the three record hashes independently from the protected controller.
+Reads the actual Mach-O files and checks the reader signature. Never executes
+either candidate, stages files, grants access or replaces a runtime check.
+
+python3 -I -B tools/release/macos/pair_inputs.py "$READER" "$DAEMON" \
+    --build "$BUILD" --build-sha256 "$BUILD_SHA256" \
+    --pin "$PIN" --pin-sha256 "$PIN_SHA256" \
+    --comparison "$COMPARISON" --comparison-sha256 "$COMPARISON_SHA256" \
+    --team "$TEAM" --target "$TARGET" --commit "$COMMIT" --version "$VERSION"
+"""
+import argparse
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from macos.assemble import _native
+from macos_candidate import check_program
+from sign.macos.build_daemon import ROOT, checkout, verify_comparison, verify_reader
+from sign.macos.inspect_bundle import trusted
+from sign.macos.reader_pin import TARGETS
+from sign.macos.sign_reader import canonical
+from sign.platform_common import fields, require, sha
+from verify_artifacts import digest, snapshot
+
+
+def verify_pair_inputs(reader, daemon, *, build, build_sha256, pin, pin_sha256,
+                       comparison, comparison_sha256, team, target, commit, version):
+    _native(target)
+    sources = (reader, daemon, build, pin, comparison)
+
+    def stamps():
+        for path in sources:
+            canonical(path)
+            require(ROOT not in path.parents, "external pair inputs required")
+        result = tuple(snapshot(path) for path in sources)
+        require(len({stamp[:2] for stamp in result}) == len(sources), "reused pair input")
+        return result
+
+    before = stamps()
+    git_env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    lock = checkout(commit, git_env)
+    record = trusted(build, sha(build_sha256))
+    fields(record, ["schema", "target", "commit", "lock_sha256", "daemon_sha256",
+                    "reader", "pin_sha256", "comparison_sha256", "protocol"])
+    require(record["schema"] == "triai-daemon-build/2" and record["protocol"] == "request-v1"
+            and record["target"] == target and record["commit"] == commit
+            and record["lock_sha256"] == lock and record["pin_sha256"] == sha(pin_sha256)
+            and record["comparison_sha256"] == sha(comparison_sha256),
+            "daemon build does not match the approved inputs")
+    signed, _ = verify_reader(reader, pin, pin_sha256, team, target)
+    require(signed == record["reader"] and signed["sha256"] != sha(record["daemon_sha256"]),
+            "signed reader does not match the daemon")
+    compared, _ = verify_comparison(comparison, comparison_sha256, signed, commit, lock)
+    require(compared["version"] == version and compared["protocol"] == record["protocol"],
+            "comparison is for a different version or protocol")
+    check_program(reader, target, signed["sha256"])
+    check_program(daemon, target, record["daemon_sha256"])
+    require(checkout(commit, git_env) == lock and digest(build) == build_sha256
+            and digest(pin) == pin_sha256 and digest(comparison) == comparison_sha256
+            and digest(reader) == signed["sha256"] and digest(daemon) == record["daemon_sha256"]
+            and stamps() == before, "pair inputs changed during preflight")
+    return dict(scope="macos-external-pair-inputs", static_only=True, target=target,
+                commit=commit, version=version, protocol=record["protocol"], lock_sha256=lock,
+                team=team, reader_sha256=signed["sha256"], daemon_sha256=record["daemon_sha256"],
+                build_sha256=build_sha256, pin_sha256=pin_sha256, comparison_sha256=comparison_sha256,
+                runtime_checked=False, isolation_checked=False, release_authorized=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("reader", type=Path)
+    parser.add_argument("daemon", type=Path)
+    for key in ("build", "pin", "comparison"):
+        parser.add_argument("--" + key, required=True, type=Path)
+        parser.add_argument("--" + key + "-sha256", required=True)
+    parser.add_argument("--target", required=True, choices=TARGETS.values())
+    for key in ("team", "commit", "version"):
+        parser.add_argument("--" + key, required=True)
+    try:
+        result = verify_pair_inputs(**vars(parser.parse_args()))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, struct.error,
+            subprocess.SubprocessError):
+        print("macOS external pair inputs rejected.", file=sys.stderr)
+        return 3
+    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
