@@ -806,3 +806,15 @@
 - 25.04　licenses152 已核对 937 个归档，0 项读取或校验错误。cesu8 1.1.0 按锁定摘要取文件头 8 行，关联原有 COPYRIGHT-RUST.txt。lbug 按归档摘要、版本、仓库和提交关联 Rust 与内嵌 C++ 两份独立许可材料，保留 dirty 标记及适用范围审查。85 项缺根许可记录均保留。未关联补件的 4 项为 deepsize_derive、htmlescape、lance-namespace-reqwest-client、random_word。
 - 04.04　[1452a32 Windows 原生任务](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591871) 同样在 LNK1248 和 LNK1189 失败，沿用 64a498c 的静态库调整，未重跑旧提交。
 - 25.03　[Windows 对照](https://github.com/ousc/TriAI/actions/runs/52090061428/job/161066540837) 首次启动报错 2，同一身份创建临时配置后报错 203，未进入子 Job。临时配置已删除，原始失败保持。下一次对照仅向启动宿主提供用户目录变量，读取器的环境与权限保持不变。
+
+### 2026-12-27 · 安装引导与 Windows 导入表
+
+- 25.06　welcome153 在服务器用 NSIS 3.08 编译实际中英欢迎、目录、完成页宏。imports153 静态读取已有 x64 工具的 PE 导入，与 LLVM 15 一致，拒绝 x86。未执行该工具，未验证延迟导入实物或安装制品。
+- 25.05、25.06　0ec547b 仅在用户确认后打开已核对的个人目录，保留 Mac 启动权限检查。Windows 封装前核对六个程序的常规与延迟导入。[Windows](https://github.com/ousc/TriAI/actions/runs/52091292663)、[Mac](https://github.com/ousc/TriAI/actions/runs/52091292611)、[Linux](https://github.com/ousc/TriAI/actions/runs/52091292633) 宿主检查已启动。
+- 25.03　[启动宿主补充目录变量](https://github.com/ousc/TriAI/actions/runs/52090660407/job/161068491152) 后，Windows 基准仍报错 2，对照仍报错 203，已清除临时配置。未授权数据传输。
+- 04.04　[Intel Mac 1ae0730](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434361) 已通过 LadybugDB 链接、原生集成检查和静态归档检查，后续后台链接仍待确认。
+
+### 2026-12-27 · 受限读取器的空输入检查
+
+- 25.03　[Intel Mac 路径过滤](https://github.com/ousc/TriAI/actions/runs/52089046806/job/161063239355) 仍在 process-exec 查询退出 116。mac154 与 win154 在服务器通过目标类型检查。[1bf7ccf](https://github.com/ousc/TriAI/actions/runs/52091743521) 的诊断构建在接收输入前检查固定系统程序的执行是否被明确拒绝。Windows 对照仅使用临时配置的系统返回目录，分开检查宿主和子进程的环境变量。生产权限未变。
+- 25.05　[dbcf5ea Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52088071583/job/161060100823) 宿主已通过。该提交含首次建库后保留仓库选择的改动，尚未在已安装的应用里实测这一步。
