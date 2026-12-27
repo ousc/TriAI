@@ -189,6 +189,26 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
     for row in report["packages"]:
         if row["errors"] or "missing_root_license" not in row["gaps"]:
             continue
+        # The pinned selectors declaration explicitly names this license.
+        # Record its published terms separately from the archive evidence.
+        if row["name"] == "selectors" and row["version"] == "0.36.1":
+            require(row["checksum"] == "c5d9c0c92a92d33f08817311cf3f2c29a3538a8240e94a6a3c622ce652d7e00c"
+                    and row.get("git_sha1") == "635e1a19d02960588a00e189bd4bd5bdb150ec3d"
+                    and row.get("repository") == "https://github.com/servo/stylo"
+                    and row.get("declared_license") == "MPL-2.0"
+                    and row.get("archive_review", {}).get("notice") == "lib.rs#L1-L3",
+                    "selectors license declaration mismatch")
+            notice = "MPL-2.0.txt"
+            sha = "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
+            url = "https://www.mozilla.org/media/MPL/2.0/index.f75d2927d3c1.txt"
+            raw = read(sources, notice, sha, MIB)
+            row["license_text_review"] = dict(status="pending", source=url, sha256=sha,
+                                              file="upstream/" + notice)
+            used[notice] = raw
+            if app_locks.intersection(row["locks"]):
+                native.append(("selectors 0.36.1 / MPL-2.0 / " + url, raw))
+            if parser_lock in row["locks"]:
+                grammar.append(("selectors 0.36.1 / MPL-2.0 / " + url, raw))
         # lance-datagen enables the English list. Its notice was excluded
         # from the crate, and does not cover the Rust library itself.
         if row["name"] == "random_word" and row["version"] == "0.5.3":

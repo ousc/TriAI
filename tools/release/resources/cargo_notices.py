@@ -9,7 +9,7 @@ import re
 import sys
 import tarfile
 
-from inventory import LOCKS, ROOT, snapshot, tomllib
+from inventory import LOCKS, ROOT, nested_license, snapshot, tomllib
 from verify_artifacts import unique_object
 
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
@@ -161,8 +161,9 @@ def inspect_archive(stream, name, version, checksum):
                 source_blobs[relative] = hashlib.sha1(
                     b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
                 continue
-            if relative != supplement and (not NOTICE.fullmatch(parts[-1]) or parts[-1].lower().endswith(
-                    (".rs", ".c", ".cpp", ".h", ".py", ".js", ".ts", ".go"))):
+            if relative != supplement and not nested_license(relative) and (
+                    not NOTICE.fullmatch(parts[-1]) or parts[-1].lower().endswith(
+                        (".rs", ".c", ".cpp", ".h", ".py", ".js", ".ts", ".go"))):
                 continue
             if relative in contents or member.size > remaining:
                 raise ValueError("duplicate or oversized license material")
