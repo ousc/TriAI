@@ -126,7 +126,11 @@ jobs:
       - name: Check locked source and feature selection
         shell: bash
         run: |
-          cargo tree --locked -p triai-store --features native -e features -i lbug | tee "$RUNNER_TEMP/native-tree.txt"
+          packages=(-p triai-store --features native)
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            packages=(-p triai-store -p triai-daemon --features triai-store/native,triai-daemon/native,triai-daemon/repository-sync,triai-daemon/search-text)
+          fi
+          cargo tree --locked "${packages[@]}" -e features -i lbug | tee "$RUNNER_TEMP/native-tree.txt"
           py=python3
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           "$py" -B tools/ci/test_native_deps.py
@@ -157,10 +161,16 @@ jobs:
         run: |
           # Keep stderr separate so concurrent loaded-image diagnostics cannot
           # interleave with libtest summaries. Both streams remain in the job log.
+          # Resolve the same build dependencies as the subsequent binary link.
+          # A second feature set recompiles the bundled C++ engine.
+          packages=(-p triai-store --features native)
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            packages=(-p triai-store -p triai-daemon --features triai-store/native,triai-daemon/native,triai-daemon/repository-sync,triai-daemon/search-text)
+          fi
           run_suite() {
             local suite="$1" minimum="$2" log="$RUNNER_TEMP/$1.log"
             shift 2
-            cargo test --locked -p triai-store --features native --test "$suite" -- "$@" | tee "$log"
+            cargo test --locked "${packages[@]}" --test "$suite" -- "$@" | tee "$log"
             local passed
             passed=$(sed -nE 's/^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;.*/\1/p' "$log")
             [[ "$passed" =~ ^[0-9]+$ && "$passed" -ge "$minimum" ]]
@@ -181,18 +191,13 @@ jobs:
           crash_cases=2
           if [[ "$RUNNER_OS" == Windows ]]; then crash_cases=3; fi
           run_suite commit_crash "$crash_cases"
-      - name: Inspect the isolated macOS database archive
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
-      - name: Inspect the isolated Windows database archive
+      - name: Link Windows bootstrap and inspect the isolated database archive
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          python -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
           cargo build --locked -p triai-daemon --features native,repository-sync,search-text --bin triai-bootstrap
           python -IB tools/release/windows/imports.py target/debug/triai-bootstrap.exe
+          python -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
       - name: Link macOS read service and initial catalogue builder
         if: runner.os == 'macOS'
         shell: bash
@@ -207,6 +212,11 @@ jobs:
               exit 1
             fi
           done
+      - name: Inspect the isolated macOS database archive
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
       - name: Exercise the native daemon with a separately built pure Rust reader
         if: runner.os == 'Linux'
         shell: bash
