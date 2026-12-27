@@ -20,13 +20,28 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from macos.assemble import _native
-from macos_candidate import check_program
+from macos.host_preflight import SYSTEM, clean_suffix, inspect_image
 from sign.macos.build_daemon import ROOT, checkout, verify_comparison, verify_reader
 from sign.macos.inspect_bundle import trusted
 from sign.macos.reader_pin import TARGETS
 from sign.macos.sign_reader import canonical
 from sign.platform_common import fields, require, sha
 from verify_artifacts import digest, snapshot
+
+
+def check_program(path, target, expected):
+    canonical(path)
+    before = snapshot(path)
+    mode = path.stat()
+    require(mode.st_nlink == 1 and mode.st_mode & 0o100 and not mode.st_mode & 0o6022,
+            "unsafe executable")
+    image = inspect_image(path, target, 14 << 16)
+    # The diagnostic has no provision for approving third-party dylibs.
+    require(image["kind"] == "executable" and image["sha256"] == sha(expected)
+            and not image["rpaths"] and all(name.startswith(SYSTEM) and clean_suffix(name[1:])
+                                            for name in image["loads"])
+            and snapshot(path) == before, "unexpected program or runtime dependency")
+    return before
 
 
 def verify_pair_inputs(reader, daemon, *, build, build_sha256, pin, pin_sha256,
