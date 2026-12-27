@@ -10,6 +10,7 @@ on:
       - 'crates/analysis/grammars/**'
       - 'crates/analysis/src/grammar*'
       - 'crates/analysis/src/grammar/**'
+      - 'crates/analysis/src/git/repository.rs'
       - 'crates/analysis/tests/grammar_distribution/**'
       - 'fixtures/languages/**'
 
@@ -73,6 +74,6 @@ jobs:
           TRIAI_GRAMMAR_SHA256=$("$py" -c 'import hashlib,os,pathlib;print(hashlib.sha256((pathlib.Path(os.environ["TRIAI_GRAMMAR_DIR"])/"manifest.json").read_bytes()).hexdigest())')
           export TRIAI_GRAMMAR_SHA256
           cargo test --locked -p triai-analysis --lib grammar::live::pinned_native_grammar \
-            -- --exact --ignored | tee "$RUNNER_TEMP/grammar.log"
+            -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/grammar.log"
           grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/grammar.log"
           echo "$TARGET · $TRIAI_GRAMMAR_SHA256" >> "$GITHUB_STEP_SUMMARY"
