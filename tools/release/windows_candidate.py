@@ -5,14 +5,18 @@ On a Windows x64 MSVC host with LLVM llvm-readobj:
 
 By default only the diagnostic daemon runs. With --probe-startup it also
 starts the restricted reader, closes input and verifies refusal without
-sending a query. Neither mode installs, signs or authorizes the service.
+sending a query. Only the GitHub-hosted startup diagnostic compares a
+failed launch with a temporary zero-capability profile for the same SID.
+Neither mode installs, signs or authorizes the service.
 """
 import argparse
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
+import time
 
 from internal_build import REPO, _windows_pair, _windows_reader, write
 from internal_archives import require
@@ -23,7 +27,7 @@ TARGET = "x86_64-pc-windows-msvc"
 DAEMON = "triai-daemon"
 
 
-def _diagnostic(root: Path, pin: str, *, hosted=False) -> str:
+def _diagnostic(root: Path, pin: str, *, probe_id=None) -> str:
     # Use a separate Cargo tree from the unpinned reader. The executable
     # must be this build's output, never a caller-provided daemon or path.
     target = root / "native"
@@ -32,8 +36,10 @@ def _diagnostic(root: Path, pin: str, *, hosted=False) -> str:
     env["TRIAI_INSTALLED_READER_SHA256"] = pin
     env["TRIAI_READER_PROBE"] = "1"
     env.pop("TRIAI_WINDOWS_ENV_PROBE", None)
-    if hosted:
+    env.pop("TRIAI_WINDOWS_PROBE_ID", None)
+    if probe_id is not None:
         env["TRIAI_WINDOWS_ENV_PROBE"] = "1"
+        env["TRIAI_WINDOWS_PROBE_ID"] = probe_id
     result = subprocess.run(
         ["cargo", "build", "--release", "--locked", "--no-default-features",
          "-p", DAEMON, "--bin", DAEMON, "--target", TARGET, "--target-dir", target,
@@ -75,37 +81,65 @@ def _diagnostic(root: Path, pin: str, *, hosted=False) -> str:
     return checksum
 
 
-def _host_folder_control(output: Path, daemon: str, pin: str) -> None:
-    """Rerun only the diagnostic host with the standard hosted account folders."""
-    # Construct every value from the allowlist. Do not copy arbitrary runner
-    # environment variables or pass a DOS short-name alias for the temp folder.
-    system = Path(r"C:\Windows")
-    user = Path(r"C:\Users\runneradmin")
-    local = user / "AppData" / "Local"
-    folders = {"SystemRoot": system, "PATH": system / "System32",
-               "USERPROFILE": user, "LOCALAPPDATA": local,
-               "APPDATA": user / "AppData" / "Roaming",
-               "TEMP": local / "Temp", "TMP": local / "Temp"}
-    for key in ("SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA"):
-        require(Path(os.environ[key]) == folders[key], "unexpected hosted account layout")
-    for folder in set(folders.values()):
-        for part in (*reversed(folder.parents), folder):
-            snapshot(part, folder=True)
+def _profile_control(output: Path, daemon: str, pin: str, probe_id: str) -> None:
+    """Keep both environment blocks identical to the failed empty-input probe."""
+    import ctypes as c
+    from ctypes import wintypes as w
 
+    api = c.WinDLL("userenv.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    security = c.WinDLL("advapi32.dll", winmode=0x800)
+    sid = c.c_void_p
+    create = api.CreateAppContainerProfile
+    create.argtypes = [w.LPCWSTR] * 3 + [c.c_void_p, w.DWORD, c.POINTER(sid)]
+    create.restype = w.LONG
+    delete = api.DeleteAppContainerProfile
+    delete.argtypes, delete.restype = [w.LPCWSTR], w.LONG
+    derive = api.DeriveAppContainerSidFromAppContainerName
+    derive.argtypes, derive.restype = [w.LPCWSTR, c.POINTER(sid)], w.LONG
+    security.EqualSid.argtypes, security.EqualSid.restype = [sid, sid], w.BOOL
+    security.FreeSid.argtypes, security.FreeSid.restype = [sid], sid
+    name = "triAI.reader." + probe_id
+    actual, expected = sid(), sid()
+    # Match internal_build._windows_pair exactly. No profile folders are
+    # forwarded to the daemon or to the restricted reader.
+    system = Path(os.environ["SystemRoot"])
+    require(system.is_absolute(), "absolute Windows system directory required")
+    env = {"SystemRoot": str(system), "PATH": str(system / "System32")}
     pair = output / "pair"
     host, reader = pair / "triai-daemon.exe", pair / "triai-reader.exe"
     names = {host.name, reader.name}
     before = _stage_snapshot(pair, names)
     require(digest(host) == daemon and digest(reader) == pin
             and _stage_snapshot(pair, names) == before, "changed control pair")
-    print("Windows reader: host folders only, fresh SID, no profile, empty input", flush=True)
-    result = subprocess.run([host, "--verify-reader-startup"], cwd=pair,
-                            env={key: str(path) for key, path in folders.items()},
-                            stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
-    require(_stage_snapshot(pair, names) == before and digest(host) == daemon
-            and digest(reader) == pin and _stage_snapshot(pair, names) == before,
-            "changed control pair")
-    print("Windows reader: host folder control exit", result.returncode, flush=True)
+    status = create(name, name, name, None, 0, c.byref(actual))
+    # Never adopt or delete a pre-existing profile.
+    require(status == 0, f"profile creation failed: {status}")
+    try:
+        require(actual and derive(name, c.byref(expected)) == 0 and expected
+                and security.EqualSid(actual, expected), "control identity mismatch")
+        require(before == _stage_snapshot(pair, names) and digest(host) == daemon
+                and digest(reader) == pin, "changed pair before control")
+        print("Windows reader: same SID, temporary profile, fixed system folders, empty input",
+              flush=True)
+        result = subprocess.run([host, "--verify-reader-startup"], cwd=pair, env=env,
+                                stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
+        require(_stage_snapshot(pair, names) == before and digest(host) == daemon
+                and digest(reader) == pin and _stage_snapshot(pair, names) == before,
+                "changed control pair")
+        print("Windows reader: profile control exit", result.returncode, flush=True)
+    finally:
+        try:
+            for item in (actual, expected):
+                if item:
+                    security.FreeSid(item)
+        finally:
+            for delay in (0, 0.2, 1):
+                time.sleep(delay)
+                status = delete(name)
+                if status == 0:
+                    break
+            print("Windows reader: temporary profile cleanup HRESULT", status, flush=True)
+            require(status == 0, "profile cleanup failed")
 
 
 def build(output: Path, *, probe_startup=False) -> Path:
@@ -120,19 +154,20 @@ def build(output: Path, *, probe_startup=False) -> Path:
     hosted = (probe_startup and os.environ.get("GITHUB_ACTIONS") == "true"
               and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
               and os.environ.get("GITHUB_WORKFLOW") == "Restricted reader startup")
-    daemon = _diagnostic(output, pin, hosted=hosted)
+    probe_id = secrets.token_hex(16) if hosted else None
+    daemon = _diagnostic(output, pin, probe_id=probe_id)
     if hosted:
-        print("Windows reader: fresh SID, no profile, fixed system folders", flush=True)
+        print("Windows reader: fresh SID, no profile, fixed system folders, empty input", flush=True)
     try:
         _windows_pair(output, TARGET, {DAEMON: {"sha256": daemon}}, pin,
                       probe_startup=probe_startup)
     except subprocess.CalledProcessError as error:
-        if hosted and error.cmd[-1] == "--verify-reader-startup":
+        if probe_id is not None and error.cmd[-1] == "--verify-reader-startup":
             try:
-                _host_folder_control(output, daemon, pin)
+                _profile_control(output, daemon, pin, probe_id)
             except Exception as control_error:
                 # Do not expose folder values or mask the original failure.
-                print("Windows reader: host folder control unavailable",
+                print("Windows reader: profile control unavailable",
                       type(control_error).__name__, flush=True)
         raise
     require(digest(REPO / "Cargo.lock") == lock, "Cargo.lock changed during pairing")
