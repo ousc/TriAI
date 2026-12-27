@@ -61,9 +61,10 @@ export function Setup({picker}:{picker:SetupPicker}){
   const [saved,setSaved]=useState<SavedSetup & {restored:boolean}>()
   const [built,setBuilt]=useState<{files:number;spans:number}>()
   const [apiSlot,setApiSlot]=useState(false)
-  const [readFailed,setReadFailed]=useState(false)
+  const [readFailed,setReadFailed]=useState<boolean|'reopen'>(false)
   const [busy,setBusy]=useState<Operation>()
   const persistent=!!picker.save&&!!picker.saved
+  const saveOnly=persistent&&!picker.build&&!picker.open
   const [failure,setFailure]=useState('')
   const [revoked,setRevoked]=useState(false)
   const [resetRequired,setResetRequired]=useState(false)
@@ -243,6 +244,13 @@ export function Setup({picker}:{picker:SetupPicker}){
         return
       }
       if(action==='restore'){
+        // A second window saved while this window still holds a draft.
+        // Reading again cannot replace that draft in this session.
+        if(saveOnly&&recheck&&error instanceof Error&&error.message==='STALE'){
+          setReadFailed('reopen')
+          setFailure('配置已变更，请重新打开窗口')
+          return
+        }
         setReadFailed(true)
         setFailure('无法读取已保存的仓库')
         return
@@ -276,7 +284,7 @@ export function Setup({picker}:{picker:SetupPicker}){
   </div>
   if(readFailed)return <div className="setup-actions">
     <Notice tone="error">{failure}</Notice>
-    <button type="button" onClick={()=>void run('restore',true)}><RefreshCw aria-hidden="true"/>重新读取</button>
+    {readFailed!=='reopen'&&<button type="button" onClick={()=>void run('restore',true)}><RefreshCw aria-hidden="true"/>重新读取</button>}
   </div>
   const visible=saved?saved.repositories.map(({name,branch,commit})=>({
     name,branches:[{name:branch,commit}],
@@ -299,7 +307,9 @@ export function Setup({picker}:{picker:SetupPicker}){
         role={i===0?'主仓库':'依赖仓库'} busy={!!busy||resetRequired}/>)}
     </div>}
     <div className="setup-actions">
-      {saved&&<span ref={receipt} className="setup-saved" role="status" tabIndex={-1}><CircleCheck aria-hidden="true"/>已保存</span>}
+      {saved&&<span ref={receipt} className="setup-saved" role="status" tabIndex={-1}>
+        <CircleCheck aria-hidden="true"/>{saveOnly?(saved.restored?'上次保存的配置':'配置已保存'):'已保存'}
+      </span>}
       {saved?.restored&&picker.open&&!picker.build&&!resetRequired&&(busy==='open'?
         <Loader className="setup-loader" title="正在打开知识库…" size="sm"/>:
         <button type="button" className="primary" ref={actionButton} disabled={!!busy}

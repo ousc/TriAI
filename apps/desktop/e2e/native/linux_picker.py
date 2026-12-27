@@ -243,7 +243,7 @@ def setup_view(frame, api, directory, commit, dependency, second, connecting=Fal
             require(not any(s in value for s in ("不是可用的 Git 仓库", "未获仓库访问权限", "无法读取仓库",
                                                  "清空失败", "暂无本地分支", "仓库访问权限已失效",
                                                  "保存失败", "无法读取已保存的仓库", "仓库配置已变化",
-                                                 "未能确认保存结果", "知识库打开失败")), "selection_rejected")
+                                                 "配置已变更，请重新打开窗口", "未能确认保存结果", "知识库打开失败")), "selection_rejected")
             lines.update(s.strip().replace("\u00a0", " ") for s in value.replace("\ufffc", "\n").splitlines())
     for line in lines:
         if re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", line):
@@ -333,11 +333,21 @@ def observe(pid, directory, dependency, save=False, restored=False, build=False,
                                                        connecting=connecting)
                 if not document:
                     continue
+                receipts = lines & {"已保存", "配置已保存", "上次保存的配置"}
+                # A save-only observation can also stop before the last step
+                # of a build-capable host. Use the actual wizard mode there.
+                service_mode = request_build or reopen or (
+                    not deny_open and bool({"生成索引", "进入知识库"} & lines))
+                expected_receipt = ("已保存" if service_mode else
+                                    "上次保存的配置" if restored else "配置已保存")
+                # The restored receipt stays visible while the host clears it.
+                receipt_allowed = step in ("saved", "restore", "building", "opening") or (restored and step == "cleared")
+                require(not receipts or (receipt_allowed and receipts == {expected_receipt}), "unexpected_save_receipt")
                 seen = dict(add="添加仓库" in controls, dependency="添加依赖" in controls,
                             clear="清空" in controls, repository=directory.name in lines,
                             selector=any(s.startswith("主仓库分支") for s in lines),
                             branch="main" in lines, commit=commit in lines, save="保存" in controls,
-                            saved="已保存" in lines, build="构建索引" in controls, open="打开知识库" in controls,
+                            saved=expected_receipt in lines, build="构建索引" in controls, open="打开知识库" in controls,
                             built=any("索引已生成" in line for line in lines), two_files="2 个文件" in lines,
                             failed=any("索引构建失败" in line for line in lines))
                 require(not seen["built"] or ((build or connect) and step == "building"), "unexpected_build_receipt")
