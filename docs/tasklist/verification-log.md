@@ -789,3 +789,9 @@
 - 04.04　[Windows 原生链接](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434517) 出现 LNK1248 和 LNK1189。64a498c 仅对 MSVC 单配置 Ninja 关闭未用 DLL，把 LadybugDB 的 Debug 构建改为优化静态库并启用运行时检查。Rust 仍用测试配置。[四目标验证](https://github.com/ousc/TriAI/actions/runs/52088888766) 已启动。
 - 25.03　dbcf5ea [Windows](https://github.com/ousc/TriAI/actions/runs/52088071569/job/161060171243) 核对短路径文件身份后 CreateProcessW 仍返回 2。[Intel Mac](https://github.com/ousc/TriAI/actions/runs/52088071569/job/161060171247) 已进入沙箱，process-exec 查询出错，诊断码 116。
 - win149 和 mac149 在服务器完成 Windows 与 Intel Mac 类型检查。fbe48f5 的[启动诊断](https://github.com/ousc/TriAI/actions/runs/52089046806) 仅在探针构建中传入系统取得的 SystemRoot、读取 Job 计数并用具体系统路径核查 Mac 执行限制。生产模式仍要求原有隔离检查通过。
+
+### 2026-12-27 · Apple Silicon 桌面及依赖声明
+
+- 25.05　1452a32 的 [Apple Silicon 宿主](https://github.com/ousc/TriAI/actions/runs/52086033787/job/161053592243) 在原生运行器上通过生产编译、lipo、48 项桥接与动效检查、446 项前端测试、62 项宿主测试。同一提交四目标桌面检查均已通过。DMG、签名与真实数据读取另行验收。
+- 25.03　dbcf5ea 的 [Linux 正式窗口与离线 CLI](https://github.com/ousc/TriAI/actions/runs/52088071575/job/161060099943) 和 [Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52088071552/job/161060100160) 已通过。[ARM 读取器](https://github.com/ousc/TriAI/actions/runs/52087174746/job/161057215610) 与 Intel 一样在 process-exec 查询退出 116。[Windows 探针](https://github.com/ousc/TriAI/actions/runs/52089046806/job/161063239387) 带 SystemRoot 后仍报错 2，宿主已处于 Job，子 Job 总数、活动与终止数均为 0。
+- 25.04　licenses150 核对 937 个归档，无读取或摘要错误。按归档摘要取 DataFusion 两包、UNIC 五包、winapi 两包的源文件头声明，分别仅取 16、9、6 行。全部保留缺根许可状态。尚未关联材料的包为 cesu8、deepsize_derive、htmlescape、lance-namespace-reqwest-client、lbug、random_word。
