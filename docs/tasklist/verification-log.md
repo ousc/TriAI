@@ -1078,3 +1078,11 @@
 
 - 25.06　pins191b 仅传入资源摘要时，Windows 目标构建因缺少首建程序摘要而停止。win191 和 mac191 在服务器分别通过 Windows x64 和双 Mac 桌面测试代码的类型检查，Mac 未链接 Objective-C。已安装 Windows 的存量目录与资源校验仍待原生实测。
 - 25.02　[Linux 托管宿主](https://github.com/ousc/TriAI/actions/runs/52113823610/job/161142698813) 已通过选仓锁竞争回归，宿主测试 92 项通过、1 项忽略。desk191 重新构建带本地语法包的 Ubuntu 24.04 桌面应用，私用安装包 SHA-256 为 ec3d68074029cc08afdb6aa75821e522460bfc37799596d166fbdbf525ce2d62。run191 断网普通用户安装后验证双仓首建、移走源码、安装文件与配置缺失保护、还原重开，三端核对 264 → 263、调用点 266、蜜及搜索结果。
+
+### 2026-12-27 · Codex 连接已安装桌面后台
+
+进展　Codex CLI 已实连断网 Linux 桌面后台。移走两个源码仓库并重开后，Codex 查询到同一条跨仓调用及其蜜，四页查询与 CLI 全量结果一致。
+
+- 23.02　run192、run192c 使用 desk191 的私用安装版，独立临时配置由随包生成器生成。核对官方 npm 包 SHA-512 后，在隔离网络、普通用户和空白 Codex 配置下启动 Codex CLI 0.180.0。使用 [app-server 工具调用接口](https://github.com/openai/codex/blob/rust-v0.180.0/scripts/mcp_conformance/run_codex_compliance.py)，未调用模型。两轮均从桌面首建，移走源码，重启桌面，固定各自的首个发布。
+- 23.02　发现八项工具。context、calls、references、search、query、trace 与命令行结果相同。调用 264 → 263，调用点 266。trace 仅覆盖空结果。impact 传入未登记的变更 0，两端均返回 BAD_QUERY，仍缺有效变更。
+- 23.02　Codex 同一连接用蜜句柄读取 explain 摘要，R18 成员为真。新 CLI 连接不能沿用旧句柄，返回 BAD_QUERY。改用原子 R18(271,266,263) 后摘要和蜜完全一致。R04 每页 1 行，4 页依次拼接与完整结果相同。退出 Codex 后 CLI 仍能查到原调用。取消、重连、撤权、并发隔离及另两款产品待验。
