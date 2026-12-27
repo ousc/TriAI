@@ -1093,3 +1093,7 @@
 
 - 23.02　run193 在断网 Ubuntu 中使用已安装的客户端模板。Claude Code 2.1.42 的 mcp get triai 返回 Connected，项目范围、命令和工作区匹配。只验证连接，未发起模型请求或工具查询。
 - Codex CLI 0.180.0 保持首个会话，另起两个先后接入的进程。三个会话均列出八个工具，context 和 calls 与 CLI 相符，调用返回同一蜜前缀 7c4aecacf8fa。两次同伴退出后原会话结果均保持一致，全部退出后 CLI 仍可查。跨权限隔离与断线恢复另待核实。
+
+### 2026-12-27 · Windows 原生初始化程序
+
+- [6fc7f90 · Windows 原生作业](https://github.com/ousc/TriAI/actions/runs/52108696387/job/161126435267) 成功。四组原生测试分别通过 3、2、2、3 项，均无跳过或过滤。triai-bootstrap.exe 已链接并通过导入检查，独立数据库归档检查通过。此处未运行安装后的受限读取器。
