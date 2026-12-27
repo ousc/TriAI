@@ -19,7 +19,7 @@ ROOT = RELEASE.parents[1]
 sys.path[:0] = [str(RELEASE), str(ROOT / "tools/ci")]
 from macos.assemble import _native
 from macos.host_preflight import inspect_image
-from native_deps import check_isolated_archive, check_source, isolation_toolchain
+from native_deps import check_isolated_archive, check_source, isolation_toolchain, mac_static_ssl
 from sign.macos.inspect_bundle import trusted
 from sign.macos.reader_pin import TARGETS, reader_pin
 from sign.macos.sign_reader import canonical
@@ -76,6 +76,9 @@ def build(reader, pin, pin_sha256, team, target, commit, output):
     require("host: " + target in host.splitlines(), "native Rust host required")
     with tempfile.TemporaryDirectory(prefix="daemon-", dir=output.parent) as tmp:
         base = Path(tmp)
+        prefix = "/opt/homebrew" if target == "aarch64-apple-darwin" else "/usr/local"
+        ssl_root = mac_static_ssl(Path(prefix) / "opt/openssl@3", base / "openssl")
+        env.update(OPENSSL_DIR=ssl_root, OPENSSL_ROOT_DIR=ssl_root)
         env["CARGO_TARGET_DIR"] = str(base / "build")
         options = ["--locked", "--offline", "--target", target, "-p", "triai-daemon",
                    "--no-default-features", "--features", "native,repository-sync,search-text"]

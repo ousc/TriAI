@@ -34,6 +34,29 @@ def isolation_toolchain():
     return (ROOT / "tools/ci/lbug/toolchain.cmake").resolve(strict=True).as_posix()
 
 
+def mac_static_ssl(prefix, destination):
+    """Expose only static OpenSSL 3 archives to CMake and the Rust linker."""
+    import shutil
+    prefix = Path(prefix).resolve(strict=True)
+    destination = Path(destination)
+    header = (prefix / "include/openssl/opensslv.h").read_text(encoding="utf-8")
+    if not re.search(r"(?m)^#\s*define\s+OPENSSL_VERSION_MAJOR\s+3\s*$", header):
+        raise ValueError("expected OpenSSL 3 headers")
+    if not destination.is_absolute() or any(c in str(destination) for c in "\n\r"):
+        raise ValueError("expected an absolute staging path")
+    destination.mkdir(mode=0o700)
+    (destination / "include").mkdir()
+    (destination / "include/openssl").symlink_to(prefix / "include/openssl", target_is_directory=True)
+    (destination / "lib").mkdir()
+    for name in ("libssl.a", "libcrypto.a"):
+        archive = prefix / "lib" / name
+        with archive.open("rb") as source:
+            if source.read(8) != b"!<arch>\n":
+                raise ValueError("expected native static archive: " + name)
+        shutil.copyfile(archive, destination / "lib" / name)
+    return str(destination)
+
+
 def check_isolated_archive(profile, target):
     """A fresh, explicit Cargo target directory contains one static engine."""
     from lbug_archive import verify

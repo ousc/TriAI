@@ -63,7 +63,8 @@ jobs:
           xcodebuild -version
           test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
           echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
-          root=$(brew --prefix openssl@3)
+          prefix=$(brew --prefix openssl@3)
+          root=$(python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import mac_static_ssl; print(mac_static_ssl(*sys.argv[1:]))' "$prefix" "$RUNNER_TEMP/triai-openssl")
           test -f "$root/include/openssl/ssl.h"
           echo "OPENSSL_DIR=$root" >> "$GITHUB_ENV"
           echo "OPENSSL_ROOT_DIR=$root" >> "$GITHUB_ENV"
@@ -72,19 +73,16 @@ jobs:
         shell: pwsh
         run: |
           $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
-          & $vcpkg install openssl:x64-windows --classic
+          & $vcpkg install openssl:x64-windows-static-md --classic
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows-static-md'
           if (!(Test-Path "$root/include/openssl/ssl.h")) { throw 'Missing OpenSSL headers' }
           foreach ($name in 'libcrypto', 'libssl') {
-            if (!(Test-Path "$root/lib/$name.lib" -PathType Leaf)) { throw "Missing $name import library" }
-            $dll = Get-ChildItem -Path "$root/bin/$name*.dll" -File
-            if (!$dll) { throw "Missing $name runtime" }
-            $dll.FullName
+            if (!(Test-Path "$root/lib/$name.lib" -PathType Leaf)) { throw "Missing $name static archive" }
+            if (Test-Path "$root/bin/$name*.dll") { throw "Unexpected $name runtime" }
           }
           "OPENSSL_DIR=$root" >> $env:GITHUB_ENV
           "OPENSSL_ROOT_DIR=$root" >> $env:GITHUB_ENV
-          "$root/bin" >> $env:GITHUB_PATH
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw 'Missing MSVC x64 tools' }
@@ -152,6 +150,12 @@ jobs:
           grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; .* 0 filtered out;' "$RUNNER_TEMP/native-test.log"
           case "$RUNNER_OS" in
             macOS) find target/debug/deps -type f -name 'native-*' ! -name '*.d' -exec otool -L {} \; ;;
+            Windows)
+              shopt -s nullglob
+              binaries=(target/debug/deps/native-*.exe)
+              test "${#binaries[@]}" -eq 1
+              python -IB tools/release/windows/imports.py "${binaries[0]}"
+              ;;
           esac
           cargo test --locked -p triai-store --features native --test native_libraries --test native_cancel -- --nocapture
           cargo test --locked -p triai-store --features native --test commit_crash
@@ -173,7 +177,11 @@ jobs:
             --bin triai-daemon --bin triai-bootstrap
           for binary in triai-daemon triai-bootstrap; do
             lipo "target/debug/$binary" -verify_arch "$(uname -m)"
-            otool -L "target/debug/$binary"
+            otool -L "target/debug/$binary" | tee "$RUNNER_TEMP/$binary.loads"
+            if grep -Ei '/lib(crypto|ssl)([.][^/]*)?[.]dylib' "$RUNNER_TEMP/$binary.loads"; then
+              echo "Unexpected OpenSSL runtime dependency: $binary" >&2
+              exit 1
+            fi
           done
       - name: Exercise the native daemon with a separately built pure Rust reader
         if: runner.os == 'Linux'
