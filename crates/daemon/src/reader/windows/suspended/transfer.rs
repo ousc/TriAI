@@ -10,7 +10,7 @@ use crate::{
 };
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{Read, Write},
     os::windows::io::AsRawHandle,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -27,36 +27,6 @@ use windows_sys::Win32::{
 
 const BLOCK: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(3);
-
-// Never allocate an unbounded JSON request and check its length afterwards.
-struct Request<'a> {
-    bytes: Vec<u8>,
-    check: &'a dyn Fn() -> Result<(), Error>,
-    next_check: usize,
-    failure: Option<Error>,
-}
-
-impl Write for Request<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_TRANSFER as usize - self.bytes.len() {
-            self.failure = Some(Error::BadFrame);
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        if self.bytes.len() + bytes.len() >= self.next_check {
-            if let Err(reason) = (self.check)() {
-                self.failure = Some(reason);
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-            self.next_check = self.bytes.len() + bytes.len() + BLOCK;
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
 
 impl Process {
     fn exit_code(&mut self) -> Result<Option<u32>, Error> {
@@ -168,17 +138,13 @@ impl WindowsReader {
             if Instant::now() >= deadline { Err(Error::Timeout) } else { Ok(()) }
         };
         authorized()?;
-        let mut request = Request {
-            bytes: Vec::new(), check: &authorized, next_check: BLOCK, failure: None,
-        };
-        serde_json::to_writer(&mut request, &job.input)
-            .map_err(|_| request.failure.unwrap_or(Error::Internal))?;
+        let request = crate::reader::request::encode(&job.input, &authorized)?;
         self.0.verify_running().map_err(|_| Error::Forbidden)?;
         if available(self.0.reply.as_raw_handle()).ok() != Some(0) {
             return Err(Error::BadFrame);
         }
         authorized()?;
-        let bytes = self.exchange(request.bytes, &authorized)?;
+        let bytes = self.exchange(request, &authorized)?;
         authorized()?;
         let result = serde_json::from_slice::<Result<Reply, Error>>(&bytes)
             .map_err(|_| Error::BadFrame)?;

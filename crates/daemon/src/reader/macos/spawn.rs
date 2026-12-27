@@ -1,5 +1,5 @@
 //! Single-owner Darwin reader. The daemon must not install a SIGCHLD
-//! reaper or wait for arbitrary children while a guard is alive.
+//! reaper or wait for arbitrary children during the reader subsystem's lifetime.
 //! Suspension lets the host check the actual image before SIGCONT. The
 //! post-confinement handshake must still precede every snapshot transfer.
 use super::Error;
@@ -15,6 +15,8 @@ use std::{
     path::Path,
     process::ExitStatus,
     ptr,
+    sync::{OnceLock, mpsc},
+    time::Duration,
 };
 
 struct Actions(libc::posix_spawn_file_actions_t);
@@ -51,6 +53,57 @@ fn require_waitable_children() -> Result<(), Error> {
     Ok(())
 }
 
+// Exactly one waitpid call per pass. A stopped or interrupted child must
+// never keep the reaper from checking the other PIDs it owns.
+fn poll_child(pid: libc::pid_t) -> io::Result<Option<ExitStatus>> {
+    if pid <= 1 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut raw = 0;
+    // SAFETY: only the owning guard or its successor polls this exact PID.
+    let result = unsafe { libc::waitpid(pid, &mut raw, libc::WNOHANG) };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if result == pid && (libc::WIFEXITED(raw) || libc::WIFSIGNALED(raw)) {
+        return Ok(Some(ExitStatus::from_raw(raw)));
+    }
+    Ok(None)
+}
+
+fn reap(queue: mpsc::Receiver<libc::pid_t>) {
+    let mut pending = Vec::new();
+    loop {
+        if pending.is_empty() {
+            let Ok(pid) = queue.recv() else { return };
+            pending.push(pid);
+        }
+        // Bound the intake per pass even under sustained cancellation.
+        pending.extend(queue.try_iter().take(64));
+        pending.retain(|&pid| match poll_child(pid) {
+            Ok(status) => status.is_none(),
+            // Never retry a PID after losing ownership. This thread never
+            // sends signals, including when an earlier SIGKILL failed.
+            Err(e) => e.raw_os_error() != Some(libc::ECHILD),
+        });
+        if !pending.is_empty() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn reaper() -> Result<&'static mpsc::Sender<libc::pid_t>, Error> {
+    static REAPER: OnceLock<Option<mpsc::Sender<libc::pid_t>>> = OnceLock::new();
+    REAPER.get_or_init(|| {
+        let (send, receive) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("triai-reader-reaper".into())
+            .spawn(move || reap(receive))
+            .ok()?;
+        Some(send)
+    }).as_ref().ok_or(Error::Internal)
+}
+
 fn pipe() -> Result<(File, File), Error> {
     let mut fds = [-1; 2];
     // SAFETY: pipe writes two distinct owned descriptors on success.
@@ -83,6 +136,7 @@ impl Suspended {
         if !path.is_absolute() { return Err(Error::Forbidden); }
         let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::Forbidden)?;
         require_waitable_children()?;
+        let reaper = reaper()?;
         let (input, writer) = pipe()?;
         let (reader, output) = pipe()?;
         let mut actions = ptr::null_mut();
@@ -109,6 +163,8 @@ impl Suspended {
         if pid <= 1 { return Err(Error::Forbidden); }
         Ok(Self(Running {
             pid,
+            reaper,
+            lost: false,
             status: None,
             stdin: Some(writer),
             stdout: Some(reader),
@@ -128,6 +184,8 @@ impl Suspended {
 
 pub(crate) struct Running {
     pid: libc::pid_t,
+    reaper: &'static mpsc::Sender<libc::pid_t>,
+    lost: bool,
     status: Option<ExitStatus>,
     pub(crate) stdin: Option<File>,
     pub(crate) stdout: Option<File>,
@@ -150,45 +208,36 @@ impl Running {
         Ok(())
     }
 
-    pub(crate) fn kill(&mut self) -> io::Result<()> {
-        if self.status.is_some() { return Ok(()); }
-        self.signal(libc::SIGKILL)
-    }
-
-    fn collect(&mut self, options: libc::c_int) -> io::Result<Option<ExitStatus>> {
+    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        if self.lost { return Err(io::Error::from_raw_os_error(libc::ECHILD)); }
         if self.status.is_some() { return Ok(self.status); }
         loop {
-            let mut raw = 0;
-            // SAFETY: exact child only; raw is writable for one wait status.
-            let result = unsafe { libc::waitpid(self.pid, &mut raw, options) };
-            if result < 0 {
-                let error = io::Error::last_os_error();
-                if error.kind() == io::ErrorKind::Interrupted { continue; }
-                return Err(error);
-            }
-            if result == 0 { return Ok(None); }
-            if libc::WIFEXITED(raw) || libc::WIFSIGNALED(raw) {
-                self.status = Some(ExitStatus::from_raw(raw));
-                return Ok(self.status);
+            match poll_child(self.pid) {
+                Ok(status) => {
+                    self.status = status;
+                    return Ok(status);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    self.lost = e.raw_os_error() == Some(libc::ECHILD);
+                    return Err(e);
+                }
             }
         }
-    }
-
-    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.collect(libc::WNOHANG)
-    }
-
-    pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> {
-        drop(self.stdin.take());
-        self.collect(0)?.ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if self.status.is_none() {
-            let _ = self.kill();
-            let _ = self.wait();
+        drop(self.stdin.take());
+        drop(self.stdout.take());
+        if self.status.is_some() || self.lost { return; }
+        let _ = self.signal(libc::SIGKILL);
+        let _ = self.try_wait();
+        if self.status.is_none() && !self.lost {
+            // Sole ownership passes once. Never block a request on waitpid,
+            // even when termination was refused or the child is stuck.
+            let _ = self.reaper.send(self.pid);
         }
     }
 }

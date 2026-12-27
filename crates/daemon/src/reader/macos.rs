@@ -5,6 +5,8 @@ use super::Error;
 mod identity;
 #[cfg(feature = "native")]
 pub(super) mod spawn;
+#[cfg(feature = "native")]
+pub(super) mod transfer;
 
 // Only the daemon carries the signed reader identity. These values are
 // pinned before the daemon is signed, never supplied by a launch request.
