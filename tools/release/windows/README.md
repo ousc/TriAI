@@ -58,7 +58,7 @@ python -B tools/release/windows/offline.py apps/desktop/src-tauri/staged/interna
 - `$INSTDIR` 包含宿主、`triai.exe`、`triai-daemon.exe`、`triai-analyzer.exe`、`triai-reader.exe` 与 `triai-bootstrap.exe`。
 - `$INSTDIR\staged` 包含应用资源清单和资源。`offline` 子目录保留运行库清单与许可。两份安装程序只解压到 NSIS 临时目录。
 
-准备步骤按两份清单生成带 UTF-8 BOM 的 `installed.nsh`。安装后钩子检查宿主和五个程序能否读取首字节，并核对两份清单、每个应用资源及随附许可、两份运行库所需许可的实际文件长度。检查失败时，安装器记录相对路径并返回非零状态，安装目录可能已写入部分文件。日志使用 [UTF-16LE](https://nsis.sourceforge.io/Docs/Chapter4.html#filewriteutf16le)，在非中文系统上也能记录中文文件名。长度检查无法发现等长替换，安装验收仍须复核摘要。
+准备步骤按两份清单生成带 UTF-8 BOM 的 `installed.nsh`。宿主编译后，打包程序核对摘要并将长度传给 NSIS。安装后钩子核对宿主、五个附带程序、两份清单、每个应用资源及随附许可、两份运行库所需许可的实际文件长度。检查失败时，安装器记录相对路径并返回非零状态，安装目录可能已写入部分文件。日志使用 [UTF-16LE](https://nsis.sourceforge.io/Docs/Chapter4.html#filewriteutf16le)，在非中文系统上也能记录中文文件名。长度检查无法发现等长替换，安装验收仍须复核摘要。
 
 `internal_build.py` 的原生服务与隔离读取器预检目前仅支持 Linux。Windows 构建会在封装前停止。待 Windows 原生联验接通后，需在断网、无预装 WebView2 的 Windows x64 主机验证中文路径安装、宿主启动和命名管道连接，并比对实际安装的宿主、附带程序和资源摘要。按[安装验收](../install/README.md)保留实际记录。
 

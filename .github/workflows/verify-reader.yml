@@ -1,0 +1,56 @@
+name: Restricted reader startup
+on:
+  push:
+    branches: ['verification/triai-*']
+    paths:
+      - '.github/workflows/verify-reader.yml'
+      - 'crates/daemon/build_reader.py'
+      - 'crates/daemon/src/reader*'
+      - 'crates/daemon/src/reader/**'
+      - 'crates/daemon/src/bin/triai-reader.rs'
+      - 'crates/daemon/src/bin/triai-daemon.rs'
+      - 'tools/release/windows_candidate.py'
+      - 'tools/release/internal_build.py'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Inspect Mach-O and require READY followed by refusal on EOF
+        if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          stage="$RUNNER_TEMP/reader-startup"
+          python3 -B crates/daemon/build_reader.py --probe-macos "$TARGET" --stage-dir "$stage"
+          cat "$stage/macos-probe.json"
+      - name: Bind the diagnostic host to its reader and verify restricted startup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'reader-startup'
+          python -B tools/release/windows_candidate.py --probe-startup --output $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content (Join-Path $stage 'windows-candidate.json')
