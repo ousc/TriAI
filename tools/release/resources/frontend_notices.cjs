@@ -176,7 +176,7 @@ function collect(root = ROOT) {
   return { report, notices }
 }
 
-module.exports = { collect }
+module.exports = { collect, snapshots, findPackage }
 if (require.main === module) {
   const args = process.argv.slice(2)
   check(!args.length || (args.length === 1 && args[0] === '--texts') ||
