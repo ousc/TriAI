@@ -148,7 +148,7 @@ jobs:
       - name: Link LadybugDB and run the native integration tests
         shell: bash
         run: |
-          cargo test --locked -p triai-store --features native --test native | tee "$RUNNER_TEMP/native-test.log"
+          cargo test --locked -p triai-store --features native --test native -- --nocapture | tee "$RUNNER_TEMP/native-test.log"
           grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; .* 0 filtered out;' "$RUNNER_TEMP/native-test.log"
           case "$RUNNER_OS" in
             macOS) find target/debug/deps -type f -name 'native-*' ! -name '*.d' -exec otool -L {} \; ;;
