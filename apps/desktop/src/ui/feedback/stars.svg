@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="931 -28 560 280">
+  <!-- Static detail of the gold arch and stars in assets/triai.svg. -->
+  <defs>
+    <linearGradient id="gold" x2=".15" y2="1">
+      <stop stop-color="#ffe6a5"/><stop offset=".38" stop-color="#fff4ce"/>
+      <stop offset=".85" stop-color="#efb85f"/><stop offset="1" stop-color="#cf8e3a"/>
+    </linearGradient>
+    <radialGradient id="fire">
+      <stop stop-color="#fffbd4" stop-opacity=".9"/><stop offset=".33" stop-color="#ffb91c" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ff8514" stop-opacity="0"/>
+    </radialGradient>
+    <g id="sun">
+      <circle r="26" fill="url(#fire)"/>
+      <path d="M0 -21 Q1 -1 15 0 Q1 1 0 21 Q-1 1 -15 0 Q-1 -1 0 -21" fill="#fff1c7"/>
+    </g>
+  </defs>
+  <g fill="none" stroke="url(#gold)" stroke-linecap="round">
+    <path d="M978 220A235 235 0 0 1 1444 220" stroke-width="4" opacity=".75"/>
+    <path d="M1017 222A197 197 0 0 1 1405 222" stroke-width="5" stroke-dasharray="1 21" opacity=".68"/>
+    <path d="M1005 34L1120 143L1211 129L1320 204L1415 34" stroke-width="3" opacity=".52"/>
+  </g>
+  <use href="#sun" transform="translate(1211 129) scale(2.7)"/>
+  <use href="#sun" transform="translate(1120 143) scale(1.2)"/>
+  <use href="#sun" transform="translate(1320 204) scale(1.35)"/>
+  <use href="#sun" x="1005" y="34"/>
+  <use href="#sun" x="1415" y="34"/>
+  <use href="#sun" x="978" y="220"/>
+  <use href="#sun" x="1444" y="220"/>
+</svg>

@@ -1,0 +1,80 @@
+.tri-scene {
+  display: inline-block;
+  position: relative;
+  vertical-align: middle;
+  max-width: 100%;
+  aspect-ratio: 1;
+  line-height: 0;
+  isolation: isolate;
+}
+.tri-scene-welcome { display: block; width: 100%; aspect-ratio: 1672/941; background: #070f24 }
+.tri-scene-mark { width: 32px }
+.tri-scene-sync { width: 192px; aspect-ratio: 2 }
+.tri-scene-honey { width: 160px }
+.tri-scene .tri-scene-image,
+.tri-scene .tri-scene-frame,
+.tri-scene svg.tri-scene-art {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+.tri-scene .tri-scene-toggle {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  background: #070f24de;
+  border: 1px solid #f5c66e75;
+  color: #ffe6a5;
+}
+.tri-scene .tri-scene-toggle svg { width: 14px; height: 14px }
+.tri-scene-welcome .tri-scene-image { animation: tri-intro 4.2s ease-out }
+.tri-scene .tri-glint { animation: tri-shimmer 3.7s ease-in-out }
+.tri-scene .tri-pulse { opacity: .58; animation: tri-pulse 4.2s ease-in-out }
+.tri-scene .tri-wheel { animation: tri-wheel 4.2s ease-out }
+.tri-scene .tri-dust { opacity: .4; animation: tri-drift 4.2s linear }
+.tri-scene .tri-thread { stroke-dasharray: 1 9 4 10 63 1013; animation: tri-draw 4s ease-in-out }
+/* A repeating glint indicates activity, with no fill or completion estimate.
+   Keep it on the existing paths so pause/resume preserves the dash phase. */
+.tri-scene-sync .tri-thread {
+  stroke-width: 8;
+  stroke-dasharray: 8 22 72 998;
+  opacity: 0;
+  animation: tri-sync-flow 2.8s linear infinite;
+}
+.tri-scene[data-motion="paused"] .tri-scene-image,
+.tri-scene[data-motion="paused"] .tri-scene-art * { animation-play-state: paused }
+.tri-scene[data-motion="static"] .tri-scene-image,
+:root[data-reduce-motion] .tri-scene .tri-scene-image,
+.tri-scene[data-motion="static"] .tri-scene-art *,
+:root[data-reduce-motion] .tri-scene .tri-scene-art * { animation: none }
+:root[data-reduce-motion] .tri-scene .tri-scene-toggle { display: none }
+@media (prefers-reduced-motion: reduce), print {
+  .tri-scene .tri-scene-image, .tri-scene .tri-scene-art * { animation: none }
+  .tri-scene .tri-scene-toggle { display: none }
+}
+@keyframes tri-intro { from { opacity: .6 } 12%,100% { opacity: 1 } }
+@keyframes tri-shimmer { 0% { opacity: .18 } 47%,100% { opacity: 1 } }
+@keyframes tri-pulse { 0% { opacity: .36; transform: scale(.83) } 45% { opacity: .93; transform: scale(1.16) } 100% { opacity: .58; transform: scale(1) } }
+@keyframes tri-draw { from { stroke-dashoffset: 1100 } to { stroke-dashoffset: 0 } }
+@keyframes tri-sync-flow {
+  0% { stroke-dashoffset: 1100; opacity: 0 }
+  9%, 83% { opacity: 1 }
+  100% { stroke-dashoffset: 0; opacity: 0 }
+}
+@keyframes tri-drift {
+  0% { opacity: 0; transform: translate(0,12px) }
+  25% { opacity: .92 }
+  70% { opacity: .48 }
+  100% { opacity: .4; transform: translate(0,0) }
+}
+@keyframes tri-wheel { from { transform: rotate(-24deg) } to { transform: rotate(0deg) } }

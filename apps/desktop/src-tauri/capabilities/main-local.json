@@ -1,0 +1,7 @@
+{
+  "identifier": "main-local",
+  "description": "Local main WebView only. Forward pinned reads and cancel in-flight requests.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-read", "allow-triai-cancel"]
+}

@@ -1,0 +1,7 @@
+{
+  "identifier": "repository-source-local",
+  "description": "Read the archived bytes of one authorized call observation.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-repository-source"]
+}

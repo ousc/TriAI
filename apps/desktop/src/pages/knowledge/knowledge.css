@@ -1,0 +1,10 @@
+.knowledge-grid { display: grid; grid-template-columns: minmax(210px, 31%) minmax(0,1fr); gap: var(--space-xl); align-items:start }
+.knowledge-grid .repository-list { min-width:0; margin:0 }
+.knowledge-grid .repository-row { display:block; margin:var(--space-sm) 0; text-align:left; min-width:0 }
+.knowledge-grid [aria-pressed=true] { border-color:var(--gold); color:var(--gold) }
+.knowledge-grid .document-fragment blockquote { margin:var(--space-md) 0; border-left:2px solid var(--gold); padding-left:var(--space-md); white-space:pre-wrap }
+.document-fragment dl { display:block }
+.document-relation { display:grid; grid-template-columns:6em 1fr; gap: var(--space-sm); padding:var(--space-xs) 0 }
+.document-relation dd { text-align:left }
+.release-picker summary { cursor:pointer; color:var(--gold); padding-block:var(--space-md) }
+@media(max-width:750px) { .knowledge-grid { grid-template-columns:1fr } }

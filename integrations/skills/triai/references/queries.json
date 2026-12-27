@@ -1,0 +1,47 @@
+[
+  {
+    "name": "triai_context",
+    "arguments": {"workspace":"sample","release":"pinned"},
+    "result": {"workspace":"sample","release":"pinned","rule_version":"triai/1","targets":["256"],"snapshots":["256","257"],"changes":["258"]}
+  },
+  {
+    "name": "triai_search",
+    "arguments": {"workspace":"sample","release":"pinned","text":"[\"demo\",\"publish\"]","mode":"exact"},
+    "result": {"workspace":"sample","release":"pinned","coverage":"partial","next_cursor":null,"items":[{"entity":"260","kind":"function","label":"[\"demo\",\"publish\"]","score":1,"source":"exact"}]}
+  },
+  {
+    "name": "triai_references",
+    "arguments": {"workspace":"sample","release":"pinned","target":"256","declaration":"260"},
+    "result": {"workspace":"sample","release":"pinned","coverage":"unknown","next_cursor":null,"items":[{"reference":"259","honey_id":"ref-259"}]}
+  },
+  {
+    "name": "triai_calls",
+    "arguments": {"workspace":"sample","release":"pinned","target":"256","symbol":"260","direction":"incoming","scope":"direct"},
+    "result": {"workspace":"sample","release":"pinned","coverage":"unknown","next_cursor":null,"items":[{"caller":"261","callee":"260","site":"259","honey_id":"call-259"}]}
+  },
+  {
+    "name": "triai_explain",
+    "arguments": {"workspace":"sample","release":"pinned","subject":{"honey_id":"call-259"},"view":"summary"},
+    "result": {"workspace":"sample","release":"pinned","rule_version":"triai/1","result":{"view":"summary","member":true,"honey_id":"call-259","relation":"R18","args":["256","259","260"]}}
+  },
+  {
+    "name": "triai_query",
+    "arguments": {"workspace":"sample","release":"pinned","request":{"op":"select","relation":"R48","args":["258",null,null]}},
+    "result": {"workspace":"sample","release":"pinned","result":{"op":"select","rows":[["258","256","257"]],"next_cursor":null}}
+  },
+  {
+    "name": "triai_impact",
+    "arguments": {"workspace":"sample","release":"pinned","change":"258"},
+    "result": {"workspace":"sample","release":"pinned","coverage":"unknown","next_cursor":null,"items":[{"old_use":"259","honey_id":"loss-259"}]}
+  },
+  {
+    "name": "triai_explain",
+    "arguments": {"workspace":"sample","release":"pinned","subject":{"honey_id":"loss-259"},"view":"summary"},
+    "result": {"workspace":"sample","release":"pinned","rule_version":"triai/1","result":{"view":"summary","member":true,"honey_id":"loss-259","relation":"R53","args":["258","259"]}}
+  },
+  {
+    "name": "triai_trace",
+    "arguments": {"workspace":"sample","release":"pinned","run":"265","send":"266"},
+    "result": {"workspace":"sample","release":"pinned","coverage":"unknown","next_cursor":null,"items":[{"write":"267","object":"268","relation":"R82","honey_id":"event-267"}]}
+  }
+]

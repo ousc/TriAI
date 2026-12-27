@@ -1,0 +1,88 @@
+.overview-welcome {
+  margin: clamp(12px, 4vh, 40px) auto 0;
+  width: min(100%, 900px, max(360px, 88vh));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.overview-start {
+  display: flex; align-items: center; flex-wrap: wrap;
+  justify-content: space-between; gap: var(--space-md);
+  padding: clamp(14px, 2vw, 24px);
+}
+.overview-start h2 { font-size: 16px }
+.overview-start h2 svg { width: 21px; height: 21px; color: var(--gold) }
+.overview-start .primary { min-height: 40px; justify-content: center }
+.overview-title {
+  display: flex; align-items: center; gap: var(--space-sm);
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
+}
+.overview-title .tri-scene-honey { width: 60px; flex: none }
+.overview-title > span:last-child { min-width: 0 }
+.publication-status {
+  margin:var(--space-lg) 0 0; padding:0; border-top:1px solid var(--line);
+}
+.publication-status h2 { min-width:0; flex-wrap:wrap; font-size:var(--text-body) }
+.publication-status h2 svg,.release-picker summary svg { color:var(--gold) }
+.publication-status dl {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
+  gap:1px; margin:0; border:1px solid var(--line); background:var(--line);
+  border-radius:var(--radius); overflow:hidden;
+}
+.publication-status dl > div { min-width:0; padding:var(--space-md); background:var(--panel) }
+.publication-status dt { font-size:var(--text-small) }
+.publication-status dd { margin:var(--space-xs) 0 0; font-variant-numeric:tabular-nums; font-weight:600 }
+.publication-status .workspace-line > span { min-width:0; color:var(--dim) }
+.release-picker summary svg { display:inline-block; margin-inline-end:var(--space-xs); vertical-align:middle }
+.release-picker .repository-row > div { min-width:0; flex:1 1 16rem }
+.release-picker .repository-row[aria-current="true"] { border-color:var(--gold) }
+.release-picker .repository-row > button { min-width:0; max-width:100%; text-align:start; overflow-wrap:anywhere }
+@media (max-width: 680px) {
+  .overview-start { justify-content: center }
+  .overview-start .primary { width: 100% }
+  .overview-title .tri-scene-honey { width: 44px }
+}
+.workspace-content { margin-top: var(--space-xl); overflow-wrap: anywhere }
+.workspace-line {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-md);
+  flex-wrap: wrap; padding: var(--space-md) 0;
+}
+.workspace-line > button { flex-shrink: 0 }
+.workspace-line .notice { margin: 0 }
+.workspace-line code { font-size: var(--text-body) }
+.workspace-table,.repository-row {
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+}
+.workspace-table { overflow-x: auto }
+.workspace-table table { min-width: 530px; font-family: inherit }
+.workspace-table thead { color: var(--dim); background: var(--night) }
+.workspace-table th,.workspace-table td { padding: var(--space-md) }
+.workspace-table tr:last-child td,.workspace-table tbody tr:last-child th { border-bottom: 0 }
+.commit-label,.language-label { display: flex; align-items: center; gap: var(--space-sm) }
+.commit-label code { max-width: 32ch; white-space: normal }
+.language-label { color: var(--dim); white-space: nowrap }
+.language-label[data-state=complete] { color: var(--positive) }
+.language-label[data-state=partial] { color: var(--gold) }
+.repository-list { display: grid; padding: 0; list-style: none; gap: var(--space-md) }
+.repository-row { padding: var(--space-md) var(--space-lg) }
+.repository-row[data-selected=true] { border-color: var(--gold) }
+.repository-row code { color: var(--dim) }
+.workspace-content .confirm { padding-top: var(--space-md); border-top: 1px solid var(--line) }
+.workspace-content .confirm strong { color: var(--danger) }
+.launch-shell {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: clamp(12px, 3vw, 44px);
+  background: radial-gradient(ellipse at 50% 40%, #192b49, #080f1f 76%);
+}
+.launch-shell > .overview-welcome {
+  margin: 0;
+  padding: 0;
+  width: min(100%, 1000px, max(320px, 128dvh));
+  box-shadow: 0 20px 76px #02061270;
+}
+.launch-shell .overview-start h1 { font-size: 1.28rem; margin: 0 auto 0 0; letter-spacing: -.04em }
+.launch-shell .overview-start button { color: #101725; background: var(--gold); font-weight: 650; min-width: 78px }
+.launch-shell .overview-start button:hover:not(:disabled) { color: #101725; background: #ffdb92 }

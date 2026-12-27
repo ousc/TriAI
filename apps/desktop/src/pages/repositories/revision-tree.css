@@ -1,0 +1,51 @@
+.revision-browser {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:var(--space-md);
+  padding:var(--space-sm);border:1px solid var(--line);border-radius:var(--radius);background:var(--night);
+}
+.revision-tree,.revision-tree ul {list-style:none;margin:0;padding:0}
+.revision-tree {min-width:0;max-height:18rem;overflow:auto;overscroll-behavior:contain}
+.revision-line {
+  display:flex;align-items:center;gap:var(--space-sm);padding:var(--space-sm);
+  border-radius:var(--radius);cursor:pointer;min-height:36px;
+}
+.revision-line:hover {background:var(--hover)}
+.revision-tree [aria-selected=true] > .revision-line {background:#322b24;color:var(--gold)}
+.revision-tree [data-row]:focus-visible {outline:none}
+.revision-tree [data-row]:focus-visible > .revision-line {outline:var(--focus);outline-offset:-2px}
+.revision-line > span {display:inline-flex}
+.revision-line bdi,.revision-line small {min-width:0;overflow-wrap:anywhere}
+.revision-line small {margin-inline-start:auto;max-width:44%}
+.revision-detail {min-width:0;overflow-wrap:anywhere;padding:var(--space-sm)}
+.revision-detail dl {
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--space-xs) var(--space-md);
+  margin:var(--space-sm) 0;
+}
+.revision-detail dt {color:var(--dim)}
+.revision-detail dd {margin:0}
+.revision-detail button {color:var(--gold)}
+.directory-browser {margin-bottom:var(--space-sm);min-width:0}
+.directory-browser > button {color:var(--gold)}
+.directory-version {margin-inline-start:var(--space-sm);color:var(--dim);overflow-wrap:anywhere}
+.directory-browser > div,.directory-browser output {
+  display:block;padding:var(--space-sm);overflow-wrap:anywhere;
+  background:var(--night);border:1px solid var(--line);border-radius:var(--radius);
+}
+.directory-scope {display:flex;flex-wrap:wrap;gap:var(--space-sm);color:var(--dim)}
+.directory-scope code {min-width:0;overflow-wrap:anywhere}
+.directory-locate {
+  display:flex;align-items:flex-end;flex-wrap:wrap;gap:var(--space-sm);
+  margin-top:var(--space-md);
+}
+.directory-locate label {
+  min-width:0;flex:1 1 16rem;margin:0;color:var(--dim);font-size:var(--text-small);
+}
+.directory-locate input.field {
+  display:block;min-height:40px;color:var(--ink);
+  font:var(--text-body)/1.4 var(--mono);
+}
+.directory-locate button {min-height:40px}
+.directory-locate button[type=submit]:enabled {color:var(--gold)}
+.directory-browser .revision-line > svg {flex:none}
+.directory-browser .revision-line {scroll-margin-block:var(--space-sm)}
+.directory-browser .revision-tree {margin-block:var(--space-sm)}
+.directory-browser .revision-tree bdi,.directory-browser output {white-space:pre-wrap}

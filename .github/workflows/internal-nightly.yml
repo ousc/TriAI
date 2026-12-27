@@ -1,0 +1,19 @@
+name: Nightly unsigned packages
+on:
+  schedule:
+    - cron: '17 18 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-internal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && vars.TRIAI_NIGHTLY_INTERNAL == 'true'
+    uses: ./.github/workflows/bundle.yml
+    with:
+      mode: internal
+      commit: ${{ github.sha }}

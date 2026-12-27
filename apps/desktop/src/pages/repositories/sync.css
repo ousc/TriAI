@@ -1,0 +1,10 @@
+.sync { border-block-start:1px solid var(--line) }
+/* Each status read is a snapshot. Never imply continuous progress between reads. */
+.sync .tri-scene-sync .tri-scene-art * { animation-iteration-count: 1 }
+.sync fieldset { border:0; min-inline-size:0; padding:0; margin:0 }
+.sync td,.sync th { min-width:112px; overflow-wrap:anywhere }
+.sync td small,.sync th small,.sync td strong,.sync th strong { display:block; margin-top:var(--space-sm) }
+.sync td strong,.sync th strong { color:var(--danger) }
+.sync .field { display:block; margin-top:var(--space-xs) }
+.sync td button { margin:var(--space-xs) 0; display:block }
+.sync-scope { border:0; min-inline-size:0; padding:0; margin:0 }

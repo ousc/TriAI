@@ -1,0 +1,28 @@
+button,input,select { color: inherit; font: inherit; border: 0; background: transparent; min-width: 0 }
+button {
+  display: inline-flex; align-items: center; gap: var(--space-sm);
+  cursor: pointer; padding: 7px 10px; border-radius: var(--radius); color: #b8c6da;
+  transition: color var(--motion), background-color var(--motion);
+}
+button:hover:not(:disabled) { background: var(--hover); color: white }
+button.primary { background: var(--gold); color: #181c25; padding: 10px var(--space-lg); font-weight: 600 }
+button.primary:hover:not(:disabled) { background: #ffda95; color: #181c25 }
+button:disabled,input:disabled,select:disabled { opacity: .55; cursor: not-allowed }
+:focus-visible,.search:focus-within { outline: var(--focus); outline-offset: -2px }
+/* Keep the gold ring clear of filled buttons and invalid field borders. */
+button.primary:focus-visible,
+.launch-shell .overview-start button:focus-visible,
+.field:focus-visible {
+  outline: var(--focus); outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--night);
+}
+.field {
+  border: 1px solid #455976; background: var(--panel); border-radius: var(--radius);
+  width: 100%; padding: 10px; color: var(--ink); margin-top: var(--space-xs);
+}
+.field:hover:not(:disabled):not([aria-invalid=true]) { border-color: var(--dim) }
+.field[aria-invalid=true] { border-color: var(--danger) }
+.notice { display: flex; align-items: flex-start; gap: var(--space-sm); color: var(--dim); margin-block: var(--space-md) }
+.notice svg { margin-top: 2px }
+.notice[role=alert] { color: var(--danger) }
+.notice[data-tone=success] { color: var(--positive) }

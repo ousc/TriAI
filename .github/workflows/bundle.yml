@@ -1,0 +1,420 @@
+name: Bundle checks
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: internal
+      commit:
+        type: string
+        required: true
+    # Unsigned evidence only. Never return the records job's upload directly:
+    # the caller must receive nothing if any installer fails verification.
+    outputs:
+      inventory_id:
+        description: Artifact ID of the verified unsigned inventory ZIP
+        value: ${{ jobs.inventory.outputs.inventory_id }}
+      inventory_zip_sha256:
+        description: SHA-256 of the original inventory ZIP
+        value: ${{ jobs.inventory.outputs.inventory_zip_sha256 }}
+      internal_sha256:
+        description: SHA-256 of internal/builds.json with five installer IDs
+        value: ${{ jobs.inventory.outputs.internal_sha256 }}
+      inventory_sha256:
+        description: SHA-256 of internal/inventory.json
+        value: ${{ jobs.inventory.outputs.inventory_sha256 }}
+      run_id:
+        description: Producer workflow run ID
+        value: ${{ jobs.inventory.outputs.run_id }}
+      attempt:
+        description: Producer workflow run attempt
+        value: ${{ jobs.inventory.outputs.attempt }}
+      commit:
+        description: Full commit verified against all five installers
+        value: ${{ jobs.inventory.outputs.commit }}
+      version:
+        description: Installer version without a tag prefix
+        value: ${{ jobs.inventory.outputs.version }}
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: Rehearsal, Linux host and CLI only, or complete internal inventory
+        options: [rehearsal, linux-deb, linux-host, internal]
+        default: rehearsal
+        required: true
+      commit:
+        description: Full commit ID of the selected ref
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Bind the requested commit to the workflow ref
+        env:
+          REQUESTED: ${{ inputs.commit }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          test "$REQUESTED" = "$GITHUB_SHA"
+          case "$MODE" in
+            rehearsal) ;;
+            internal|linux-deb|linux-host) test "$GITHUB_REF_PROTECTED" = true ;;
+            *) exit 1 ;;
+          esac
+  checks:
+    needs: select
+    uses: ./.github/workflows/checks.yml
+  staging:
+    if: inputs.mode == 'rehearsal'
+    name: Synthetic staging / ${{ matrix.target }}
+    needs: checks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Inspect desktop host, staged inputs and receipt contracts
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc +stable -vV | grep -Fx "host: $TARGET"
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" -B tools/release/publish/host.py "$TARGET"
+          "$py" -B tools/release/test_stage.py -v
+          "$py" -B tools/release/test_install.py -v
+          "$py" -B tools/release/test_build_identity.py -v
+          "$py" -B tools/release/test_internal_archives.py -v
+          "$py" -B tools/release/test_verify_artifacts.py -v
+          echo "$TARGET: synthetic staging only. No native installer created or installed." >> "$GITHUB_STEP_SUMMARY"
+  linux-host:
+    if: inputs.mode != 'rehearsal'
+    needs: checks
+    uses: ./.github/workflows/desktop-linux.yml
+    with:
+      package: ${{ inputs.mode == 'linux-deb' || inputs.mode == 'linux-host' }}
+      appimage: ${{ inputs.mode == 'linux-host' }}
+  packages:
+    if: inputs.mode == 'internal'
+    needs: checks
+    name: Unsigned internal installers / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      TRIAI_COMMIT: ${{ github.sha }}
+      TRIAI_TAURI_CLI_VERSION: ${{ vars.TRIAI_TAURI_CLI_VERSION }}
+      LBUG_BUILD_FROM_SOURCE: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - name: Keep approved resource bytes unchanged on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - name: Set the macOS deployment target for all native components
+        if: runner.os == 'macOS'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the native product entry points before packaging
+        run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          echo "PYTHON=$py" >> "$GITHUB_ENV"
+          "$py" -B tools/release/publish/host.py "$TARGET"
+          "$py" -B tools/release/internal_build.py preflight "$RUNNER_TEMP" --target "$TARGET"
+      - name: Install Linux production build dependencies
+        if: runner.os == 'Linux'
+        env:
+          CC: /usr/bin/gcc-13
+          CXX: /usr/bin/g++-13
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: /usr/bin/gcc-13
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential gcc-13 g++-13 cmake pkg-config dpkg-dev binutils \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev patchelf squashfs-tools curl ca-certificates
+          python3 -B tools/ci/linux_native.py --prepare
+          echo "CC=$CC" >> "$GITHUB_ENV"
+          echo "CXX=$CXX" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - name: Prepare locked build tools
+        run: |
+          [[ "$TRIAI_TAURI_CLI_VERSION" =~ ^2\.[0-9]+\.[0-9]+$ ]] || { echo 'Missing pinned Tauri CLI version'; exit 1; }
+          cargo fetch --locked --target "$TARGET"
+          # Fetch the crate for the independent digest and lock check before compiling it.
+          cargo info --registry crates-io "tauri-cli@$TRIAI_TAURI_CLI_VERSION"
+          pnpm install --frozen-lockfile
+      - name: Seal the pinned grammar sources and require reviewed distribution resources
+        env:
+          TRIAI_RESOURCES_SHA256: ${{ fromJSON(vars.TRIAI_RESOURCES_SHA256 || '{}')[matrix.target] }}
+        run: |
+          [[ "$TRIAI_RESOURCES_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "Missing resource approval for $TARGET"; exit 1; }
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            git init --bare "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          approved="$GITHUB_WORKSPACE/tools/release/resources/approved/$TARGET"
+          "$PYTHON" -B tools/release/resources/seal.py "$TARGET" "$RUNNER_TEMP/cangjie" "$RUNNER_TEMP/arkts" \
+            "$approved" "$RUNNER_TEMP/sealed"
+          "$PYTHON" -B tools/release/resources/generate.py "$TARGET" "$RUNNER_TEMP/sealed" \
+            "$approved" "$RUNNER_TEMP/resources/$TARGET"
+      - name: Prepare the approved Linux type-2 runtime for the complete application
+        if: runner.os == 'Linux'
+        env:
+          RUNTIME_SHA256: ${{ vars.TRIAI_APPIMAGE_RUNTIME_SHA256 }}
+        run: |
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$TARGET" = x86_64-unknown-linux-gnu
+          [[ "$RUNTIME_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo 'Missing approved runtime digest'; exit 1; }
+          runtime="$RUNNER_TEMP/runtime-x86_64"
+          [[ ! -e "$runtime" && ! -L "$runtime" ]]
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$runtime" \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          printf '%s  %s\n' "$RUNTIME_SHA256" "$runtime" | sha256sum --check --strict
+          chmod 0400 "$runtime"
+          printf 'TRIAI_APPIMAGE_RUNTIME=%s\nRUNTIME_SHA256=%s\n' "$runtime" "$RUNTIME_SHA256" >> "$GITHUB_ENV"
+      - name: Locate approved Windows offline dependencies
+        if: runner.os == 'Windows'
+        env:
+          APPROVED_SHA: ${{ vars.TRIAI_WINDOWS_RUNTIME_SHA256 }}
+        run: |
+          [[ "$APPROVED_SHA" =~ ^[a-f0-9]{64}$ ]] || { echo 'Missing approved Windows runtime digest'; exit 1; }
+          runtime_root="$(cygpath -aw "tools/release/windows/approved/$TARGET")"
+          printf 'TRIAI_WINDOWS_RUNTIME_ROOT=%s\nTRIAI_WINDOWS_RUNTIME_SHA256=%s\n' "$runtime_root" "$APPROVED_SHA" >> "$GITHUB_ENV"
+      - name: Package only the complete staged application
+        run: |
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            cargo install --locked --version "=$TRIAI_TAURI_CLI_VERSION" --root "$RUNNER_TEMP/tauri" tauri-cli
+            export PATH="$RUNNER_TEMP/tauri/bin:$PATH"
+          fi
+          "$PYTHON" -B tools/release/internal_build.py build "$RUNNER_TEMP" --target "$TARGET"
+      - name: Archive both complete Linux package inspections
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-product-inspection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/linux-deb.json
+            ${{ runner.temp }}/linux-appimage.json
+          retention-days: 3
+          if-no-files-found: error
+      - name: Archive the mounted macOS image inspection
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-image-inspection-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/macos-image.json
+          retention-days: 3
+          if-no-files-found: error
+      - name: Archive Windows installer inspection
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-installer-inspection-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/windows-installer.json
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: primary
+        with:
+          name: unsigned-installer-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/packages/*.${{ runner.os == 'Linux' && 'AppImage' || runner.os == 'Windows' && 'exe' || 'dmg' }}
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: deb
+        if: runner.os == 'Linux'
+        with:
+          name: unsigned-installer-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}-deb
+          path: ${{ runner.temp }}/packages/*.deb
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - name: Record actual upload IDs and installer digests
+        env:
+          ARTIFACT_0: ${{ steps.primary.outputs.artifact-id }}
+          ARTIFACT_1: ${{ steps.deb.outputs.artifact-id }}
+        run: '"$PYTHON" -B tools/release/internal_build.py record "$RUNNER_TEMP" --target "$TARGET"'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/${{ matrix.target }}.json
+          retention-days: 3
+          if-no-files-found: error
+  records:
+    if: inputs.mode == 'internal'
+    needs: [linux-host, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      inventory: ${{ steps.manifest.outputs.artifact-id }}
+      zip_sha256: ${{ steps.manifest.outputs.artifact-digest }}
+      internal_sha256: ${{ steps.records.outputs.internal_sha256 }}
+      inventory_sha256: ${{ steps.records.outputs.inventory_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: unsigned-record-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/records
+          merge-multiple: false
+      - name: Require all four native producers from this attempt
+        id: records
+        shell: bash
+        run: |
+          python3 -B tools/release/internal_build.py inventory "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/internal"
+          builds=$(sha256sum builds.json)
+          inventory=$(sha256sum inventory.json)
+          printf 'internal_sha256=%s\ninventory_sha256=%s\n' "${builds%% *}" "${inventory%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: manifest
+        with:
+          name: internal-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/internal
+          retention-days: 3
+          if-no-files-found: error
+  inventory:
+    if: inputs.mode == 'internal'
+    needs: records
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      INVENTORY_ID: ${{ needs.records.outputs.inventory }}
+      ZIP_SHA256: ${{ needs.records.outputs.zip_sha256 }}
+      BUILDS_SHA256: ${{ needs.records.outputs.internal_sha256 }}
+      INVENTORY_SHA256: ${{ needs.records.outputs.inventory_sha256 }}
+    outputs:
+      inventory_id: ${{ steps.verified.outputs.inventory_id }}
+      inventory_zip_sha256: ${{ steps.verified.outputs.inventory_zip_sha256 }}
+      internal_sha256: ${{ steps.verified.outputs.internal_sha256 }}
+      inventory_sha256: ${{ steps.verified.outputs.inventory_sha256 }}
+      run_id: ${{ steps.verified.outputs.run_id }}
+      attempt: ${{ steps.verified.outputs.attempt }}
+      commit: ${{ steps.verified.outputs.commit }}
+      version: ${{ steps.verified.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # The platform producers must supply real same-attempt records and installers.
+      # Never substitute rehearsal outputs when those producers are unavailable.
+      - name: Reject a missing upload identity before downloading any archive
+        shell: bash
+        run: |
+          [[ "$INVENTORY_ID" =~ ^[1-9][0-9]{0,15}$ && "$INVENTORY_ID" -lt 9007199254740992 ]]
+          [[ "${ZIP_SHA256#sha256:}" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BUILDS_SHA256" =~ ^[0-9a-f]{64}$ && "$INVENTORY_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.records.outputs.inventory }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified-input/internal
+      - name: Read the exact build IDs from the records
+        id: builds
+        shell: bash
+        run: |
+          (
+            cd "$RUNNER_TEMP/verified-input/internal"
+            printf '%s  builds.json\n%s  inventory.json\n' "$BUILDS_SHA256" "$INVENTORY_SHA256" | sha256sum --check --strict
+          )
+          version=$(jq -er '.version' apps/desktop/src-tauri/tauri.conf.json)
+          python3 -B tools/release/internal_archives.py plan "$RUNNER_TEMP/verified-input" \
+            "$GITHUB_SHA" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      # One ID per private directory. Never flatten separate archives over one another.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.builds.outputs.archive0 }}
+          path: ${{ runner.temp }}/verified-input/by-id/${{ steps.builds.outputs.archive0 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.builds.outputs.archive1 }}
+          path: ${{ runner.temp }}/verified-input/by-id/${{ steps.builds.outputs.archive1 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.builds.outputs.archive2 }}
+          path: ${{ runner.temp }}/verified-input/by-id/${{ steps.builds.outputs.archive2 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.builds.outputs.archive3 }}
+          path: ${{ runner.temp }}/verified-input/by-id/${{ steps.builds.outputs.archive3 }}
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.builds.outputs.archive4 }}
+          path: ${{ runner.temp }}/verified-input/by-id/${{ steps.builds.outputs.archive4 }}
+          merge-multiple: true
+      - name: Require all five installers from this commit and attempt
+        id: verified
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(jq -er '.version' apps/desktop/src-tauri/tauri.conf.json)
+          python3 -B tools/release/internal_archives.py collect "$RUNNER_TEMP/verified-input" \
+            "$GITHUB_SHA" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          cd "$RUNNER_TEMP/verified-input/internal"
+          printf '%s  builds.json\n%s  inventory.json\n' "$BUILDS_SHA256" "$INVENTORY_SHA256" | sha256sum --check --strict
+          {
+            printf 'inventory_id=%s\ninventory_zip_sha256=%s\n' "$INVENTORY_ID" "${ZIP_SHA256#sha256:}"
+            printf 'internal_sha256=%s\ninventory_sha256=%s\n' "$BUILDS_SHA256" "$INVENTORY_SHA256"
+            printf 'run_id=%s\nattempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'commit=%s\nversion=%s\n' "$GITHUB_SHA" "$version"
+          } >> "$GITHUB_OUTPUT"

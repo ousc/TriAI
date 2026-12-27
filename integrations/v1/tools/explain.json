@@ -1,0 +1,79 @@
+{
+  "name": "triai_explain",
+  "description": "Resolve an opaque honey handle or a fully bound atom. Request replay chunks only with source authorization.",
+  "annotations": {"readOnlyHint":true,"openWorldHint":false},
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "subject": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"honey_id":{"type":"string","minLength":1}},
+            "required": ["honey_id"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "relation": {"type":"string","pattern":"^R(0[1-9]|[1-7][0-9]|8[0-5])$"},
+              "args": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"},"minItems":1}
+            },
+            "required": ["relation","args"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "view": {"enum":["summary","replay"]},
+      "cursor": {"type":"string","minLength":1}
+    },
+    "required": ["workspace","release","subject","view"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "rule_version": {"const":"triai/1"},
+      "result": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "view": {"const":"summary"},
+              "member": {"type":"boolean"},
+              "honey_id": {"type":"string","minLength":1},
+              "relation": {"type":"string","pattern":"^R(0[1-9]|[1-7][0-9]|8[0-5])$"},
+              "args": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"},"minItems":1}
+            },
+            "required": ["view","member","honey_id","relation","args"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "view": {"const":"replay"},
+              "honey_id": {"type":"string","minLength":1},
+              "part": {"type":"integer","minimum":0},
+              "bytes_base64": {
+                "type": "string",
+                "minLength": 4,
+                "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+              },
+              "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+            },
+            "required": ["view","honey_id","part","bytes_base64","next_cursor"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": ["workspace","release","rule_version","result"],
+    "additionalProperties": false
+  }
+}

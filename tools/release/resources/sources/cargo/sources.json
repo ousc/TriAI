@@ -1,0 +1,227 @@
+[
+  {
+    "repo": "lance-format/lance",
+    "ref": "ab5fdb362eda381bab5cb559cee94de8b3d63c6d",
+    "path": "LICENSE",
+    "sha": "79de57d6670e0687f8aba0d97f4152eae6c1db1c",
+    "sha256": "3788e71aa43d61a457749d4aa070d9705c36d25ed978cd52c5766ec4bd361aa9",
+    "file": "lance.LICENSE",
+    "origin": "https://github.com/lancedb/lance"
+  },
+  {
+    "repo": "lancedb/lancedb",
+    "ref": "e1906a328d25c74fe182b5b13a112a77b992180a",
+    "path": "LICENSE",
+    "sha": "7a4a3ea2424c09fbe48d455aed1eaa94d9124835",
+    "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+    "file": "lancedb.LICENSE",
+    "origin": "https://github.com/lancedb/lancedb"
+  },
+  {
+    "repo": "quickwit-oss/tantivy",
+    "ref": "c6e77d27c605cb3cea1a933fa7d68632aeb7865e",
+    "path": "LICENSE",
+    "sha": "7b1fc849b042df2e7607138009e81bd078d9db4a",
+    "sha256": "acacd14bebbffdb30d62443c282fb4da3e81915a9f69c63d5d745a029f44de8a",
+    "file": "tantivy.LICENSE",
+    "origin": "https://github.com/quickwit-oss/tantivy"
+  },
+  {
+    "repo": "madsmtm/objc2",
+    "ref": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+    "path": "LICENSE.md",
+    "sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "file": "objc2.LICENSE",
+    "origin": "https://github.com/madsmtm/objc2"
+  },
+  {
+    "repo": "madsmtm/objc2",
+    "ref": "b4167b582b2f75f9a1be75495c41b765344fd03c",
+    "path": "LICENSE.md",
+    "sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "file": "objc2.LICENSE",
+    "origin": "https://github.com/madsmtm/objc2"
+  },
+  {
+    "repo": "madsmtm/objc2",
+    "ref": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+    "path": "LICENSE.md",
+    "sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "file": "objc2.LICENSE",
+    "origin": "https://github.com/madsmtm/objc2"
+  },
+  {
+    "repo": "madsmtm/objc2",
+    "ref": "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df",
+    "path": "LICENSE.md",
+    "sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "file": "objc2.LICENSE",
+    "origin": "https://github.com/madsmtm/objc2"
+  },
+  {
+    "repo": "madsmtm/objc2",
+    "ref": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+    "path": "LICENSE.md",
+    "sha": "540ae4c81adb5f64a9f61e222b688880da24300e",
+    "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "file": "objc2.LICENSE",
+    "origin": "https://github.com/madsmtm/objc2"
+  },
+  {
+    "repo": "dropbox/rust-alloc-no-stdlib",
+    "origin": "https://github.com/dropbox/rust-alloc-no-stdlib",
+    "ref": "ae42d22078b98549e987d2f03d12df7b984fde47",
+    "path": "LICENSE",
+    "file": "rust-alloc-no-stdlib-ae42d22078.LICENSE",
+    "sha": "cd496ba72eb37e83a44958358d1f89a8a28cbc15",
+    "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+  },
+  {
+    "repo": "dropbox/rust-alloc-no-stdlib",
+    "origin": "https://github.com/dropbox/rust-alloc-no-stdlib",
+    "ref": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+    "path": "LICENSE",
+    "file": "rust-alloc-no-stdlib-ae42d22078.LICENSE",
+    "sha": "cd496ba72eb37e83a44958358d1f89a8a28cbc15",
+    "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+  },
+  {
+    "repo": "Nugine/simd",
+    "origin": "https://github.com/Nugine/simd",
+    "ref": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+    "path": "LICENSE",
+    "file": "simd-d74c030d9d.LICENSE",
+    "sha": "2c7eabb59093ea117d73b20effdd0414f87b2af2",
+    "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+  },
+  {
+    "repo": "knurling-rs/defmt",
+    "origin": "https://github.com/knurling-rs/defmt",
+    "ref": "719491ca3529abd07205165b9b10e4d988552bc2",
+    "path": "LICENSE-MIT",
+    "file": "defmt-719491ca35.LICENSE",
+    "sha": "e68a7ab37c8accca023db5f1505d48e4375d4324",
+    "sha256": "2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50"
+  },
+  {
+    "repo": "OpenByteDev/dlopen2",
+    "origin": "https://github.com/OpenByteDev/dlopen2",
+    "ref": "cc80e4a0a90d499b677fdf7743699b4b3a43a989",
+    "path": "LICENSE",
+    "file": "dlopen2-cc80e4a0a9.LICENSE",
+    "sha": "d38093a7a564c64ad15e459f2e0a1f86a443c8b3",
+    "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2"
+  },
+  {
+    "repo": "google/flatbuffers",
+    "origin": "https://github.com/google/flatbuffers",
+    "ref": "7e163021e59cca4f8e1e35a7c828b5c6b7915953",
+    "path": "LICENSE",
+    "file": "flatbuffers-7e163021e5.LICENSE",
+    "sha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+    "repo": "jni-rs/jni-sys",
+    "origin": "https://github.com/jni-rs/jni-sys",
+    "ref": "64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
+    "path": "LICENSE-MIT",
+    "file": "jni-sys-64d77b7a5f.LICENSE",
+    "sha": "2008402b8a1299cf118ea38e02116bfcc72e53c3",
+    "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
+  },
+  {
+    "repo": "rust-mobile/ndk",
+    "origin": "https://github.com/rust-mobile/ndk",
+    "ref": "49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25",
+    "path": "LICENSE-MIT",
+    "file": "ndk-49bbbba16c.LICENSE",
+    "sha": "9cf106272ac3b56b0c4c80218e8fc10a664ca5f4",
+    "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+  },
+  {
+    "repo": "apache/opendal",
+    "origin": "https://github.com/apache/opendal",
+    "ref": "b93c3ae3834e19af1817183c8aef3a849f6813c6",
+    "path": "LICENSE",
+    "file": "opendal-b93c3ae383.LICENSE",
+    "sha": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+    "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  },
+  {
+    "repo": "RoaringBitmap/roaring-rs",
+    "origin": "https://github.com/RoaringBitmap/roaring-rs",
+    "ref": "9496afe1e6ad93a8875f901c2579761f7acdc5b0",
+    "path": "LICENSE-MIT",
+    "file": "roaring-rs-9496afe1e6.LICENSE",
+    "sha": "e60058490df8913c9b689820502f1f7d9d8dc50b",
+    "sha256": "42d3bf7e7d4d49d72c0555d14ed99c3ee7ce9ce3cbffbc38bbafe8c103f50969"
+  },
+  {
+    "repo": "tree-sitter/tree-sitter",
+    "origin": "https://github.com/tree-sitter/tree-sitter",
+    "ref": "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
+    "path": "LICENSE",
+    "file": "tree-sitter-da6fe9beb4.LICENSE",
+    "sha": "451fe1d26ee6043ac94f6c8a81a6143f17748b4d",
+    "sha256": "5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147"
+  },
+  {
+    "repo": "tree-sitter/tree-sitter-json",
+    "origin": "https://github.com/tree-sitter/tree-sitter-json",
+    "ref": "ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24",
+    "path": "LICENSE",
+    "file": "tree-sitter-json-ee35a6ebef.LICENSE",
+    "sha": "4b52d191cead337b11e274b79459a86f1b5a7779",
+    "sha256": "2e0110e07abef7c2548b26ec9d6969775617ca539a0dc8dbeeb14d6452c711d1"
+  },
+  {
+    "repo": "tokio-rs/valuable",
+    "origin": "https://github.com/tokio-rs/valuable",
+    "ref": "9efc29b6e58cef28f6566a47aa7e142a55fead77",
+    "path": "LICENSE",
+    "file": "valuable-9efc29b6e5.LICENSE",
+    "sha": "4ca822a5cb54142a14070f5be388e60497781615",
+    "sha256": "ed60d479b8fd1f64e9cbc3de449a16a53ac1b3d1b6aeb9bf9d190a8e93061b44"
+  },
+  {
+    "repo": "bytecodealliance/wasi-rs",
+    "origin": "https://github.com/bytecodealliance/wasi-rs",
+    "ref": "3da562c06214feafc14d37bf290671636caa6718",
+    "path": "LICENSE-MIT",
+    "file": "wasi-rs-3da562c062.LICENSE",
+    "sha": "31aa79387f27e730e33d871925e152e35e428031",
+    "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+  },
+  {
+    "repo": "wravery/webview2-rs",
+    "origin": "https://github.com/wravery/webview2-rs",
+    "ref": "b74dc5e2b394044bea5191052868ce7a106c202c",
+    "path": "LICENSE",
+    "file": "webview2-rs-b74dc5e2b3.LICENSE",
+    "sha": "de9a7e660e173136b351982a34f715af424ff812",
+    "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+  },
+  {
+    "repo": "wravery/webview2-rs",
+    "origin": "https://github.com/wravery/webview2-rs",
+    "ref": "dffa41a8a46d3f5565eefbff2de57d38d399f158",
+    "path": "LICENSE",
+    "file": "webview2-rs-b74dc5e2b3.LICENSE",
+    "sha": "de9a7e660e173136b351982a34f715af424ff812",
+    "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+  },
+  {
+    "repo": "ranile/gloo",
+    "origin": "https://github.com/rustwasm/gloo/tree/master/crates/timers",
+    "ref": "74e5ff6cb542a1d63200d8dea77c88926b203eb7",
+    "path": "LICENSE-MIT",
+    "file": "gloo-74e5ff6cb5.LICENSE",
+    "sha": "1ae4a6988028e2122acb3a755fdd00759b893426",
+    "sha256": "5a6f5443ea473f130adbdcf84254761d1292bc79759b5253915d4b5e7afbef66"
+  }
+]

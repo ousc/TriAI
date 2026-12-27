@@ -1,0 +1,42 @@
+{
+  "name": "triai_impact",
+  "description": "Find affected use sites (R53) for a change whose two snapshots are bound inside this release (R48).",
+  "annotations": {"readOnlyHint":true,"openWorldHint":false},
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "change": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+      "limit": {"type":"integer","minimum":1,"maximum":100},
+      "cursor": {"type":"string","minLength":1}
+    },
+    "required": ["workspace","release","change"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "coverage": {"enum":["complete","partial","unknown"]},
+      "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "old_use": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "honey_id": {"type":"string","minLength":1}
+          },
+          "required": ["old_use","honey_id"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["workspace","release","coverage","next_cursor","items"],
+    "additionalProperties": false
+  }
+}

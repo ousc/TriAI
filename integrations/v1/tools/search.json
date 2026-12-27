@@ -1,0 +1,46 @@
+{
+  "name": "triai_search",
+  "description": "Find ranked candidates in the pinned release. A hit is not a verified binding. Vector mode requires the matching local index.",
+  "annotations": {"readOnlyHint":true,"openWorldHint":false},
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "text": {"type":"string","minLength":1},
+      "mode": {"enum":["exact","text","vector","hybrid"]},
+      "limit": {"type":"integer","minimum":1,"maximum":100},
+      "cursor": {"type":"string","minLength":1}
+    },
+    "required": ["workspace","release","text","mode"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "coverage": {"enum":["complete","partial","unknown"]},
+      "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "entity": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "kind": {"type":"string","minLength":1},
+            "label": {"type":"string","minLength":1},
+            "score": {"type":"number"},
+            "source": {"enum":["exact","text","vector","hybrid"]}
+          },
+          "required": ["entity","kind","label","score","source"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["workspace","release","coverage","next_cursor","items"],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,36 @@
+:root {
+  color-scheme: dark;
+  --night: #0c1423;
+  --panel: #111c2f;
+  --line: #263348;
+  --gold: #f5c66e;
+  --ink: #e9eff9;
+  --dim: #9aaac0;
+  --positive: #77dcc3;
+  --danger: #ffb6a0;
+  --hover: #1b2b43;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --text-small: 12px;
+  --text-body: 14px;
+  --text-heading: 19px;
+  --text-title: 25px;
+  --mono: "SFMono-Regular", Consolas, monospace;
+  --focus: 2px solid var(--gold);
+  --radius: 7px;
+  --motion: 120ms;
+  font: var(--text-body)/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft Yahei", sans-serif;
+  color: var(--ink);
+  background: var(--night);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion: 0s }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

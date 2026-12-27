@@ -1,0 +1,261 @@
+"""Assemble a new, offline resource review directory. Never issue approval records."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+
+from inventory import (COMPONENTS, ROOT, TARGETS, digest, encode, inventory, regular,
+                       require, snapshot, tomllib)
+from cached_notices import check_texts, collect
+from locks import check_runner
+from upstream import verify as verify_upstream
+from verify_artifacts import unique_object
+
+SOURCES = Path(__file__).resolve().with_name("sources")
+MIB = 1024 * 1024
+
+
+def read(folder, name, expected=None, limit=8 * MIB):
+    snapshot(folder, folder=True)
+    path = regular(folder, name)
+    before = snapshot(path)
+    require(before[2] <= limit, "oversize input: " + name)
+    data = path.read_bytes()
+    require(snapshot(path) == before and len(data) == before[2], "changed input: " + name)
+    require(expected is None or hashlib.sha256(data).hexdigest() == expected,
+            "input digest mismatch: " + name)
+    require(b"\0" not in data and data.decode("utf-8").strip(), "invalid text: " + name)
+    return data
+
+
+def unpack(data):
+    value = json.loads(data, object_pairs_hook=unique_object)
+    require(isinstance(value, dict), "expected an inventory object")
+    return value
+
+
+def notices(items):
+    # Keep original bytes, including the upstream line endings and final newline.
+    return b"\n\n".join(title.encode() + b"\n\n" + text for title, text in items) + b"\n"
+
+
+def base_files(inputs, archives, fragments):
+    manifest = read(SOURCES, "upstream.json", limit=MIB)
+    files = {"inputs.json": encode(inputs), "archive-notices.json": encode(archives),
+             "upstream.json": manifest}
+    native = []
+    grammar = []
+    for name, item in inputs["grammar"].items():
+        origin = item["repository"] + "#" + item["commit"]
+        path = f"crates/analysis/grammars/{name}/LICENSE.upstream"
+        grammar.append((origin, read(ROOT, path, item["sha256"]["LICENSE"])))
+    upstream = unpack(manifest)
+    for name in ("lbug", "ladybug", "tree-sitter"):
+        item = upstream[name]
+        path = "upstream/" + name + ".LICENSE"
+        files[path] = read(SOURCES, path, item["sha256"], MIB)
+        title = f"{name} {item['version']}  {item['repository']}#{item['commit']}"
+        (grammar if name == "tree-sitter" else native).append((title, files[path]))
+    native.extend(fragments["native"].items())
+    grammar.extend(fragments["runtime"].items())
+    # generate.py attaches these two licenses itself, outside third-party.txt.
+    files["project-notices.txt"] = notices([
+        ("triAI", read(ROOT, "LICENSE", inputs["project_license"])),
+        ("Kokonut UI", read(COMPONENTS, "LICENSE", inputs["components"]["license_sha256"])),
+    ])
+    return files, native, grammar
+
+
+def runner(files, path):
+    files["runner.lock"] = read(path.parent, path.name)
+    packages = tomllib.loads(files["runner.lock"].decode())["package"]
+    roots = [p for p in packages if p["name"] == "triai-language-check"]
+    require(len(roots) == 1 and roots[0]["version"] == "0.1.0"
+            and "source" not in roots[0]
+            and set(roots[0]["dependencies"]) == {"tree-sitter", "tree-sitter-arkts",
+                                                "tree-sitter-cangjie", "triai-analysis"},
+            "wrong runner lock")
+
+
+def frontend_files(folder, inputs, files, native, gaps, *, verified=False):
+    files["frontend.json"] = read(folder, "frontend.json", limit=64 * MIB)
+    report = unpack(files["frontend.json"])
+    require(report["schema"] == "triai-frontend-notices/1"
+            and report.get("archive_integrity_checked") is verified
+            and report["lock_sha256"] == inputs["locks"]["pnpm-lock.yaml"]
+            and isinstance(report["packages"], list) and isinstance(report["gaps"], list),
+            "frontend inventory mismatch")
+    if verified:
+        from npm_upstream import attach
+        attach(SOURCES / "npm", report, files, native)
+    if report["summary"]["texts"] == 0:
+        require(snapshot(folder / "frontend.txt")[2] == 0
+                and report["notices_sha256"] == hashlib.sha256(b"").hexdigest()
+                and not any(p["notices"] for p in report["packages"]), "unexpected frontend text")
+        gaps.append("前端未收集到任何许可原文。")
+    else:
+        text = read(folder, "frontend.txt", report["notices_sha256"], 128 * MIB)
+        offset = 0
+        count = 0
+        for package in report["packages"]:
+            for item in package["notices"]:
+                header = (package["key"] + " / " + item["path"] + "\n\n").encode()
+                require(text.startswith(header, offset) and type(item["bytes"]) is int
+                        and item["bytes"] > 0, "frontend notice header mismatch")
+                start = offset + len(header)
+                end = start + item["bytes"]
+                require(hashlib.sha256(text[start:end]).hexdigest() == item["sha256"]
+                        and text.startswith(b"\n\n", end), "frontend notice mismatch")
+                offset = end + 2
+                count += 1
+        require(offset == len(text) and count == report["summary"]["texts"], "frontend notice count mismatch")
+        from npm_archives import frontend_title
+        native.append((frontend_title(files["frontend.json"]), text))
+    if report["archive_integrity_checked"] is not True:
+        gaps.append("前端材料来自本机已安装文件，仍需对照锁定的上游包核实原始内容。")
+    if report["gaps"]:
+        gaps.append(f"前端清单有 {len(report['gaps'])} 项待查，见 frontend.json 的 gaps。")
+
+
+def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, gaps):
+    from cargo_notices import scan
+
+    app_locks = {key for key in inputs["locks"] if key.endswith("Cargo.lock")}
+    extra = []
+    parser_lock = None
+    if runner_lock is not None:
+        path = runner_lock.absolute()
+        parser_lock = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+        require(parser_lock not in app_locks, "expected a separate runner lock")
+        extra.append(path)
+    remaining = 256 * MIB
+
+    def include(row, path, raw):
+        nonlocal remaining
+        key = f"{row['name']}-{row['version']}/{path}"
+        remaining -= len(raw) + len(key.encode())
+        require(remaining >= 0, "Cargo notice collection too large")
+        if app_locks.intersection(row["locks"]) and fragments["native"].get(key) != raw:
+            native.append((key, raw))
+        if parser_lock in row["locks"] and fragments["runtime"].get(key) != raw:
+            grammar.append((key, raw))
+
+    report = scan(homes, extra, notice=include)
+    for label in app_locks:
+        require(report["locks"][label]["sha256"] == inputs["locks"][label],
+                "Cargo lock changed: " + label)
+    if parser_lock is not None:
+        require(report["locks"][parser_lock]["sha256"] == hashlib.sha256(files["runner.lock"]).hexdigest(),
+                "runner lock changed during collection")
+    # Root files are evidence for review, not a grant covering each subcrate.
+    # In particular objc2's LICENSE.md describes multiple licensing regimes.
+    sources = SOURCES / "cargo"
+    pins = json.loads(read(sources, "sources.json"), object_pairs_hook=unique_object)
+    indexed = {(p["origin"], p["ref"]): p for p in pins}
+    require(len(indexed) == len(pins), "duplicate upstream revision")
+    used = {}
+    attached = set()
+    matched = 0
+    for row in report["packages"]:
+        if row["errors"] or "missing_root_license" not in row["gaps"]:
+            continue
+        pin = indexed.get((row.get("repository"), row.get("git_sha1")))
+        if not pin:
+            continue
+        raw = read(sources, pin["file"], pin["sha256"], MIB)
+        row["upstream_review"] = pin
+        matched += 1
+        used[pin["file"]] = raw
+        for channel, applies, dest in [
+            ("native", app_locks.intersection(row["locks"]), native),
+            ("grammar", parser_lock in row["locks"], grammar),
+        ]:
+            key = (channel, pin["sha256"])
+            if applies and key not in attached:
+                dest.append((pin["repo"] + " / " + pin["path"], raw))
+                attached.add(key)
+    for name, raw in used.items():
+        files["upstream/" + name] = raw
+    report["summary"]["upstream_review"] = matched
+    files["cargo.json"] = encode(report)
+    counts = report["summary"]
+    if counts["with_errors"] or counts["with_gaps"]:
+        gaps.append(f"Cargo 清单中 {counts['with_errors']} 个包读取或校验失败，"
+                    f"{counts['with_gaps']} 个包有缺口，见 cargo.json 的 errors 与 gaps。")
+
+
+def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None, npm_cache=None):
+    require(not destination.exists() and not destination.is_symlink(), "destination exists")
+    require(npm_cache is None or frontend is not None, "--npm-cache requires --frontend")
+    inputs = inventory(target)
+    archives, fragments = collect(inputs)
+    files, native, grammar = base_files(inputs, archives, fragments)
+    gaps = [
+        "核实 LadybugDB 标签与内嵌 C++ 源码的对应关系，逐项复核 vendor_directories、源码头部声明与静态链接范围。",
+        "对照该平台实际打包文件和链接结果，核实 Cargo、前端及解析器依赖的分发范围。",
+        "补充 Tauri CLI 的源码包、内嵌锁与许可，核实其余实际打包工具及许可。",
+        "核对解析程序的封存清单、二进制、依赖锁和许可汇编，再分别审查语法制品与整包。",
+    ]
+    for name, item in archives.items():
+        if item["dirty"]:
+            gaps.append(f"{name} 源码包标记为 dirty，须核对与所记提交的差异及许可适用范围。")
+        if not item["root_license_present"] and name not in ("tree-sitter", "lbug"):
+            gaps.append(f"{name} 缓存包缺少根许可原文。")
+    if runner_lock is None:
+        gaps.append("缺少独立解析程序的 runner.lock。")
+    else:
+        runner(files, runner_lock)
+    if frontend is None:
+        gaps.append("未导入前端依赖许可清单。")
+    elif npm_cache is not None:
+        from npm_archives import verify
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Recompute against the archives instead of trusting a supplied flag.
+        with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+            checked = Path(temp) / "frontend"
+            verify(frontend, npm_cache, checked)
+            frontend_files(checked, inputs, files, native, gaps, verified=True)
+    else:
+        frontend_files(frontend, inputs, files, native, gaps)
+    if cargo is None:
+        gaps.append("未导入 Cargo 依赖许可清单。")
+    else:
+        cargo_files(cargo, inputs, files, native, grammar, runner_lock, fragments, gaps)
+    files["third-party.txt"] = notices(native)
+    files["grammar-notice.txt"] = notices(grammar)
+    check_texts(fragments["native"], files["third-party.txt"])
+    check_texts(fragments["runtime"], files["grammar-notice.txt"])
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        out = Path(temp) / "review"
+        (out / "upstream").mkdir(parents=True)
+        hashes = {}
+        for name, data in files.items():
+            path = out / name
+            path.write_bytes(data)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+            require(digest(path) == hashes[name], "output changed: " + name)
+        if runner_lock is not None:
+            check_runner(out / "runner.lock")
+        verify_upstream(out, hashes["upstream.json"], archives,
+                        files["third-party.txt"], files["grammar-notice.txt"])
+        require(inventory(target) == inputs, "inventory changed during collection")
+        report = dict(schema="triai-resource-review/1", target=target, status="pending",
+                      gaps=gaps, files=hashes, vendor_directories=archives["lbug"]["vendor_directories"])
+        (out / "review.json").write_bytes(encode(report))
+        require(not destination.exists() and not destination.is_symlink(), "destination exists")
+        out.rename(destination)
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target", choices=TARGETS)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--frontend", type=Path)
+    parser.add_argument("--npm-cache", type=Path, help="verify all locked frontend archives offline")
+    parser.add_argument("--cargo", type=Path, action="append", help="Cargo home for the wider lock scan; repeat as needed")
+    parser.add_argument("--runner-lock", type=Path)
+    summary = prepare(**vars(parser.parse_args()))
+    print(f"{summary['target']}: pending ({len(summary['gaps'])} review items), see review.json")

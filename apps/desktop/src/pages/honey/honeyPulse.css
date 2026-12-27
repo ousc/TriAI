@@ -1,0 +1,29 @@
+.honey-locator {
+  display: inline-block;
+  position: relative;
+  width: 14px;
+  height: 16px;
+  margin-inline-end: 5px;
+  vertical-align: -3px;
+  color: var(--gold);
+  pointer-events: none;
+}
+.honey-locator svg { display: block }
+.honey-locator[data-motion="running"]::before {
+  content: "";
+  position: absolute;
+  inset: -5px -7px -7px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffedbb 0%, var(--gold) 20%, transparent 68%);
+  opacity: 0;
+  animation: honey-locate 580ms ease-out 1;
+}
+@keyframes honey-locate {
+  0% { opacity: 0; transform: scale(.5) }
+  30% { opacity: .56; transform: scale(.92) }
+  100% { opacity: 0; transform: scale(1.24) }
+}
+:root[data-reduce-motion] .honey-locator::before { content: none }
+@media (prefers-reduced-motion: reduce), print, (forced-colors: active) {
+  .honey-locator::before { content: none }
+}

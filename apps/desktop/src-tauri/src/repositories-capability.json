@@ -1,0 +1,7 @@
+{
+  "identifier": "repositories-local",
+  "description": "One authenticated desktop repository management port.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-repository-sync", "allow-triai-repository-task"]
+}

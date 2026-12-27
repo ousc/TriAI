@@ -1,0 +1,45 @@
+{
+  "name": "triai_trace",
+  "description": "For one run and send event, distinguish an observed path (R81) from observed endpoints with a missing chain (R82).",
+  "annotations": {"readOnlyHint":true,"openWorldHint":false},
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "run": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+      "send": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+      "limit": {"type":"integer","minimum":1,"maximum":100},
+      "cursor": {"type":"string","minLength":1}
+    },
+    "required": ["workspace","release","run","send"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "coverage": {"enum":["complete","partial","unknown"]},
+      "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "write": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "object": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "relation": {"enum":["R81","R82"]},
+            "honey_id": {"type":"string","minLength":1}
+          },
+          "required": ["write","object","relation","honey_id"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["workspace","release","coverage","next_cursor","items"],
+    "additionalProperties": false
+  }
+}

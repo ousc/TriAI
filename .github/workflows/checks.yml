@@ -1,0 +1,193 @@
+name: Checks
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Lint workflows
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz' | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint"
+      - name: Check task dependencies, local links and generated rules
+        run: |
+          python3 -B tools/ci/test_gates.py
+          python3 -B tools/ci/test_differential.py
+          python3 tools/ci/check_tasks.py
+          python3 tools/ci/check_sources.py
+      - name: Cross-check review decisions
+        run: |
+          python3 -B -m unittest discover -s tools/oracle
+          python3 -B fixtures/languages/check.py
+          python3 -B tools/bench/report.py --check
+          python3 -B -m unittest discover -s tools/release
+          python3 -B tools/release/candidate/test_candidate.py
+
+  rust:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain and enforce lockfile
+        run: |
+          git ls-files --error-unmatch rust-toolchain.toml Cargo.lock
+          rustup show active-toolchain
+          cargo metadata --locked --format-version 1 > /dev/null
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo run --locked -p xtask -- check-rules
+      - name: Run CLI smoke checks
+        run: |
+          cargo run --locked -p triai-cli -- version
+          cargo run --locked -p triai-cli -- self-check
+          git diff --exit-code
+
+  frontend:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0, reads packageManager
+      - run: pnpm install --frozen-lockfile
+      - run: node integrations/check.cjs
+      - run: pnpm run typecheck
+      - run: pnpm run test
+      - run: pnpm run build
+      - name: Validate desktop resources without a native SDK
+        run: |
+          python3 -B tools/ci/test_desktop_linux.py
+          python3 -B apps/desktop/src-tauri/checks/test_offline.py
+          python3 -B apps/desktop/src-tauri/checks/offline.py
+      - run: git diff --exit-code
+
+  oracle:
+    needs: preflight
+    uses: ./.github/workflows/differential.yml
+
+  differential:
+    needs: [lean, oracle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: tri-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/bundles
+      - name: Verify receipts and compare independent enumerations
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B tools/ci/differential.py compare "$RUNNER_TEMP/bundles" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" 2>&1 | tee "$RUNNER_TEMP/comparison.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/comparison.log
+            ${{ runner.temp }}/bundles/comparison.json
+          if-no-files-found: error
+
+  lean:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: lean
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the Lean version pinned in lean-toolchain
+        run: |
+          echo "BUNDLE=$RUNNER_TEMP/lean-output" >> "$GITHUB_ENV"
+          grep -Ex 'leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+' lean-toolchain
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz' | sha256sum -c -
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build and audit theorem declarations
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B ../tools/ci/differential.py inputs "$BUNDLE" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          lean --version | tee "$BUNDLE/lean.version"
+          bash check.sh 2>&1 | tee "$BUNDLE/proofs.log"
+          grep -F 'TriAI.Review.rejectionExclusive' "$BUNDLE/proofs.log"
+          grep -F 'TriAI.Review.allRejected' "$BUNDLE/proofs.log"
+          lake env lean -DwarningAsError=true Projection.lean
+      - name: Verify the six query outcomes and review cases
+        run: |
+          lake env lean --run Demo.lean > "$BUNDLE/demo.out" 2> "$BUNDLE/demo.err"
+          printf '%s\n' 'some false' 'some true' 'some true' 'some true' 'some false' 'none' | diff -u - "$BUNDLE/demo.out"
+          echo "Review and Demo exit 0"
+          git diff --exit-code
+      - name: Collect Lean core membership and rows
+        run: |
+          python3 -B ../tools/ci/lean_batch.py "$BUNDLE/inputs" "$GITHUB_SHA" "$BUNDLE/Batch.lean"
+          lake env lean --run "$BUNDLE/Batch.lean" > "$BUNDLE/answers.out" 2> "$BUNDLE/answers.err"
+          python3 -B ../tools/ci/lean_batch.py "$BUNDLE/inputs" "$GITHUB_SHA" "$BUNDLE/result" --stdout "$BUNDLE/answers.out"
+          python3 -B ../tools/ci/differential.py seal "$BUNDLE" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --engine lean
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: tri-${{ github.run_id }}-${{ github.run_attempt }}-lean
+          path: ${{ runner.temp }}/lean-output
+          if-no-files-found: error
+
+  native:
+    needs: preflight
+    uses: ./.github/workflows/native.yml
+
+  required:
+    name: triAI required checks
+    if: always()
+    needs: [preflight, rust, frontend, lean, native, differential]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every dependency to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq 'map_values(.result)' <<< "$RESULTS"
+          jq -e 'keys == ["differential","frontend","lean","native","preflight","rust"] and all(.[]; .result == "success")' <<< "$RESULTS"

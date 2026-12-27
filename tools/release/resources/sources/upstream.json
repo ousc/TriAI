@@ -1,0 +1,24 @@
+{
+  "ladybug": {
+    "commit": "9329c3b76ecfdc3cf25fb4433c8cd36540c9b6dd",
+    "path": "LICENSE",
+    "repository": "https://github.com/LadybugDB/ladybug",
+    "sha256": "1c495c9546d0de02e83c9d50d5f7eb21f0085bc8f77a0ee333081a123a9c8d0c",
+    "tag": "v0.24.1",
+    "version": "0.24.1"
+  },
+  "lbug": {
+    "commit": "ee1392568416dea036bd4f81c556d72c96448a48",
+    "path": "LICENSE",
+    "repository": "https://github.com/LadybugDB/ladybug-rust",
+    "sha256": "1c495c9546d0de02e83c9d50d5f7eb21f0085bc8f77a0ee333081a123a9c8d0c",
+    "version": "0.24.1"
+  },
+  "tree-sitter": {
+    "commit": "da6fe9beb4f7f67beb75914ca8e0d48ae48d6406",
+    "path": "LICENSE",
+    "repository": "https://github.com/tree-sitter/tree-sitter",
+    "sha256": "5f9cf9fb6acb1972b35ae29119ce563bb60ec097656bc4b69b9bac2d04c7a147",
+    "version": "0.25.10"
+  }
+}

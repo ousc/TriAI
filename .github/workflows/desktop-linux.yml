@@ -1,0 +1,276 @@
+name: Linux desktop offline WebView
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        type: boolean
+        default: false
+      appimage:
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      HOST_DIR: apps/desktop/src-tauri
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the reviewed standalone host lock
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git ls-files --error-unmatch rust-toolchain.toml pnpm-lock.yaml "$HOST_DIR/Cargo.lock"
+          python3 -B tools/ci/test_desktop_linux.py
+          python3 -B tools/release/linux/test_host_package.py
+          python3 -B tools/ci/desktop_linux.py lock
+          rustc -vV | grep -Fx 'host: x86_64-unknown-linux-gnu'
+          cargo fetch --locked --manifest-path "$HOST_DIR/Cargo.toml"
+          cargo metadata --frozen --manifest-path "$HOST_DIR/Cargo.toml" --format-version 1 > /dev/null
+      - name: Install and verify GTK, WebKitGTK 4.1 and headless session dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config dpkg-dev binutils \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev xvfb xauth x11-utils dbus-x11 bubblewrap xdg-dbus-proxy util-linux
+          python3 -B tools/ci/desktop_linux.py system
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - name: Check production assets and capability policy
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run test
+          node integrations/check.cjs
+          pnpm run build
+          python3 -B "$HOST_DIR/checks/test_offline.py"
+          python3 -B "$HOST_DIR/checks/offline.py"
+      - name: Build the host and separate smoke executable
+        run: |
+          cd "$HOST_DIR"
+          cargo test --frozen --features custom-protocol
+          cargo build --frozen --release --features offline-smoke
+          install -m 755 target/release/triai-desktop "$RUNNER_TEMP/smoke-host"
+          cargo build --frozen --release --features custom-protocol
+          install -m 755 target/release/triai-desktop "$RUNNER_TEMP/production-host"
+          if cmp -s "$RUNNER_TEMP/production-host" "$RUNNER_TEMP/smoke-host"; then exit 1; fi
+          sha256sum "$RUNNER_TEMP/production-host" "$RUNNER_TEMP/smoke-host" Cargo.lock
+          git diff --exit-code
+      - name: Run as the runner user in a fresh network namespace with no development server
+        run: |
+          home=$(mktemp -d "$RUNNER_TEMP/desktop.XXXXXXXX")
+          mv apps/desktop/dist "$home/assets"
+          sudo /usr/bin/unshare --net -- /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
+            /usr/bin/env -i HOME="$home" PATH=/usr/bin:/bin LANG=C.UTF-8 GDK_BACKEND=x11 \
+            LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/dbus-run-session -- /usr/bin/xvfb-run -a \
+            /usr/bin/python3 -B "$GITHUB_WORKSPACE/$HOST_DIR/checks/offline.py" \
+            --dist "$home/assets" --binary "$RUNNER_TEMP/smoke-host" | tee "$RUNNER_TEMP/offline.json"
+          jq -e '.webview == "ready" and (.binary_sha256 | length == 64)' "$RUNNER_TEMP/offline.json"
+      - name: Verify production window and offline CLI without creating an installer
+        run: |
+          export TRIAI_COMMIT="$GITHUB_SHA"
+          cargo build --locked --release -p triai-cli --bin triai
+          git diff --exit-code
+          cmp "$RUNNER_TEMP/production-host" "$HOST_DIR/target/release/triai-desktop"
+          cd tools/release/linux
+          python3 -B - <<'PY'
+          import os
+          import tempfile
+          from pathlib import Path
+          import host_package as host
+
+          version = host.read(host.HOST/"tauri.conf.json")["version"]
+          commit = os.environ["GITHUB_SHA"]
+          receipt = Path(os.environ["RUNNER_TEMP"])/"offline.json"
+          programs, hashes, assets = host.inputs(version, commit, receipt)
+          manifest = dict(scope="offline-check-only", signed=False, version=version, commit=commit,
+                          programs=hashes, webview_resources=assets,
+                          skill={n:host.digest(host.SKILL/n) for n in host.SKILL_FILES})
+          with tempfile.TemporaryDirectory() as temp:
+              tree = Path(temp)
+              host.contents(tree, programs, manifest)
+              host.dependencies(tree)
+              host.accept(tree, manifest, image=False)
+          PY
+      - name: Build private host and CLI Debian package and verify the extracted payload
+        if: inputs.package
+        run: |
+          test "$GITHUB_REF_PROTECTED" = true
+          python3 -B tools/release/linux/host_package.py deb "$RUNNER_TEMP/host-deb" "$RUNNER_TEMP/offline.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: deb
+        if: inputs.package
+        with:
+          name: unsigned-host-cli-deb-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/host-deb/*.deb
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Build private host and CLI AppImage with the approved type-2 runtime
+        if: inputs.package && inputs.appimage
+        env:
+          RUNTIME_SHA256: ${{ vars.TRIAI_APPIMAGE_RUNTIME_SHA256 }}
+        run: |
+          [[ "$RUNTIME_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo 'Missing approved runtime digest'; exit 1; }
+          sudo apt-get install -y --no-install-recommends squashfs-tools
+          runtime="$RUNNER_TEMP/runtime-x86_64"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$runtime" \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          echo "$RUNTIME_SHA256  $runtime" | sha256sum -c -
+          python3 -B tools/release/linux/host_package.py AppImage "$RUNNER_TEMP/host-image" \
+            "$RUNNER_TEMP/offline.json" --runtime "$runtime"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: image
+        if: inputs.package && inputs.appimage
+        with:
+          name: unsigned-host-cli-image-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/host-image/*.AppImage
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.package
+        with:
+          artifact-ids: ${{ steps.deb.outputs.artifact-id }}
+          path: ${{ runner.temp }}/host-readback/host-deb
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.package && inputs.appimage
+        with:
+          artifact-ids: ${{ steps.image.outputs.artifact-id }}
+          path: ${{ runner.temp }}/host-readback/host-image
+          merge-multiple: true
+      - name: Verify downloaded bytes and record exact host-only artifact identities
+        if: inputs.package
+        env:
+          DEB_ID: ${{ steps.deb.outputs.artifact-id }}
+          IMAGE_ID: ${{ steps.image.outputs.artifact-id }}
+          WITH_IMAGE: ${{ inputs.appimage }}
+        run: |
+          python3 -B tools/release/linux/host_receipts.py "$RUNNER_TEMP" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: inputs.package
+        with:
+          name: unsigned-host-cli-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/host-receipts.json
+          if-no-files-found: error
+          retention-days: 3
+
+  service-pair:
+    name: Unsigned Linux service pair (separate from desktop packages)
+    if: inputs.package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      LBUG_BUILD_FROM_SOURCE: '1'
+      CC: /usr/bin/gcc-13
+      CXX: /usr/bin/g++-13
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: /usr/bin/gcc-13
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the same protected commit and native baseline
+        run: |
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc -vV | grep -Fx 'host: x86_64-unknown-linux-gnu'
+          python3 -B tools/release/linux/test_pair_preflight.py
+          python3 -B tools/release/linux/test_service_archive.py
+          python3 -I -B tools/release/linux/test_headless.py
+          python3 -B tools/ci/linux_native.py --prepare
+          cargo tree --locked -p triai-daemon --features native,repository-sync,search-text -e features -i lbug > "$RUNNER_TEMP/native-tree.txt"
+          python3 -B tools/ci/native_deps.py x86_64-unknown-linux-gnu --tree "$RUNNER_TEMP/native-tree.txt"
+      - name: Isolate release reader build and preserve its Cargo graph
+        run: |
+          cargo build --release --locked -p triai-daemon --no-default-features --bin triai-reader \
+            --target-dir "$RUNNER_TEMP/reader-only" --message-format=json-render-diagnostics > "$RUNNER_TEMP/reader.jsonl"
+          python3 -B crates/daemon/build_reader.py --target-dir "$RUNNER_TEMP/reader-only" --stage-dir "$RUNNER_TEMP/pair"
+      - name: Build the native daemon and require both static and loaded ABI checks
+        run: |
+          cargo rustc --release --locked -p triai-daemon --features native,repository-sync,search-text --bin triai-daemon -- -C "linker=$PWD/tools/ci/linux_link.py"
+          install -m 755 target/release/triai-daemon "$RUNNER_TEMP/pair/triai-daemon"
+          git diff --exit-code
+          python3 -B tools/release/linux/pair_preflight.py "$RUNNER_TEMP/pair" \
+            --reader-cargo-json "$RUNNER_TEMP/reader.jsonl" | tee "$RUNNER_TEMP/pair-static.json"
+          python3 -B tools/ci/linux_native.py --binary "$RUNNER_TEMP/pair/triai-daemon" | tee "$RUNNER_TEMP/pair-dynamic.json"
+      - name: Exercise the isolated service before sealing the two-program archive
+        run: |
+          python3 -B tools/ci/service_pair.py "$RUNNER_TEMP/pair" | tee "$RUNNER_TEMP/pair-ipc.json"
+          python3 -B tools/release/linux/service_archive.py pack "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: service
+        with:
+          name: unsigned-linux-service-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned-linux-service-pair.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.service.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pair-readback
+          merge-multiple: true
+      - name: Check service archive readback and executable modes
+        env:
+          SERVICE_ARTIFACT_ID: ${{ steps.service.outputs.artifact-id }}
+        run: |
+          python3 -B tools/release/linux/service_archive.py readback "$RUNNER_TEMP" | tee "$RUNNER_TEMP/service-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-linux-service-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/service-receipt.json
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build CLI and exercise the private TUI archive without a display
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY
+          export TRIAI_COMMIT="$GITHUB_SHA"
+          cargo build --locked --release -p triai-cli --bin triai
+          git diff --exit-code
+          python3 -I -B tools/release/linux/headless.py pack "$RUNNER_TEMP" --cli target/release/triai
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: headless
+        with:
+          name: unsigned-linux-headless-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned-linux-headless.tar.gz
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ steps.headless.outputs.artifact-id }}
+          path: ${{ runner.temp }}/headless-readback
+          merge-multiple: true
+      - name: Verify downloaded TUI archive, terminal startup and same-build rollback
+        env:
+          HEADLESS_ARTIFACT_ID: ${{ steps.headless.outputs.artifact-id }}
+        run: |
+          unset DISPLAY WAYLAND_DISPLAY
+          python3 -I -B tools/release/linux/headless.py readback "$RUNNER_TEMP" --cli target/release/triai \
+            | tee "$RUNNER_TEMP/headless-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-linux-headless-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/headless-receipt.json
+          retention-days: 3
+          if-no-files-found: error

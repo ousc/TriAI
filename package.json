@@ -1,0 +1,14 @@
+{
+  "name": "triai-workspace",
+  "private": true,
+  "packageManager": "pnpm@8.15.9",
+  "scripts": {
+    "dev": "pnpm --filter @triai/desktop dev",
+    "typecheck": "pnpm --filter @triai/desktop typecheck",
+    "test": "pnpm --filter @triai/desktop test",
+    "build": "pnpm --filter @triai/desktop build"
+  },
+  "devDependencies": {
+    "ajv": "8"
+  }
+}

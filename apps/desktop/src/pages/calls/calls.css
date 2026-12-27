@@ -1,0 +1,58 @@
+.page-nav { display:flex; gap:4px; padding: var(--space-sm) 3vw; flex-wrap:wrap; border-bottom: 1px solid var(--line) }
+.page-nav [aria-current],.call-line [aria-pressed=true],.time-event[aria-pressed=true] { color:var(--gold); background:#2a2830 }
+.explorer-grid { display:grid; grid-template-columns:minmax(260px, 40%) minmax(0,1fr); align-items:start; gap:var(--space-lg) }
+.call-scroll { overflow:auto; padding:var(--space-sm) }
+.call-rows { border-left:1px solid var(--line); margin:0 0 0 8px; padding-left:var(--space-sm); list-style:none }
+.call-line { display:flex; align-items:center; width:max-content; gap:var(--space-xs) }
+.call-line button { flex-shrink:0 }
+.clock-group { padding-bottom:16px; border-top:1px solid var(--line) }
+.time-ruler { display:flex; justify-content:space-between; position:relative; padding-block:8px; cursor:crosshair; user-select:none; touch-action:none; font:var(--text-small) var(--mono) }
+.time-ruler i { position:absolute; inset-block:0; background:rgb(245 198 110 / 20%); pointer-events:none }
+.time-event { display:block; text-align:left; width:100%; padding-inline:0; font-size:var(--text-small) }
+.time-track { display:block; position:relative; height:10px; background:var(--night) }
+.time-track i { position:absolute; top:1px; height:8px; border-radius:3px; min-width:3px; background:#76aeda }
+.time-event[aria-pressed=true] i { background:var(--gold) }
+.coverage-detail h3 { font-size:var(--text-body) }
+@media (max-width:820px) { .explorer-grid {grid-template-columns:1fr} }
+
+/* The pressed hop owns the path. Expanding a branch or moving keyboard
+   focus alone must never mark the branch as selected. */
+.call-line [data-call-path][aria-pressed="true"] {
+  text-decoration:underline;
+  text-underline-offset:.25em;
+}
+@keyframes tri-hop-ink {
+  0% { transform:scaleX(0); opacity:.5 }
+  70% { transform:scaleX(1); opacity:1 }
+  100% { transform:scaleX(1); opacity:0 }
+}
+@keyframes tri-inspect-hop {
+  from { opacity:.8 }
+  to { opacity:1 }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  :root:not([data-reduce-motion]) .call-line > [data-call-path] { position:relative }
+  :root:not([data-reduce-motion]) :is(
+    .call-line > [data-call-path][aria-pressed="true"],
+    .call-rows li:has([data-call-path][aria-pressed="true"]) > .call-line > [data-call-path][aria-pressed="false"]
+  )::after {
+    content:"";
+    position:absolute;
+    pointer-events:none;
+    inset-inline:var(--space-sm);
+    bottom:3px;
+    height:2px;
+    background:var(--gold);
+    transform-origin:left;
+    opacity:0;
+    animation:tri-hop-ink 320ms ease-out;
+  }
+  :root:not([data-reduce-motion]) .explorer-grid > aside.repository-row > h2,
+  :root:not([data-reduce-motion]) .explorer-grid .coverage-detail > h3 {
+    animation:tri-inspect-hop 150ms ease-out;
+  }
+  /* Preserve the actual start and duration of each event. */
+  :root:not([data-reduce-motion]) .time-event[aria-pressed="true"] .time-track i {
+    transition:background-color var(--motion) ease-out;
+  }
+}

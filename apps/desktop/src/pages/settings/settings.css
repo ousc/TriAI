@@ -1,0 +1,6 @@
+:root[data-large-reading] { --text-body:16px; --text-small:14px; font-size:16px }
+:root[data-large-reading] pre,:root[data-large-reading] code { font-size:14px }
+:root[data-reduce-motion] { --motion:0s }
+:root[data-reduce-motion] *,:root[data-reduce-motion] *::before,:root[data-reduce-motion] *::after {
+  animation:none !important; transition:none !important; scroll-behavior:auto !important;
+}

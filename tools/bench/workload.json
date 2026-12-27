@@ -1,0 +1,21 @@
+{
+  "format": "triai-workload/1",
+  "files": 10000,
+  "rounds": 100,
+  "period_us": 100000,
+  "deadline_us": 2000000,
+  "queries": [
+    {"name": "reverse_lookup", "width": 1},
+    {"name": "wide_fanout", "width": 1000},
+    {"name": "deep_chain", "depth": 256},
+    {"name": "impact_batch", "width": 32}
+  ],
+  "scenarios": [
+    {"name": "cold", "sessions": 1, "cache": "reset_each"},
+    {"name": "warm", "sessions": 1, "cache": "primed"},
+    {"name": "concurrent", "sessions": 8, "cache": "primed"},
+    {"name": "agents", "sessions": 20, "cache": "primed"},
+    {"name": "churn", "sessions": 8, "cache": "primed", "change_every": 10, "changed_files": 100},
+    {"name": "recovery", "sessions": 8, "cache": "primed", "restart_round": 50}
+  ]
+}

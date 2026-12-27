@@ -1,0 +1,26 @@
+{
+  "name": "triai_context",
+  "description": "Resolve an authorized workspace and pin its current or requested release. Reuse workspace and release on every subsequent call.",
+  "annotations": {"readOnlyHint":true,"openWorldHint":false},
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {"workspace":{"type":"string","minLength":1},"release":{"type":"string","minLength":1}},
+    "required": [],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "rule_version": {"const":"triai/1"},
+      "targets": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"}},
+      "snapshots": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"}},
+      "changes": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"}}
+    },
+    "required": ["workspace","release","rule_version","targets","snapshots","changes"],
+    "additionalProperties": false
+  }
+}

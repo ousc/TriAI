@@ -1,0 +1,55 @@
+[
+  {"name":"triai_context","arguments":{"path":"."}},
+  {
+    "name": "triai_search",
+    "arguments": {"workspace":"fixture","release":"demo-attach","text":"refAt","mode":"exact","limit":0}
+  },
+  {"name":"triai_references","arguments":{"workspace":"fixture","target":"0","declaration":"1"}},
+  {
+    "name": "triai_calls",
+    "arguments": {
+      "workspace": "fixture",
+      "release": "demo-attach",
+      "target": "0",
+      "symbol": "0",
+      "direction": "both",
+      "scope": "direct"
+    }
+  },
+  {
+    "name": "triai_trace",
+    "arguments": {"workspace":"fixture","release":"demo-attach","run":"00","send":"1"}
+  },
+  {"name":"triai_impact","arguments":{"workspace":"fixture","release":"demo-attach","change":-1}},
+  {
+    "name": "triai_query",
+    "arguments": {"workspace":"fixture","release":"demo-attach","request":{"op":"ask","query":["atom","R86","0"]}}
+  },
+  {
+    "name": "triai_explain",
+    "arguments": {
+      "workspace": "fixture",
+      "release": "demo-attach",
+      "subject": {"relation":"R01","args":["0",null,"1"]},
+      "view": "summary"
+    }
+  },
+  {
+    "name": "triai_query",
+    "arguments": {"workspace":"fixture","release":"demo-attach","request":{"op":"ask","query":["atom","R01",0,0,1]}}
+  },
+  {
+    "name": "triai_query",
+    "arguments": {"workspace":"fixture","release":"demo-attach","request":{"op":"commit"}}
+  },
+  {
+    "name": "triai_explain",
+    "arguments": {
+      "workspace": "fixture",
+      "release": "demo-attach",
+      "subject": {"honey_id":"fixture-atom"},
+      "view": "replay",
+      "authorized": true
+    }
+  }
+]
