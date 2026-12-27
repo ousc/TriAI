@@ -152,8 +152,9 @@ def inspect_archive(stream, name, version, checksum):
             if relative == ".cargo_vcs_info.json":
                 location = vcs_location(bundle, member) if location is None else (None, None)
                 continue
-            if (name in {"deepsize_derive", "lance-namespace-reqwest-client"}
-                    and relative in {"Cargo.toml.orig", "src/lib.rs"}):
+            if ((name in {"deepsize_derive", "lance-namespace-reqwest-client"}
+                    and relative in {"Cargo.toml.orig", "src/lib.rs"})
+                    or (name == "random_word" and relative == "src/br/en.br")):
                 if relative in source_blobs:
                     raise ValueError("duplicate provenance member")
                 raw = member_text(bundle, member)
