@@ -30,6 +30,7 @@ def _diagnostic(root: Path, pin: str) -> str:
     require(not os.path.lexists(target), "diagnostic target directory already exists")
     env = os.environ.copy()
     env["TRIAI_INSTALLED_READER_SHA256"] = pin
+    env["TRIAI_READER_PROBE"] = "1"
     result = subprocess.run(
         ["cargo", "build", "--release", "--locked", "--no-default-features",
          "-p", DAEMON, "--bin", DAEMON, "--target", TARGET, "--target-dir", target,

@@ -14,6 +14,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+    System::SystemInformation::GetSystemDirectoryW,
     System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
@@ -22,6 +23,27 @@ use windows_sys::Win32::{
 };
 
 const WORKER: &str = "triai-reader.exe";
+
+// The LPAC must not need a grant to enter the installation directory.
+// Never inherit the daemon's working directory or derive one from its environment.
+fn system_directory() -> io::Result<Vec<u16>> {
+    let mut path = vec![0u16; 32768];
+    // SAFETY: the writable buffer has capacity for the supplied count of UTF-16
+    // units. Success excludes the NUL; an insufficient buffer returns the
+    // required size including the NUL and is rejected below.
+    let len = unsafe { GetSystemDirectoryW(path.as_mut_ptr(), path.len() as u32) } as usize;
+    if len == 0 {
+        return Err(Error::last_os_error());
+    }
+    if len >= path.len() || len < 3 || path[len] != 0 || path[..len].contains(&0)
+        || !u8::try_from(path[0]).is_ok_and(|drive| drive.is_ascii_alphabetic())
+        || path[1] != u16::from(b':') || path[2] != u16::from(b'\\')
+    {
+        return Err(denied());
+    }
+    path.truncate(len + 1);
+    Ok(path)
+}
 
 pub(super) struct Image {
     executable: Vec<u16>,
@@ -33,10 +55,10 @@ impl Image {
     pub(super) fn open(path: &Path) -> io::Result<Self> {
         let identity = super::identity::Identity::open(path)?;
         let full = identity.path();
-        let directory = full.parent().ok_or_else(denied)?;
+        full.parent().ok_or_else(denied)?;
         Ok(Self {
             executable: full.as_os_str().encode_wide().chain([0]).collect(),
-            directory: directory.as_os_str().encode_wide().chain([0]).collect(),
+            directory: system_directory()?,
             identity,
         })
     }
