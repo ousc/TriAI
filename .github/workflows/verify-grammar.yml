@@ -1,0 +1,78 @@
+name: Native grammar inputs
+on:
+  workflow_dispatch:
+  push:
+    branches: ['verification/triai-*']
+    paths:
+      - '.github/workflows/verify-grammar.yml'
+      - 'tools/analysis/runner.lock'
+      - 'tools/release/resources/seal.py'
+      - 'crates/analysis/grammars/**'
+      - 'crates/analysis/src/grammar*'
+      - 'crates/analysis/src/grammar/**'
+      - 'crates/analysis/tests/grammar_distribution/**'
+      - 'fixtures/languages/**'
+
+permissions:
+  contents: read
+
+jobs:
+  grammar:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve exact grammar licence bytes
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build a local review copy from verified Git blobs
+        run: |
+          set -euo pipefail
+          rustc -vV | grep -Fx "host: $TARGET"
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            git init --bare "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          # No signing, distribution approval or artifact upload in this job.
+          "$py" -B tools/release/resources/seal.py "$TARGET" "$RUNNER_TEMP/cangjie" \
+            "$RUNNER_TEMP/arkts" tools/analysis "$RUNNER_TEMP/sealed" \
+            --review-lock c80f1af1f0159bf80866b3e49ec47b0a080ee14848cb61f9e5afc0d6adc928ca
+      - name: Read both languages through the production analyzer
+        run: |
+          set -euo pipefail
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          export TRIAI_GRAMMAR_DIR="$RUNNER_TEMP/sealed"
+          TRIAI_GRAMMAR_SHA256=$("$py" -c 'import hashlib,os,pathlib;print(hashlib.sha256((pathlib.Path(os.environ["TRIAI_GRAMMAR_DIR"])/"manifest.json").read_bytes()).hexdigest())')
+          export TRIAI_GRAMMAR_SHA256
+          cargo test --locked -p triai-analysis --lib grammar::live::pinned_native_grammar \
+            -- --exact --ignored | tee "$RUNNER_TEMP/grammar.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$RUNNER_TEMP/grammar.log"
+          echo "$TARGET · $TRIAI_GRAMMAR_SHA256" >> "$GITHUB_STEP_SUMMARY"
