@@ -872,3 +872,7 @@
 - 04.04　[4f1c297 Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034411) 原生集成、静态库隔离检查两步成功，后台与首建程序还在链接中。
 - 25.04　cli164 对照 [crates.io 索引](https://index.crates.io/ta/ur/tauri-cli) 中 2.11.5 的摘要校验源码归档，在服务器离线提取内嵌锁、Apache 和 MIT 原件。生成阶段从独立缓存读回，核对 11266 字节的许可汇编和 Cargo.lock 摘要 57a5e896062bb7310791351b5b57656caeedb3e6c07f586a4d5a0534119bc4fd。仓库构建版本变量未能读取，仅作待审候选。未安装 CLI 或修改审批。
 - 25.06　含配置保存和重开状态调整的 f70e64f 已通过 [Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52095977435/job/161085542802) 和 [Linux 宿主](https://github.com/ousc/TriAI/actions/runs/52095977443/job/161085542560) 检查。
+
+### 2026-12-27 · 原生后台静态依赖
+
+- 25.04　ssl165 在 Linux 主机通过两个后台构建入口及资源生成入口的参数加载。离线采集后，Linux 输入与清单一致，Apple Silicon 目标列出 OpenSSL 缺项，读取受审输入时拒绝缺失的 static-openssl.json。两种 macOS 架构及 Windows 的真实归档和许可仍待原生核验，未签署、未批准分发。
