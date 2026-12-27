@@ -1,7 +1,7 @@
 """Build an unsigned Windows x64 daemon bound to an approved, signed reader.
 
 Run with Python 3.11+ (-I -B) in a clean, offline MSVC checkout with provisioned
-Rust, Git, CMake and vcpkg openssl:x64-windows. Use a new output file in a
+Rust, Git, Ninja, CMake and vcpkg openssl:x64-windows-static-md. Use a new output file in a
 private directory outside the checkout. The pin is an independent Authenticode verifier's
 UTF-8 JSON receipt. Supply its approved raw SHA-256 and publisher separately.
 This step never signs, executes the pair, or grants release approval.
@@ -35,6 +35,48 @@ from windows.verify_installed import Windows, checksum, document
 FEATURES = "native,repository-sync,search-text"
 READER = "triai-reader.exe"
 DAEMON = "triai-daemon.exe"
+OPENSSL_TRIPLET = "x64-windows-static-md"
+
+
+def static_openssl(win, root):
+    """Verify the release headers and reject COFF import libraries before Cargo."""
+    win.validate(root)
+    for name in ("ssl.h", "crypto.h", "opensslv.h"):
+        header = root / "include/openssl" / name
+        win.validate(header)
+        require(snapshot(header)[2] > 0, f"empty OpenSSL header: {name}")
+    require(re.search(rb"(?m)^[ \t]*#[ \t]*define[ \t]+OPENSSL_VERSION_MAJOR[ \t]+3\b",
+                      (root / "include/openssl/opensslv.h").read_bytes()),
+            "OpenSSL 3 headers required")
+    for name in ("libcrypto.lib", "libssl.lib"):
+        path = root / "lib" / name
+        win.validate(path)
+        before = snapshot(path)
+        with path.open("rb") as stream:
+            require(stream.read(8) == b"!<arch>\n", f"invalid OpenSSL archive: {name}")
+            objects = 0
+            while stream.tell() < before[2]:
+                header = stream.read(60)
+                require(len(header) == 60 and header[58:] == b"\x60\n"
+                        and header[48:58].strip().isdigit(), "invalid COFF archive member")
+                size = int(header[48:58])
+                end = stream.tell() + size + size % 2
+                require(end <= before[2], "truncated OpenSSL archive")
+                member = header[:16].rstrip()
+                if member == b"/":
+                    require(size <= 64 << 20 and b"__IMPORT_DESCRIPTOR_" not in stream.read(size),
+                            f"unexpected OpenSSL import library: {name}")
+                elif member != b"//":
+                    # A short import has signature 0000 ffff and version 0.
+                    # MSVC bigobj uses the same signature with version >= 2.
+                    head = stream.read(8)
+                    require(size >= 20 and (head[:2] == b"\x64\x86" or
+                            (head[:4] == b"\0\0\xff\xff" and head[6:] == b"\x64\x86"
+                             and int.from_bytes(head[4:6], "little") >= 2)),
+                            f"expected static x64 OpenSSL objects: {name}")
+                    objects += 1
+                stream.seek(end)
+        require(objects and snapshot(path) == before, f"empty or changed OpenSSL archive: {name}")
 
 
 def verify_reader(reader, pin, pin_sha256, publisher, commit, version, lock_sha256):
@@ -66,14 +108,10 @@ def environment(win):
              "VSINSTALLDIR", "VCTOOLSINSTALLDIR", "WINDOWSSDKDIR", "WINDOWSSDKVERSION",
              "UNIVERSALCRTSDKDIR", "UCRTVERSION", "VCPKG_INSTALLATION_ROOT")
     env = {name: os.environ[name] for name in names if name in os.environ}
-    root = Path(env["VCPKG_INSTALLATION_ROOT"]) / "installed/x64-windows"
-    win.validate(root)
-    snapshot(root / "include/openssl/ssl.h")
-    for name in ("libcrypto", "libssl"):
-        require(any(p.is_file() for p in (root / "bin").glob(name + "*.dll")),
-                f"missing x64 OpenSSL runtime: {name}")
+    root = Path(env["VCPKG_INSTALLATION_ROOT"]) / "installed" / OPENSSL_TRIPLET
+    static_openssl(win, root)
     env.update(SystemRoot=win.environment["SystemRoot"], OPENSSL_DIR=str(root),
-               OPENSSL_ROOT_DIR=str(root), PATH=str(root / "bin") + os.pathsep + env["PATH"],
+               OPENSSL_ROOT_DIR=str(root),
                CARGO_NET_OFFLINE="true", LBUG_BUILD_FROM_SOURCE="1", CMAKE_TOOLCHAIN_FILE=isolation_toolchain(),
                CARGO_BUILD_JOBS="2")
     return env

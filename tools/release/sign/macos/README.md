@@ -1,5 +1,9 @@
 # macOS 清点与只读核验
 
+后台构建机预置同架构 OpenSSL 3。Apple Silicon 使用 `/opt/homebrew/opt/openssl@3`，
+Intel 使用 `/usr/local/opt/openssl@3`。构建器只向链接器提供该前缀的静态库副本。
+成品仍须检查动态依赖，随包许可需覆盖静态链接的 OpenSSL。
+
 在隔离环境中使用受信任的检查工具和配置副本，保留
 `tools/release`、`apps/desktop/src-tauri/tauri.conf.json` 的相对位置。
 输入目录和记录应只读，记录及其预期 SHA-256 从发布控制方独立取得。

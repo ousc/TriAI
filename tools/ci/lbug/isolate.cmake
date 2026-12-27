@@ -1,6 +1,9 @@
 if(NOT PROJECT_VERSION STREQUAL "0.24.1")
     message(FATAL_ERROR "Recheck bundled Zstd symbols for LadybugDB ${PROJECT_VERSION}")
 endif()
+if(APPLE OR (WIN32 AND MSVC))
+    set(OPENSSL_USE_STATIC_LIBS ON)
+endif()
 if(WIN32 AND MSVC)
     # The bundled crate builds ALL. The unused DLL exceeds the MSVC export
     # limit and the unoptimized archive exceeds the 4 GiB COFF limit.
