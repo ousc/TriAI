@@ -129,6 +129,9 @@ fn competing_writer_is_busy_even_while_final_name_is_absent() {
     assert_eq!(load(&dir), Err("BUSY"));
     assert_eq!(create(&dir, &profile), Err("BUSY"));
     assert_eq!(clear(&dir), Err("BUSY"));
+    // Match Locked::drop. Another test may fork while this descriptor is
+    // open, so closing this copy alone need not release the directory lock.
+    flock(&lock, FlockOperation::Unlock).unwrap();
     drop(lock);
     create(&dir, &profile).unwrap();
 }

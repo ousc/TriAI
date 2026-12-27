@@ -17,6 +17,11 @@ on:
       - '!crates/daemon/src/reader/windows/**'
       - 'tools/release/resources/inspect_ssl.py'
       - 'tools/release/resources/static_ssl.py'
+      - 'tools/release/resources/__init__.py'
+      - 'tools/release/windows/imports.py'
+      - 'tools/release/stage_bundle.py'
+      - 'tools/release/build_identity.py'
+      - 'tools/release/verify_artifacts.py'
       - 'tools/ci/**'
       - '!tools/ci/*desktop*'
       - '!tools/ci/check_tasks.py'
@@ -27,6 +32,12 @@ on:
 
 permissions:
   contents: read
+
+# Keep a running four-target matrix intact. A newer push supersedes only
+# the waiting verification snapshot, never PR, release or manual runs.
+concurrency:
+  group: verification-native-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   native:

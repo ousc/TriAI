@@ -26,6 +26,7 @@ on:
       - '.cargo/**'
       - '!apps/desktop/src-tauri/src/**/windows.rs'
       - '!apps/desktop/src-tauri/src/**/windows_*.rs'
+      - '!apps/desktop/src-tauri/src/setup/bootstrap/windows/**'
       - '.github/workflows/verify-desktop.yml'
       - '.github/workflows/desktop-unix.yml'
       - '!crates/daemon/src/reader/windows*'
