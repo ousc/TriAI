@@ -71,11 +71,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          vcpkg install openssl:x64-windows --classic
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install openssl:x64-windows --classic
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
           if (!(Test-Path "$root/include/openssl/ssl.h")) { throw 'Missing OpenSSL headers' }
           foreach ($name in 'libcrypto', 'libssl') {
+            if (!(Test-Path "$root/lib/$name.lib" -PathType Leaf)) { throw "Missing $name import library" }
             $dll = Get-ChildItem -Path "$root/bin/$name*.dll" -File
             if (!$dll) { throw "Missing $name runtime" }
             $dll.FullName
@@ -94,6 +96,10 @@ jobs:
           }
           foreach ($tool in 'ninja.exe','cl.exe','link.exe','dumpbin.exe','rc.exe','mt.exe') {
             $exe = Get-Command $tool -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($tool -in 'cl.exe','link.exe','dumpbin.exe') {
+              $expected = Join-Path $env:VCToolsInstallDir "bin/Hostx64/x64/$tool"
+              if ($exe.Source -ne (Get-Item $expected).FullName) { throw "Unexpected MSVC tool $tool" }
+            }
             $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
           }
           ninja --version
