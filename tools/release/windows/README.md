@@ -18,6 +18,8 @@ Windows x64 的 `triai-bootstrap.exe` 由受信宿主单独调用。宿主须指
 
 ## 离线打包
 
+运行库解包前，安装钩子检查本地固定盘、盘符映射和已有目录的重解析属性。生成器按 UTF-16 计算带路径分隔符的最长文件后缀，安装目录和后缀加上终止符必须放入 NSIS 字符串缓冲区。路径不合格时写入安装日志并以非零状态停止。实际资源仍由桌面宿主逐项校验。
+
 构建机使用 Program Files 下的 LLVM 检查桌面宿主、五个随包程序和语法工具。封装前逐个比对 PE 普通导入、延迟导入与程序摘要，遇到未核准的 DLL 即停止。检查只读取文件。Windows 安装机无需 LLVM。
 
 Windows x64 构建使用 `internal_build.py` 的 `staged/internal.json` 格式。准备步骤要求 `stage_bundle.COMPLETE_PROGRAMS` 定义的五个独立 x64 程序和固定资源路径。仅含前三个程序的 `staged/bundle.json` 会被拒绝。
