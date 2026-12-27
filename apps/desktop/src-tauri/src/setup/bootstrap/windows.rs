@@ -1,4 +1,4 @@
-//! First publication only. No reader, service connection or previous grant
+//! First publication and offline receipt checks. No reader or previous grant
 //! is inferred from a saved selection or an installed executable.
 use super::super::record;
 use serde_json::Value;
@@ -25,6 +25,17 @@ pub(super) fn install_roots(resources: PathBuf, data: PathBuf) {
 pub(crate) fn installed_build_available() -> Result<bool, &'static str> {
     let (_, data) = ROOTS.get().ok_or(DENY)?;
     crate::setup::initial_available(data)
+}
+
+#[cfg(installed_bootstrap)]
+pub(super) fn verify_published_selection(expected: &Value, workspace: &str) -> Result<(), &'static str> {
+    let (resources, data) = ROOTS.get().ok_or(DENY)?;
+    // Validate the original data path before verbatim Windows joins. Never
+    // create a missing parent or resolve a path recorded in the selection.
+    if crate::setup::initial_available(data)? { return Err("STALE"); }
+    let (_, _, digest, _assets) = assets::pin(resources)?;
+    let store = data.join("initial").join("knowledge");
+    receipt::verify_binding(&store, expected, workspace, &digest)
 }
 
 // Called under the selection lock, before the final publication check.

@@ -223,6 +223,7 @@ struct State {
     document: Option<Arc<()>>,
     pending: bool,
     reader_ready: bool,
+    published_only: bool,
     roots: Vec<(Root, Value)>,
     // Full private profile behind the last receipt, never the WebView summary.
     expected: Option<Receipt>,
@@ -236,9 +237,16 @@ impl Session {
             document: allowed.then(|| Arc::new(())),
             pending: false,
             reader_ready: false,
+            published_only: false,
             roots: Vec::new(),
             expected: None,
         }))
+    }
+
+    // Set by the native launcher before the first document loads. Losing the
+    // store or reloading the page cannot turn its summary back into a draft.
+    pub fn require_publication(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).published_only = true;
     }
 
     pub fn reset(&self) {
@@ -339,8 +347,27 @@ impl Pending {
     }
 
     fn saved(&self, dir: &Path) -> Reply<Value> {
-        if let Some(receipt) = &mut self.current()?.expected { receipt.picks.clear(); }
+        let published_only = {
+            let mut state = self.current()?;
+            if let Some(receipt) = &mut state.expected { receipt.picks.clear(); }
+            if state.published_only { state.expected = None; }
+            state.published_only
+        };
         let loaded = record::load(dir)?;
+        if published_only {
+            #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+            {
+                let Some(profile) = loaded.as_ref() else { return Ok(Value::Null) };
+                bootstrap::verify_published_selection(profile)?;
+                // The selection lock did not span the store checks. Compare
+                // the full private record again before returning its summary.
+                if record::load(dir)? != loaded { return Err("STALE"); }
+                drop(self.current()?);
+                return summary(profile);
+            }
+            #[cfg(not(all(installed_bootstrap, any(target_os = "macos", windows))))]
+            return Err("FORBIDDEN");
+        }
         let receipt = loaded.as_ref().map(summary).transpose()?.unwrap_or(Value::Null);
         let mut state = self.current()?;
         // A draft can only be cancelled against an empty profile slot. Do

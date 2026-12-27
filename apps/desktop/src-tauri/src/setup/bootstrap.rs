@@ -12,6 +12,18 @@ pub(super) use unix::installed_build_available;
 #[cfg(all(installed_bootstrap, windows))]
 pub(super) use windows::{installed_build_available, verify_edit_assets};
 
+// The read-only summary is bound to the syntax publication. Restoring it
+// must never reopen a checkout, issue a reader grant or try another mode.
+#[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+pub(super) fn verify_published_selection(expected: &Value) -> Result<(), &'static str> {
+    let id = workspace(expected, None).map_err(|_| "STALE")?;
+    #[cfg(target_os = "macos")]
+    let result = unix::verify_published_selection(expected, &id);
+    #[cfg(windows)]
+    let result = windows::verify_published_selection(expected, &id);
+    result.map_err(|_| "STALE")
+}
+
 #[cfg(any(installed_bootstrap, all(windows, target_arch = "x86_64")))]
 fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'static str> {
     use sha2::{Digest, Sha256};
