@@ -754,3 +754,14 @@
 - 25.02、25.03　9a74004 [Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282751) 在 Ubuntu 24.04 通过生产资源、独立断网 WebView、正式窗口与离线 CLI 检查，未生成安装器。
 - 25.05　[macOS Intel](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282195) 已完成 release 编译，lipo 将文件路径视为架构名。调整为文件在前。ARM 未取得运行器。
 - 25.03　[读取器](https://github.com/ousc/TriAI/actions/runs/52084851510) 双架构 macOS 未发 READY，Windows 配对成功但受限启动失败。保留全部隔离条件。新增诊断退出阶段，Windows 工作目录改为系统目录。服务器 win143、mac143 分别通过 Windows x64 与 Apple ARM 目标类型检查，尚待原生重验。
+
+### 2026-12-27 · Linux 原生结果与 Windows 目录打开
+
+- 04.04　[Ubuntu 24.04 原生任务](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434115) 通过 ABI、3 项事务、2 项取消、2 项原生库与 2 项提交崩溃检查，均无忽略或过滤。显式中断 27 次，对端探测 27 次，超时时对端探测 46 次。后台与独立读取器检查通过。
+- 25.06　[Windows 诊断](https://github.com/ousc/TriAI/actions/runs/52084851464/job/161049891527) 定位两处正常读取均在打开目录时出现 STATUS_INVALID_PARAMETER。按 [Microsoft 目录选项约束](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwcreatefile) 调整组合，保留禁止召回、重解析点拒绝、父句柄固定与双重目录属性检查。[1452a32 Windows 桌面](https://github.com/ousc/TriAI/actions/runs/52086033703) 待核。
+- 25.03、25.05　1452a32 启动[读取器](https://github.com/ousc/TriAI/actions/runs/52086033741)、[原生矩阵](https://github.com/ousc/TriAI/actions/runs/52086033719)和 [Mac 桌面](https://github.com/ousc/TriAI/actions/runs/52086033787)。Mac 架构检查顺序已修正。
+
+### 2026-12-27 · 随包依赖与受限进程
+
+- 25.04　licenses145 离线核对 937 个归档，0 个读取或摘要错误。libappindicator-sys 与 libappindicator 0.9.0 来自同一份桌面锁、同一干净提交 eafd1e3682a1247f595410266091e9684021cb6f。核对两个归档摘要和各自子目录后，在 cargo.json 关联父包 MIT 与 Apache 许可。仍保留 missing_root_license，未授予分发权限。剩余 15 个包未关联补件。
+- 25.03　[1452a32 Windows 读取器](https://github.com/ousc/TriAI/actions/runs/52086033741/job/161053591894) 通过独立编译和配对，在创建挂起进程阶段返回 Win32 错误 2。win145 增加仅诊断构建可见的固定阶段名称与错误码，通过服务器 Windows x64 目标类型检查，未放宽隔离条件。
