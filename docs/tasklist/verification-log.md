@@ -831,3 +831,8 @@
 - 25.02　pack156 在 Ubuntu 24.04 断网普通用户环境复现旧安装器受 umask 0002 影响，lib 与 share 中间目录为 0775。逐层创建和复查后，pack156b 中文路径安装所有目录均为 0700。隔离环境缺 cmp，finish156 从外层只读比较桌面程序与原件相同，在原用户环境卸载成功。服务器私用安装文件 private156/triAI.pyz 的 SHA-256 为 8957ff5ca93dcd2cc3ec25b28ed8491c3f7002bee869621da7d25f9885b98393。
 - 25.03　[9d677d8 Windows](https://github.com/ousc/TriAI/actions/runs/52092338893/job/161073860753) 对照进程通过应用容器及空能力检查，查询 TokenIsLessPrivilegedAppContainer 返回错误 87、长度 0。保留拒绝，未恢复线程，临时配置已清理。基准启动仍报错 2。[Linux 生产窗口与 CLI](https://github.com/ousc/TriAI/actions/runs/52091292633/job/161070481885) 已通过。
 - 25.06　web156 使用 NSIS 编译实际 WebView2 版本检查及中英页面，未在 Windows 执行安装。版本校验排除非数字、缺段、超界与全零值，机器级无效则检查用户级记录。PE 封装检查补入语法工具。
+
+### 2026-12-27 · macOS 隔离启动
+
+- 25.03　[1bf7ccf · Intel Mac](https://github.com/ousc/TriAI/actions/runs/52091743521/job/161071952267) 读取器进入隔离状态，固定程序执行被拒，发送 READY 后收到 EOF，退出码 65。未发送快照，未授权发布。
+- 4f1c297 将 macOS 读取器限制为空输入握手，直接启动也拒绝查询。Windows 仅在挂起的诊断进程上观察访问结果，令牌检查失败仍终止。服务器通过 Intel Mac 和 Windows 交叉类型检查，原生运行另计。
