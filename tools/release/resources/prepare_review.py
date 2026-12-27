@@ -206,6 +206,24 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
         files["upstream/" + name] = raw
     report["summary"]["upstream_review"] = matched
     link_appindicator_notices(report)
+    # The lbug archive is marked dirty. Keep the two independently collected
+    # license texts discoverable without treating either as a clean VCS match.
+    archive = unpack(files["archive-notices.json"])["lbug"]
+    upstream = unpack(files["upstream.json"])
+    for row in report["packages"]:
+        if (row["name"] == "lbug" and not row["errors"]
+                and row["checksum"] == archive["archive_sha256"]
+                and row["version"] == upstream["lbug"]["version"]
+                and row.get("repository") == upstream["lbug"]["repository"]
+                and archive["commit"] == upstream["lbug"]["commit"]
+                and archive["embedded_version"] == upstream["ladybug"]["version"]
+                and "missing_root_license" in row["gaps"]):
+            row["bundled_review"] = {
+                "status": "pending", "dirty": archive["dirty"],
+                "sources": {name: upstream[name] for name in ("lbug", "ladybug")},
+            }
+    for field in ("archive_review", "bundled_review"):
+        report["summary"][field] = sum(field in row for row in report["packages"])
     report["summary"]["parent_archive_review"] = sum(
         "parent_archive_review" in row for row in report["packages"])
     files["cargo.json"] = encode(report)

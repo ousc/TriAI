@@ -22,6 +22,7 @@ MAX_CRATE_TEXT = 32 * 1024 * 1024
 # Only the leading declaration goes into the notice bundle. Each range is
 # bound to an inspected archive, including its exact line endings.
 SOURCE_HEADERS = {
+    ("cesu8", "1.1.0", "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"): 8,
     ("datafusion-physical-expr-adapter", "50.3.0", "815acced725d30601b397e39958e0e55630e0a10d66ef7769c14ae6597298bb0"): 16,
     ("datafusion-pruning", "50.3.0", "cd1e59e2ca14fe3c30f141600b10ad8815e2856caa59ebbd0e3e07cd3d127a65"): 16,
     ("unic-char-property", "0.9.0", "a8c57a407d9b6fa02b4795eb81c5b6652060a15a7903ea981f3d723e6c0be221"): 9,
