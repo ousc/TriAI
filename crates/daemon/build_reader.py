@@ -12,6 +12,11 @@ executes that candidate, checks sandboxing, or enables runtime distribution.
 
 macOS readiness diagnostic (not a release or confinement gate):
 python3 crates/daemon/build_reader.py --probe-macos TARGET --stage-dir NEW_DIRECTORY
+
+macOS request-protocol candidate from a clean native checkout:
+python3 crates/daemon/build_reader.py --protocol-macos TARGET --stage-dir NEW_DIRECTORY
+Uses a private temporary Cargo target unless a new --target-dir is specified.
+This release-profile build never signs, launches or authorizes the reader.
 """
 import argparse
 import json
@@ -28,6 +33,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "triai-reader"
+MAC_PROTOCOL = "request-v1"
 LOADER = "/lib64/ld-linux-x86-64.so.2"
 STATIC_HOSTS = {
     "aarch64-apple-darwin": ("Darwin", "arm64"),
@@ -36,10 +42,16 @@ STATIC_HOSTS = {
 }
 
 
-def build(target, debug, triple=None, *, probe=False):
+def build(target, debug, triple=None, *, probe=False, protocol=False):
     env = os.environ.copy()
     env.pop("LD_RUN_PATH", None)
     env.pop("TRIAI_READER_PROBE", None)
+    env.pop("TRIAI_MAC_READER_PROTOCOL", None)
+    if protocol:
+        if probe or debug or triple not in STATIC_HOSTS or STATIC_HOSTS[triple][0] != "Darwin":
+            raise ValueError("expected a dedicated macOS release candidate")
+        env["TRIAI_MAC_READER_PROTOCOL"] = MAC_PROTOCOL
+        env["MACOSX_DEPLOYMENT_TARGET"] = "14.0"
     if probe:
         env["TRIAI_READER_PROBE"] = "1"
     cmd = ["cargo", "build", "--locked", "--no-default-features", "-p", "triai-daemon",
@@ -210,7 +222,28 @@ def _mac_handshake(path, *, nonempty):
                 child.kill()
 
 
-def compile_candidate(target, stage, debug, triple, probe_macos=False):
+def protocol_commit():
+    from verify_artifacts import check_commit
+
+    # Derive the identity from the worktree, not from the calling shell.
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+
+    def git(*args):
+        return subprocess.check_output(
+            ["/usr/bin/git", "--no-optional-locks", *args], cwd=ROOT, env=env,
+            stdin=subprocess.DEVNULL, timeout=60,
+        )
+
+    if Path(os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n"))).resolve() != ROOT:
+        raise ValueError("expected the reader repository root")
+    commit = git("rev-parse", "--verify", "HEAD").strip().decode("ascii")
+    check_commit(commit)
+    if git("status", "--porcelain=v1", "--untracked-files=all"):
+        raise ValueError("request-protocol reader requires a clean checkout")
+    return commit
+
+
+def compile_candidate(target, stage, debug, triple, probe_macos=False, protocol_macos=False):
     system, machine = STATIC_HOSTS[triple]
     if (platform.system(), platform.machine().lower()) != (system, machine):
         raise SystemExit("reader inspection requires a matching native CI host")
@@ -223,7 +256,19 @@ def compile_candidate(target, stage, debug, triple, probe_macos=False):
     from stage_bundle import binary as check_header
     from verify_artifacts import digest
 
-    source = build(target, debug, triple, probe=probe_macos)
+    if protocol_macos:
+        if system != "Darwin" or debug or probe_macos:
+            raise SystemExit("request-protocol mode requires a macOS release build")
+        commit = protocol_commit()
+        lock = digest(ROOT / "Cargo.lock")
+        # Exclusive creation prevents reusing either a previous probe or a
+        # release artifact from a different protocol build.
+        target.mkdir(mode=0o700, parents=True, exist_ok=False)
+    source = build(target, debug, triple, probe=probe_macos, protocol=protocol_macos)
+    if protocol_macos:
+        built_checksum = digest(source)
+        if protocol_commit() != commit or digest(ROOT / "Cargo.lock") != lock:
+            raise ValueError("request-protocol build inputs changed")
     name = NAME + "-" + triple + (".exe" if system == "Windows" else "")
     stage.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=stage.parent) as tmp:
@@ -241,6 +286,11 @@ def compile_candidate(target, stage, debug, triple, probe_macos=False):
         record = dict(schema="triai-reader-inspection/1", static_only=True, isolation_checked=False,
                       target=triple, profile="debug" if debug else "release", file=name,
                       sha256=checksum, cargo_lock=digest(ROOT / "Cargo.lock"), direct_imports=dependencies)
+        if protocol_macos:
+            if checksum != built_checksum or record["cargo_lock"] != lock:
+                raise ValueError("request-protocol build inputs changed")
+            record.update(schema="triai-macos-reader-candidate/1", protocol=MAC_PROTOCOL,
+                          commit=commit, protocol_checked=False, release_authorized=False)
         (directory / "reader.json").write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8")
         if probe_macos:
             probe = mac_readiness(copy, triple, checksum)
@@ -255,17 +305,33 @@ def compile_candidate(target, stage, debug, triple, probe_macos=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--stage-dir", type=Path, required=True)
-    parser.add_argument("--target-dir", type=Path, default=ROOT / "target" / "reader-only")
+    parser.add_argument("--target-dir", type=Path)
     parser.add_argument("--debug", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compile-only", choices=STATIC_HOSTS,
                       help="native macOS/Windows build and static inspection only")
     mode.add_argument("--probe-macos", choices=[t for t, (os_name, _) in STATIC_HOSTS.items() if os_name == "Darwin"],
                       help="check native macOS reader readiness and refusal on EOF and one byte")
+    mode.add_argument("--protocol-macos", choices=[t for t, (os_name, _) in STATIC_HOSTS.items() if os_name == "Darwin"],
+                      help="build a request-v1 release candidate for static inspection only")
     args = parser.parse_args()
-    target, stage = args.target_dir.resolve(), args.stage_dir.resolve()
+    stage = args.stage_dir.resolve()
+    if args.protocol_macos:
+        if args.debug or args.stage_dir.is_symlink():
+            parser.error("--protocol-macos requires release mode and a new non-symlink stage")
+        if args.target_dir is None:
+            with tempfile.TemporaryDirectory(prefix="triai-reader-") as tmp:
+                target = Path(tmp).resolve() / "build"
+                return compile_candidate(target, stage, False, args.protocol_macos, protocol_macos=True)
+        if args.target_dir.exists() or args.target_dir.is_symlink():
+            parser.error("--protocol-macos requires a new Cargo target directory")
+        target = args.target_dir.resolve()
+        if stage.is_relative_to(target):
+            parser.error("use a staging directory outside the reader build tree")
+        return compile_candidate(target, stage, False, args.protocol_macos, protocol_macos=True)
+    target = (args.target_dir or ROOT / "target" / "reader-only").resolve()
     if stage.is_relative_to(target):
         raise SystemExit("use a staging directory outside the reader build tree")
     if args.compile_only or args.probe_macos:

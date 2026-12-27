@@ -140,7 +140,8 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          python3 -B crates/daemon/build_reader.py --compile-only "$TARGET" --stage-dir "$RUNNER_TEMP/reader-check"
+          python3 -B crates/daemon/build_reader.py --protocol-macos "$TARGET" --stage-dir "$RUNNER_TEMP/reader-check"
+          cat "$RUNNER_TEMP/reader-check/reader.json"
       - name: Check Windows reader architecture and imports without running it
         if: runner.os == 'Windows'
         shell: bash

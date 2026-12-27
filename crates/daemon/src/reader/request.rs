@@ -1,4 +1,4 @@
-//! Encode one snapshot before handing its bytes to a verified reader.
+//! Bounded encoding for a reader request or reply.
 use super::MAX_TRANSFER;
 use crate::protocol::Error;
 use std::io::{self, Write};
@@ -26,6 +26,10 @@ impl Write for Request<'_> {
             }
             self.next_check = self.bytes.len() + bytes.len() + BLOCK;
         }
+        if self.bytes.try_reserve(bytes.len()).is_err() {
+            self.failure = Some(Error::Internal);
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -37,7 +41,7 @@ impl Write for Request<'_> {
 
 // The caller checks authorization before encoding and again before transfer.
 pub(super) fn encode(
-    input: &super::Input,
+    input: &impl serde::Serialize,
     check: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<u8>, Error> {
     let mut request = Request {
