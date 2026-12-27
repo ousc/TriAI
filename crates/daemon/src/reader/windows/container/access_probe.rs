@@ -161,8 +161,7 @@ fn allows(token: &OwnedHandle, user: &str, package: &str) -> Observation<bool> {
 
 pub(super) fn observe(process: HANDLE, expected: &super::Container) {
     if option_env!("TRIAI_READER_PROBE") != Some("1")
-        || !option_env!("TRIAI_WINDOWS_PROBE_ID").is_some_and(|id|
-            id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+        || option_env!("TRIAI_WINDOWS_ENV_PROBE") != Some("1")
     {
         return;
     }
