@@ -220,8 +220,7 @@ impl<'a> Job<'a> {
                 self.lease.revision(grant).map(|_| ()).map_err(map_store)
             };
             let data = request::encode(&self.input, &authorized)?;
-            let child = macos::authenticated_reader(installed_worker, &authorized)?;
-            macos::transfer::exchange(child, &data, authorized)?
+            macos::authenticated_reader(installed_worker, authorized)?.exchange(&data)?
         };
         #[cfg(not(target_os = "macos"))]
         let bytes = self.exchange_stdio(installed_worker, grant, &check)?;
@@ -361,11 +360,13 @@ fn evaluate(input: Input) -> Result<Reply, Error> {
 /// other than the stdin/stdout pipes. The worker closes every other fd and
 /// permanently restricts the process before reading the first byte.
 pub unsafe fn worker() -> Result<(), Error> {
-    isolate()?;
     #[cfg(target_os = "macos")]
     return macos::worker();
     #[cfg(not(target_os = "macos"))]
-    stream_worker()
+    {
+        isolate()?;
+        stream_worker()
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -396,29 +397,14 @@ use windows::isolate;
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-use macos::isolate;
 
 /// Check the installed signed pair without opening a store or sending any
 /// request. The reader reports BadFrame on EOF after its isolation handshake.
 #[cfg(all(target_os = "macos", feature = "native"))]
 pub fn verify_installed_pair() -> Result<(), Error> {
-    use std::time::{Duration, Instant};
     let reader = std::env::current_exe().map_err(|_| Error::Forbidden)?
         .with_file_name("triai-reader");
-    let mut child = macos::authenticated_reader(&reader, || Ok(()))?;
-    drop(child.stdin.take().ok_or(Error::Internal)?);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().map_err(|_| Error::Internal)? {
-            if status.code() == Some(65) {
-                return macos::transfer::verify_empty_eof(&mut child);
-            }
-            return Err(Error::Forbidden);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Err(Error::Forbidden)
+    macos::authenticated_reader(&reader, || Ok(()))?.verify_eof()
 }
 
 #[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))))]

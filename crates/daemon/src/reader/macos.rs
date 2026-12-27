@@ -5,17 +5,71 @@ mod frame;
 #[cfg(feature = "native")]
 mod identity;
 #[cfg(feature = "native")]
-pub(super) mod spawn;
+mod spawn;
 #[cfg(feature = "native")]
-pub(super) mod transfer;
+mod transfer;
+
+// Only the post-READY identity checks below can produce this handle.
+// An EOF probe consumes it just like a request. Neither path can get
+// the underlying pipes or substitute another process from the caller.
+#[cfg(feature = "native")]
+pub(super) struct Authenticated<'a, F> {
+    child: spawn::Running,
+    image: std::fs::File,
+    original: std::fs::Metadata,
+    path: &'a std::path::Path,
+    check: F,
+}
+
+#[cfg(feature = "native")]
+fn unchanged(file: &std::fs::File, meta: &std::fs::Metadata, path: &std::path::Path) -> Result<(), Error> {
+    use std::os::unix::fs::MetadataExt;
+    let stamp = |m: &std::fs::Metadata| {
+        (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec(), m.mode(), m.nlink())
+    };
+    if stamp(&file.metadata().map_err(|_| DENY)?) != stamp(meta)
+        || stamp(&path.symlink_metadata().map_err(|_| DENY)?) != stamp(meta)
+        || path.canonicalize().map_err(|_| DENY)?.as_os_str() != path.as_os_str()
+    {
+        return Err(DENY);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native")]
+impl<F: Fn() -> Result<(), Error>> Authenticated<'_, F> {
+    pub(super) fn exchange(self, data: &[u8]) -> Result<Vec<u8>, Error> {
+        let Self { child, image, original, path, check } = self;
+        transfer::exchange(child, data, || {
+            check()?;
+            unchanged(&image, &original, path)
+        })
+    }
+
+    pub(super) fn verify_eof(mut self) -> Result<(), Error> {
+        use std::time::{Duration, Instant};
+        drop(self.child.stdin.take().ok_or(Error::Internal)?);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(status) = self.child.try_wait().map_err(|_| Error::Internal)? {
+                if status.code() != Some(65) { return Err(DENY); }
+                transfer::verify_empty_eof(&mut self.child)?;
+                unchanged(&self.image, &self.original, self.path)?;
+                return (self.check)();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Err(DENY)
+    }
+}
 
 // Only the daemon carries the signed reader identity. These values are
 // pinned before the daemon is signed, never supplied by a launch request.
 #[cfg(feature = "native")]
-pub(super) fn authenticated_reader(
+pub(super) fn authenticated_reader<F: Fn() -> Result<(), Error>>(
     path: &std::path::Path,
-    check: impl Fn() -> Result<(), Error>,
-) -> Result<spawn::Running, Error> {
+    check: F,
+) -> Result<Authenticated<'_, F>, Error> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
@@ -46,37 +100,26 @@ pub(super) fn authenticated_reader(
     {
         return Err(DENY);
     }
-    // Retain the original file until after the child announces confinement.
-    // Pin the current pathname as well as the descriptor: a replacement at
-    // the same path or an in-place update must invalidate this launch.
-    let stamp = |m: &std::fs::Metadata| {
-        (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec(), m.mode(), m.nlink())
-    };
-    let unchanged = || {
-        if stamp(&file.metadata().map_err(|_| DENY)?) != stamp(&meta)
-            || stamp(&path.symlink_metadata().map_err(|_| DENY)?) != stamp(&meta)
-            || path.canonicalize().map_err(|_| DENY)?.as_os_str() != path.as_os_str()
-        {
-            return Err(DENY);
-        }
+    let recheck = || {
+        unchanged(&file, &meta, path)?;
         check()
     };
-    unchanged()?;
+    recheck()?;
     identity::verify_file(path, team, cdhash)?;
-    unchanged()?;
+    recheck()?;
     let child = spawn::Suspended::new(path)?;
     let mut child = child.resume(|pid| {
         identity::verify_pid(pid, path, team, cdhash)?;
-        unchanged()
+        recheck()
     })?;
     super::await_reader(child.stdout.as_mut().ok_or(DENY)?, &check)?;
     identity::verify_pid(child.id(), path, team, cdhash)?;
-    unchanged()?;
+    recheck()?;
     // The reader may have timed out during the post-READY identity check.
     if child.try_wait().map_err(|_| DENY)?.is_some() {
         return Err(DENY);
     }
-    Ok(child)
+    Ok(Authenticated { child, image: file, original: meta, path, check })
 }
 use libc::{c_char, c_int};
 use std::{io, mem::{MaybeUninit, size_of, size_of_val}, ptr};
@@ -303,6 +346,7 @@ fn stage<T>(code: i32, result: Result<T, Error>) -> Result<T, Error> {
 // ordinary compile-only image. Neither a runtime variable nor this build
 // selection confers permission to query a published snapshot.
 pub(super) fn worker() -> Result<(), Error> {
+    isolate()?;
     if let Some(mode) = option_env!("TRIAI_MAC_READER_PROTOCOL") {
         if mode == "request-v1" && !cfg!(any(feature = "native", debug_assertions))
             && option_env!("TRIAI_READER_PROBE").is_none()
@@ -372,7 +416,7 @@ fn handshake_only() -> Result<(), Error> {
     }
 }
 
-pub(super) fn isolate() -> Result<(), Error> {
+fn isolate() -> Result<(), Error> {
     stage(80, task_size())?;
     stage(81, descriptors(true))?;
     let original = stage(82, pipes())?;

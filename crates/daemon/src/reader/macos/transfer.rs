@@ -36,7 +36,7 @@ fn nonblocking(pipe: &File, direction: i32) -> Result<(), Error> {
 
 /// READY has already been consumed. Once the exact child has exited, any
 /// data or a surviving writer invalidates the empty-input diagnostic.
-pub(in crate::reader) fn verify_empty_eof(child: &mut Running) -> Result<(), Error> {
+pub(super) fn verify_empty_eof(child: &mut Running) -> Result<(), Error> {
     if child.stdin.is_some()
         || child.try_wait().map_err(|_| Error::Internal)?.and_then(|s| s.code()) != Some(65)
     {
@@ -73,7 +73,7 @@ fn wait_for_progress(output: &File, input: Option<&File>) -> Result<(), Error> {
     Ok(())
 }
 
-pub(in crate::reader) fn exchange(
+pub(super) fn exchange(
     mut child: Running,
     data: &[u8],
     check: impl Fn() -> Result<(), Error>,
