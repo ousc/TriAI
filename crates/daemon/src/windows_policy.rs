@@ -12,7 +12,7 @@ use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
-            FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_NO_RECALL,
+            FILE_NON_DIRECTORY_FILE, FILE_OPEN_NO_RECALL,
             FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtOpenFile,
         },
     },
@@ -130,8 +130,11 @@ fn existing(parent: Option<&File>, name: &str, directory: bool, private: bool) -
     let mut access = SYNCHRONIZE | FILE_READ_ATTRIBUTES
         | if directory { FILE_LIST_DIRECTORY } else { FILE_READ_DATA };
     if private { access |= READ_CONTROL; }
+    // FILE_DIRECTORY_FILE rejects the no-recall/reparse flags on Windows.
+    // Keep both protections and verify directory type on the pinned handle
+    // via FileBasicInfo and FileStandardInfo before traversing any child.
     let options = FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_NO_RECALL | FILE_OPEN_REPARSE_POINT
-        | if directory { FILE_DIRECTORY_FILE } else { FILE_NON_DIRECTORY_FILE };
+        | if directory { 0 } else { FILE_NON_DIRECTORY_FILE };
     let mut raw = null_mut();
     let mut io = IO_STATUS_BLOCK::default();
     // SAFETY: the parent handle and buffers live through this synchronous

@@ -18,7 +18,7 @@ use windows_sys::{
     Wdk::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
-            FILE_DIRECTORY_FILE, FILE_ID_EXTD_DIR_INFORMATION, FILE_NON_DIRECTORY_FILE,
+            FILE_ID_EXTD_DIR_INFORMATION, FILE_NON_DIRECTORY_FILE,
             FILE_OPEN_NO_RECALL, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
             FileIdExtdDirectoryInformation, NtOpenFile, NtQueryDirectoryFile,
         },
@@ -152,8 +152,11 @@ impl Pin {
             (true, _) => FILE_LIST_DIRECTORY,
             (false, true) => FILE_READ_DATA,
         };
+        // FILE_DIRECTORY_FILE rejects the no-recall/reparse flags on Windows.
+        // Keep both protections and verify directory type on the pinned handle
+        // via FileBasicInfo and FileStandardInfo before traversing any child.
         let options = FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_NO_RECALL | FILE_OPEN_REPARSE_POINT
-            | if directory { FILE_DIRECTORY_FILE } else { FILE_NON_DIRECTORY_FILE };
+            | if directory { 0 } else { FILE_NON_DIRECTORY_FILE };
         let mut raw = null_mut();
         let mut io = IO_STATUS_BLOCK::default();
         // SAFETY: one counted, separator-free component. The directory,
