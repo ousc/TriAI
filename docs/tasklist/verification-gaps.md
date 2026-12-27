@@ -5,16 +5,16 @@
 | 缺口 | 关闭条件 | 负责任务 |
 |---|---|---|
 | 审核不变量与缓存失效 | 在同一提交运行 Lean 审核模块和 Demo，核对拒绝与发布互斥、待审项或完整性见证撤回使 R69 失效、快照间互不干扰。保留托管日志和退出码 | [02.03](02.03.md) |
-| 四目标原生事务与取消 | 1452a32 的 [Ubuntu 24.04](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591873) 与 [Intel Mac](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591652) 各通过 9 项。4f1c297 的 [Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034411) 通过 9 项，831d9b6 的 [Windows](https://github.com/ousc/TriAI/actions/runs/52094808805/job/161081796131) 通过 10 项后归档检查失败。仍需在同一提交收齐 Linux、Windows、macOS Intel 与 ARM 的库装载、事务、取消和执行数记录 | [04.04](04.04.md) |
+| 四目标原生事务与取消 | [207cea5 四平台构建](https://github.com/ousc/TriAI/actions/runs/52102469442) 的 Linux 和 [Windows](https://github.com/ousc/TriAI/actions/runs/52102469442/job/161106387459) 原生作业已通过。Windows 四组原生用例共 10 项通过，零忽略、零过滤，COFF 归档核对通过。仍待同一提交的 Intel Mac 与 Apple Silicon 原生结果 | [04.04](04.04.md) |
 | 托管检查与失败阻断 | 保存同组失败和修复后的运行链接。覆盖缺项、跳过、取消、生成物漂移、证明与审核预期错误、锁和构建错误、四目标矩阵缺跑 | [05.01](05.01.md)、[05.03](05.03.md)、[05.04](05.04.md)、[05.05](05.05.md) |
 | Windows 目录持久性 | 在 Windows 执行断电重启，核对目录恢复与发布状态。Linux 已完成提交中断和重开检查 | [07.05](07.05.md) |
 | 85 项关系三方差分 | 持久化后端和 Rust 全量结果已核对。补同提交 Lean 独立结果、85 行正反例与有序枚举对照、回归和故意漏项失败日志 | [14.02](14.02.md) |
 | 仓颉与 ArkTS 跨仓发布 | 用真实编译器各做两次发布，核对仓颉宏出处、实参与返回，ArkTS 重导出、SDK 声明变化与控制流。保存失效范围、断仓回放和全量差分 | [19.02](19.02.md)、[19.03](19.03.md) |
 | 三款客户端互通 | probe129 已用 Claude Code 模板参数启动 MCP 代理。仍需 Codex、Claude Code、Cursor 三款产品各自连接同一后台，核对八工具、翻页、取消、重连、撤权和代理退出隔离，保存版本、脱敏分帧与 CLI 对照 | [23.02](23.02.md) |
-| 随包后台与受限读取器 | [Intel Mac](https://github.com/ousc/TriAI/actions/runs/52091743521/job/161071952267) 在沙箱中执行固定系统程序被拒，隔离握手与空输入退出通过。[Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835358) 与 [Intel](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835587) 同提交通过启动及输入拒绝，签名配对与实际查询待验。[Windows 对照](https://github.com/ousc/TriAI/actions/runs/52093643146/job/161078101176) 中指定包访问通过，所有应用包组访问被拒，令牌类别 46 查询仍报错 87，未传输数据。需验证原生受限启动、Windows 多线程句柄隔离及实际数据读取，核对后台、CLI、分析器与读取器配对 | [25.03](25.03.md) |
+| 随包后台与受限读取器 | [Intel Mac](https://github.com/ousc/TriAI/actions/runs/52091743521/job/161071952267) 在沙箱中执行固定系统程序被拒，隔离握手与空输入退出通过。[Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835358) 与 [Intel](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835587) 同提交通过启动及输入拒绝，签名配对与实际查询待验。[Windows Server 2022 与 2025 对照](https://github.com/ousc/TriAI/actions/runs/52110436350) 中，两个系统查询主令牌和识别令牌的信息类 46 均返回错误 87，临时配置清理均返回 0。读取器仍未获准接收数据。需验证原生受限启动、Windows 多线程句柄隔离及实际数据读取，核对后台、CLI、分析器与读取器配对 | [25.03](25.03.md) |
 | macOS 双架构镜像 | Intel 与 Apple Silicon 宿主已通过编译与架构检查。Intel 已完成临时宿主 DMG 只读回检。Apple Silicon 待执行。两个架构均须核验带完整后台和资源的正式镜像 | [25.05](25.05.md) |
 | Windows x64 安装 | 分支读取回归已通过。仍需核准运行库，离线安装并验证已安装的桌面与受限服务协同读取 | [25.06](25.06.md) |
-| 随包资源与许可 | 按最终锁文件和制品清点原文、补件与审批。licenses160 尚有 htmlescape 和 random_word 未关联补件，85 个缺根许可项均保留。另核实前端内嵌的 `@tybys/wasm-util` | [25.04](25.04.md) |
+| 随包资源与许可 | licenses183 已收录 Intel Mac OpenSSL 候选和 random_word 英文词表声明，85 个缺根许可项均保留。核实 htmlescape、random_word 本身的许可、内嵌的 `@tybys/wasm-util` 与各目标实际链接和分发清单 | [25.04](25.04.md) |
 | 干净系统离线安装 | 在四目标最低系统记录复位基线，逐件核验五种正式安装包的安装、重装、仓库管理与重开。桌面、CLI、MCP 应读到同一发布，移走后台应明确报错 | [25.02](25.02.md)、[25.10](25.10.md) |
 | 隔离签署与平台信任 | 核实审批、输入制品和拒绝日志。实签并离线核验两套 macOS 应用与公证记录，检查 Windows 安装器及内部文件签名和时间戳 | [27.03](27.03.md)、[27.04](27.04.md)、[27.06](27.06.md) |
 | 发布与回退演练 | 在隔离环境验证受保护标签、未公开资产回读、拒绝覆盖及停止分发与恢复数据。真实公开另需授权 | [28.01](28.01.md)、[28.05](28.05.md)、[28.06](28.06.md) |

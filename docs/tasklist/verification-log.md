@@ -995,3 +995,11 @@
 - 25.06　w182 和 desktop182 分别检查程序和桌面宿主的 Windows x64 目标类型，退出状态只传递固定分类，不转发子进程诊断内容。未执行安装后首建。
 - 25.04　服务器核对解析器依赖锁与两个语法来源，工作流语法和离线策略通过。[原生语法构建](https://github.com/ousc/TriAI/actions/runs/52110703939) 只生成审核输入，分发审批仍独立。
 - 25.03　win182 已检查受限读取诊断程序的 Rust 类型。[系统版本对照](https://github.com/ousc/TriAI/actions/runs/52110436350) 仅在主令牌检查失败的挂起进程上附加识别令牌观测，保留原始拒绝结果。
+
+### 2026-12-27 · Windows 受限启动与 Intel Mac 资源
+
+进展　两代 Windows 的主令牌和识别令牌检查均未通过，读取器仍拒绝接收快照。Intel Mac 静态库与英文词表的许可材料已纳入审核。
+
+- 25.03　[Server 2022](https://github.com/ousc/TriAI/actions/runs/52110436350/job/161131991259) 与 [Server 2025](https://github.com/ousc/TriAI/actions/runs/52110436350/job/161131991141) 无配置启动均报错 2。相同身份下临时注册后，包身份匹配、能力列表为空，按指定包授权通过，所有应用包组被拒。主令牌和识别令牌的类别 46 查询均返回 87、长度 0。两台清理均返回 0，未恢复进程。
+- 25.04　ar183 在服务器读取 Intel Mac OpenSSL 3.6.1 原件。llvm-lipo 15 处理静态库时崩溃，改按归档成员逐个解析 Mach-O 头，libcrypto.a 的 1034 项和 libssl.a 的 94 项均为 x86_64 可重定位对象。尚需对照实际托管构建输入。
+- 25.04　licenses183 核验 937 份归档，0 项读取错误，85 份缺根许可。汇编已包含 OpenSSL 许可及 [ENABLE 词表声明](https://github.com/MitchellRhysHall/random_word/blob/0a981a4bcba1bdb91d93454817421aff64f68cbf/src/license/en.txt)，压缩词表与原提交 Git 对象一致。词表与 random_word 自身分开审核。
