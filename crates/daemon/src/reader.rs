@@ -348,8 +348,8 @@ pub unsafe fn worker() -> Result<(), Error> {
     isolate()?;
     #[cfg(target_os = "macos")]
     {
-        let mut out = std::io::stdout().lock();
-        out.write_all(READY).and_then(|_| out.flush()).map_err(|_| Error::Internal)?;
+        macos::handshake_only()?;
+        require_verified_reader()?;
     }
     let mut bytes = Vec::new();
     std::io::stdin()
@@ -357,10 +357,6 @@ pub unsafe fn worker() -> Result<(), Error> {
         .take(MAX_TRANSFER + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::BadFrame)?;
-    #[cfg(target_os = "macos")]
-    if bytes.is_empty() {
-        return Err(Error::BadFrame);
-    }
     if bytes.len() as u64 > MAX_TRANSFER {
         return Err(Error::BadFrame);
     }

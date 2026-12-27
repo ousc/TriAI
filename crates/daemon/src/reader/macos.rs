@@ -248,10 +248,9 @@ fn confine() -> Result<(), Error> {
         (c"process-exec", 108, 116),
         (c"process-fork", 109, 117),
     ] {
-        // Probe the actual syscall in the empty-input CI worker only. A
+        // Probe the actual syscall in the handshake-only worker. A
         // successful exec replaces this process and cannot produce READY.
-        // The production worker retains the unfiltered policy check.
-        if operation == c"process-exec" && option_env!("TRIAI_READER_PROBE") == Some("1") {
+        if operation == c"process-exec" {
             let program = c"/usr/bin/true";
             let args = [program.as_ptr(), ptr::null()];
             let environment = [ptr::null()];
@@ -291,6 +290,29 @@ fn stage<T>(code: i32, result: Result<T, Error>) -> Result<T, Error> {
         std::process::exit(code);
     }
     result
+}
+
+// Only the installation handshake is enabled. Even a directly launched
+// worker must refuse a payload before allocating or decoding a request.
+pub(super) fn handshake_only() -> Result<(), Error> {
+    use io::Write;
+    let mut out = io::stdout().lock();
+    out.write_all(super::READY).and_then(|_| out.flush()).map_err(|_| Error::Internal)?;
+    drop(out);
+    let mut pipe = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    // SAFETY: a single live pollfd, stdin already checked by isolate().
+    if unsafe { libc::poll(&mut pipe, 1, 5000) } != 1
+        || pipe.revents & (libc::POLLERR | libc::POLLNVAL) != 0
+        || pipe.revents & (libc::POLLIN | libc::POLLHUP) == 0
+    {
+        return Err(DENY);
+    }
+    let mut byte = 0u8;
+    // SAFETY: at most one byte into a live buffer, solely to distinguish EOF.
+    match unsafe { libc::read(0, (&raw mut byte).cast(), 1) } {
+        0 => Err(Error::BadFrame),
+        _ => Err(DENY),
+    }
 }
 
 pub(super) fn isolate() -> Result<(), Error> {
