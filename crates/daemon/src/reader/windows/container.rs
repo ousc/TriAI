@@ -97,6 +97,9 @@ impl Container {
 }
 
 pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Result<()> {
+    // Report only fixed information class numbers, lengths and OS status
+    // in the diagnostic host. Never print the token, SID or capabilities.
+    let diagnostic = expected.is_some() && option_env!("TRIAI_READER_PROBE") == Some("1");
     let mut raw = null_mut();
     // SAFETY: the host owns the process or the worker uses its own pseudo-handle.
     if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
@@ -112,18 +115,32 @@ pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Resul
         if unsafe {
             GetTokenInformation(token.as_raw_handle(), class, words.as_mut_ptr().cast(),
                                 size_of::<[usize; 128]>() as u32, &mut written)
-        } == 0 || written < 4 {
+        } == 0 {
+            let error = Error::last_os_error();
+            if diagnostic {
+                eprintln!("Windows reader: token class={class} query failed win32={:?} length={written}",
+                          error.raw_os_error());
+            }
+            return Err(error);
+        }
+        if written < 4 || written as usize > size_of::<[usize; 128]>() {
+            if diagnostic {
+                eprintln!("Windows reader: token class={class} invalid length={written}");
+            }
             return Err(denied());
         }
         Ok(written as usize)
     };
-    for class in [TokenIsAppContainer, TokenIsLessPrivilegedAppContainer, TokenCapabilities] {
+    for class in [TokenIsAppContainer, TokenCapabilities, TokenIsLessPrivilegedAppContainer] {
         let len = query(class, &mut words)?;
         // In TOKEN_GROUPS the first DWORD is GroupCount.
         let value = words[0] as u32;
         if (class == TokenCapabilities && value != 0)
             || (class != TokenCapabilities && (len != 4 || value != 1))
         {
+            if diagnostic {
+                eprintln!("Windows reader: token class={class} policy mismatch length={len}");
+            }
             return Err(denied());
         }
     }
@@ -135,6 +152,7 @@ pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Resul
         // and the expected SID both remain live for the comparison.
         let sid = unsafe { (*words.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer };
         if sid.is_null() || unsafe { EqualSid(sid, expected.capabilities.AppContainerSid) } == 0 {
+            if diagnostic { eprintln!("Windows reader: container identity mismatch"); }
             return Err(denied());
         }
     }
