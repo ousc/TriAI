@@ -34,8 +34,9 @@ fn local(url: &tauri::Url) -> bool {
 fn first_launch(packaged: bool, bound: bool, configured: impl Fn(&str) -> bool) -> bool {
     // Even an empty, invalid or partially configured launch must never fall
     // back to the folder picker after a reader or management failure.
-    packaged && !bound && !["TRIAI_STORE", "TRIAI_WORKSPACE", "TRIAI_REPOSITORY_SYNC_FD"]
-        .into_iter().any(configured)
+    packaged && !bound && !service::unsupported_grant(&configured)
+        && !["TRIAI_STORE", "TRIAI_WORKSPACE", "TRIAI_REPOSITORY_SYNC_FD"]
+            .into_iter().any(configured)
 }
 
 fn setup_capability(build_enabled: bool, open_enabled: bool) -> Option<String> {
@@ -70,9 +71,7 @@ fn main() {
         // Windows can persist a selection. Index creation and store access
         // require independent native capabilities below.
         cfg!(all(any(unix, all(windows, target_arch = "x86_64")),
-            feature = "custom-protocol", not(feature = "offline-smoke")))
-            && (!cfg!(windows) || !["TRIAI_INITIAL_HOST", "TRIAI_POSITION_GRANT", "TRIAI_OWNER_PID"]
-                .into_iter().any(|key| std::env::var_os(key).is_some())),
+            feature = "custom-protocol", not(feature = "offline-smoke"))),
         bridge.grant().is_some(), |key| std::env::var_os(key).is_some(),
     );
     let session = std::sync::Arc::new(setup::Session::new(setup_allowed));
