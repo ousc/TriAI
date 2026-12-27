@@ -85,6 +85,11 @@ jobs:
                       selected = mac
                   elif changed == {b"windows"}:
                       selected = win
+                  # Compare the same suspended-token diagnostic across OS
+                  # generations only when its implementation actually changes.
+                  probe = b"crates/daemon/src/reader/windows/container/access_probe.rs"
+                  if probe in diff.stdout[:-1].split(b"\0"):
+                      selected.append({"os": "windows-2025", "target": "x86_64-pc-windows-msvc"})
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print("include=" + json.dumps(selected), file=output)
 
@@ -115,6 +120,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          Write-Host "Windows build $([Environment]::OSVersion.Version.Build)"
           $stage = Join-Path $env:RUNNER_TEMP 'reader-startup'
           python -B tools/release/windows_candidate.py --probe-startup --output $stage
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
