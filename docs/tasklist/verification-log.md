@@ -914,3 +914,8 @@
 
 - 25.03　831d9b6 [Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835358) 与 [Intel](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835587) 均报告 isolation_ready。空输入退出 65，非空单字节退出 77。诊断未传入真实快照。mac171 调整安装配对等待时间以容纳握手后的签名核对，并检查子进程仍存活。服务器双架构库及读取器共四次类型检查通过，签名实测待完成。
 - 04.04　[164d455 Windows](https://github.com/ousc/TriAI/actions/runs/52097244522/job/161089655724) 切换静态 OpenSSL 后四组 10 项仍通过，旧归档检查报同一 COFF 格式错误。该提交早于 207cea5 的解析调整。
+
+### 2026-12-27 · Mac 读取器候选构建
+
+- 25.03　6ab1475 在 [原生构建](https://github.com/ousc/TriAI/actions/runs/52103357375) 中独立构建 request-v1 读取器，绑定提交、目标、锁和制品摘要。输入和响应各限制为 64 MiB，整次交换共用 30 秒期限。诊断构建保持原有空输入与非空输入拒绝行为。平台准入仍在解码和求值前拒绝，宿主未开放快照传入。
+- 服务器 mac172b 对两种 Darwin 架构的后台库与独立读取器完成 Rust 类型检查，win172 对 Windows 诊断程序完成类型检查。工作流权限与语法检查通过。签名配对、实际数据传输和查询均未验收。
