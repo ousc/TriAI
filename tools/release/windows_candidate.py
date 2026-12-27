@@ -75,6 +75,39 @@ def _diagnostic(root: Path, pin: str, *, hosted=False) -> str:
     return checksum
 
 
+def _host_folder_control(output: Path, daemon: str, pin: str) -> None:
+    """Rerun only the diagnostic host with the standard hosted account folders."""
+    # Construct every value from the allowlist. Do not copy arbitrary runner
+    # environment variables or pass a DOS short-name alias for the temp folder.
+    system = Path(r"C:\Windows")
+    user = Path(r"C:\Users\runneradmin")
+    local = user / "AppData" / "Local"
+    folders = {"SystemRoot": system, "PATH": system / "System32",
+               "USERPROFILE": user, "LOCALAPPDATA": local,
+               "APPDATA": user / "AppData" / "Roaming",
+               "TEMP": local / "Temp", "TMP": local / "Temp"}
+    for key in ("SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA"):
+        require(Path(os.environ[key]) == folders[key], "unexpected hosted account layout")
+    for folder in set(folders.values()):
+        for part in (*reversed(folder.parents), folder):
+            snapshot(part, folder=True)
+
+    pair = output / "pair"
+    host, reader = pair / "triai-daemon.exe", pair / "triai-reader.exe"
+    names = {host.name, reader.name}
+    before = _stage_snapshot(pair, names)
+    require(digest(host) == daemon and digest(reader) == pin
+            and _stage_snapshot(pair, names) == before, "changed control pair")
+    print("Windows reader: host folders only, fresh SID, no profile, empty input", flush=True)
+    result = subprocess.run([host, "--verify-reader-startup"], cwd=pair,
+                            env={key: str(path) for key, path in folders.items()},
+                            stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
+    require(_stage_snapshot(pair, names) == before and digest(host) == daemon
+            and digest(reader) == pin and _stage_snapshot(pair, names) == before,
+            "changed control pair")
+    print("Windows reader: host folder control exit", result.returncode, flush=True)
+
+
 def build(output: Path, *, probe_startup=False) -> Path:
     require(os.name == "nt" and output.is_absolute() and len(output.drive) == 2
             and ".." not in output.parts, "absolute local Windows output directory required")
@@ -90,8 +123,18 @@ def build(output: Path, *, probe_startup=False) -> Path:
     daemon = _diagnostic(output, pin, hosted=hosted)
     if hosted:
         print("Windows reader: fresh SID, no profile, fixed system folders", flush=True)
-    _windows_pair(output, TARGET, {DAEMON: {"sha256": daemon}}, pin,
-                  probe_startup=probe_startup)
+    try:
+        _windows_pair(output, TARGET, {DAEMON: {"sha256": daemon}}, pin,
+                      probe_startup=probe_startup)
+    except subprocess.CalledProcessError as error:
+        if hosted and error.cmd[-1] == "--verify-reader-startup":
+            try:
+                _host_folder_control(output, daemon, pin)
+            except Exception as control_error:
+                # Do not expose folder values or mask the original failure.
+                print("Windows reader: host folder control unavailable",
+                      type(control_error).__name__, flush=True)
+        raise
     require(digest(REPO / "Cargo.lock") == lock, "Cargo.lock changed during pairing")
     report = output / "windows-candidate.json"
     write(report, dict(schema="triai-windows-candidate/1", target=TARGET,
@@ -109,5 +152,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         print("Windows candidate diagnostic:", build(args.output, probe_startup=args.probe_startup))
+    except subprocess.CalledProcessError as error:
+        if error.cmd[-1] == "--verify-reader-startup":
+            parser.exit(1, f"Windows candidate failed: --verify-reader-startup exit {error.returncode}\n")
+        parser.exit(1, f"Windows candidate failed: {error}\n")
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Windows candidate failed: {error}\n")

@@ -15,7 +15,8 @@ on:
       # Platform confinement is compiled and exercised by verify-reader.yml.
       - '!crates/daemon/src/reader/windows*'
       - '!crates/daemon/src/reader/windows/**'
-      - '!crates/daemon/src/reader/macos*'
+      - 'tools/release/resources/inspect_ssl.py'
+      - 'tools/release/resources/static_ssl.py'
       - 'tools/ci/**'
       - '!tools/ci/*desktop*'
       - '!tools/ci/check_tasks.py'
