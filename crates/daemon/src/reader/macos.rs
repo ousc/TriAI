@@ -71,6 +71,10 @@ pub(super) fn authenticated_reader(
     super::await_reader(child.stdout.as_mut().ok_or(DENY)?, &check)?;
     identity::verify_pid(child.id(), path, team, cdhash)?;
     unchanged()?;
+    // The reader may have timed out during the post-READY identity check.
+    if child.try_wait().map_err(|_| DENY)?.is_some() {
+        return Err(DENY);
+    }
     Ok(child)
 }
 use libc::{c_char, c_int};
@@ -302,12 +306,26 @@ pub(super) fn handshake_only() -> Result<(), Error> {
     out.write_all(super::READY).and_then(|_| out.flush()).map_err(|_| Error::Internal)?;
     drop(out);
     let mut pipe = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
-    // SAFETY: a single live pollfd, stdin already checked by isolate().
-    if unsafe { libc::poll(&mut pipe, 1, 5000) } != 1
-        || pipe.revents & (libc::POLLERR | libc::POLLNVAL) != 0
-        || pipe.revents & (libc::POLLIN | libc::POLLHUP) == 0
-    {
-        return Err(DENY);
+    // The installation host rechecks the running signature and file after
+    // READY. Its outer limit is 30 s. Keep the diagnostic's shorter limit so
+    // a silent timeout cannot pass its one-byte rejection check.
+    let seconds = if option_env!("TRIAI_READER_PROBE") == Some("1") { 5 } else { 30 };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() { return Err(DENY); }
+        // SAFETY: a single live pollfd, stdin already checked by isolate().
+        let ready = unsafe { libc::poll(&mut pipe, 1, left.as_millis().max(1) as c_int) };
+        if ready < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        if ready != 1 || std::time::Instant::now() >= deadline
+            || pipe.revents & (libc::POLLERR | libc::POLLNVAL) != 0
+            || pipe.revents & (libc::POLLIN | libc::POLLHUP) == 0
+        {
+            return Err(DENY);
+        }
+        break;
     }
     let mut byte = 0u8;
     // SAFETY: at most one byte into a live buffer, solely to distinguish EOF.
