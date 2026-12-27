@@ -56,6 +56,12 @@ def verify_zip(path, artifact, build):
 
 
 def audit(root, policy, actions_policy, now):
+    # Signing callers always require the full protected-job receipt.
+    _verify_archives(root, policy, actions_policy, now, isolation.audit)
+
+
+def _verify_archives(root, policy, actions_policy, now, verify_policy):
+    """Common offline evidence checks. The caller establishes the policy type."""
     pins = isolation.external(root, actions_policy)
     isolation.fields(pins, "issued_at expires_at repository repository_id workflow_id "
                      "workflow_path policy_sha256 run_sha256 artifacts_sha256")
@@ -66,7 +72,7 @@ def audit(root, policy, actions_policy, now):
     require(re.fullmatch(r"\.github/workflows/[\w.-]+\.ya?ml", pins["workflow_path"], re.ASCII))
     before = snapshot(policy)
     equal(digest(policy), pins["policy_sha256"])
-    expected = isolation.audit(root, policy, now)
+    expected = verify_policy(root, policy, now)
     equal(snapshot(policy), before)
     builds = isolation.bound(root / "internal/builds.json", expected["internal_sha256"])
     ids = {str(build["artifact_id"]) for build in builds}

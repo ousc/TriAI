@@ -53,6 +53,11 @@ def verify_inventory(path, artifact, outputs, internal):
 
 def audit(root, policy, actions_policy, handoff_policy, now):
     """Bind the sixth artifact to the same authenticated run as the five installers."""
+    _verify_handoff(root, policy, actions_policy, handoff_policy, now, actions.audit)
+
+
+def _verify_handoff(root, policy, actions_policy, handoff_policy, now, verify_archives):
+    """Keep the six archives and all three external inputs bound during inspection."""
     internal = root / "internal"
     source = root / "handoff"
     paths = [policy, actions_policy, handoff_policy, root / "actions/run.json",
@@ -62,7 +67,7 @@ def audit(root, policy, actions_policy, handoff_policy, now):
     isolation.fields(pins, "issued_at expires_at actions_policy_sha256 artifact_sha256 outputs")
     isolation.fresh(pins["issued_at"], pins["expires_at"], now)
     equal(digest(actions_policy), pins["actions_policy_sha256"])
-    actions.audit(root, policy, actions_policy, now)
+    verify_archives(root, policy, actions_policy, now)
     upstream = isolation.external(root, actions_policy)
     expected = isolation.external(root, policy)
     run = isolation.bound(root / "actions/run.json", upstream["run_sha256"])
