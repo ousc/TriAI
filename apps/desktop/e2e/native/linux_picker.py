@@ -355,6 +355,8 @@ def observe(pid, directory, dependency, save=False, restored=False, build=False,
                 if reopen or deny_open:
                     require(not seen["build"] and not any("构建索引" in line for line in lines),
                             "unexpected_rebuild")
+                    if reopen:
+                        require(not seen["clear"] and "清空" not in lines, "unexpected_clear_on_reopen")
                     if deny_open:
                         require(not seen["open"] and not any("打开知识库" in line for line in lines),
                                 "unexpected_open")
@@ -400,7 +402,8 @@ def observe(pid, directory, dependency, save=False, restored=False, build=False,
                         continue
                     step = "cleared"
                     activate(keys, Atspi, frame, controls["清空"], alive)
-                elif step in ("saved", "restore", "building") and seen["saved"] and seen["clear"]:
+                elif (step in ("saved", "restore", "building") and seen["saved"]
+                      and (reopen or seen["clear"])):
                     if any(seen[k] for k in ("selector", "add", "dependency", "save")):
                         continue
                     if not saved_rows(frame, Atspi, directory, commit, dependency, second):

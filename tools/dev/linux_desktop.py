@@ -25,7 +25,7 @@ HOST = ROOT / "apps/desktop/src-tauri"
 TARGET = "x86_64-unknown-linux-gnu"
 GRAMMAR = {"manifest.json", "Cargo.lock", "probe", "arkts.LICENSE", "cangjie.LICENSE"}
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from local_menu import ICON, directory, finish, menu_entry, prepare_menu, require
+from local_menu import ICON, app_roots, check_destination, directory, finish, menu_entry, prepare_menu, require
 sys.path.insert(0, str(ROOT / "crates/analysis/tests/grammar_distribution"))
 from locks import static
 from resources import AGENT_FILES
@@ -189,6 +189,7 @@ def install(args):
     programs, grammar = directory(args.bin_dir), directory(args.grammar)
     require({p.name for p in grammar.iterdir()} == GRAMMAR, "unexpected grammar files")
     prefix = args.prefix.absolute()
+    check_destination(prefix)
     parent = directory(prefix.parent)
     require(prefix.name not in ("", ".", "..") and not os.path.lexists(prefix),
             "prefix must be new")
@@ -290,7 +291,13 @@ def install(args):
     if entry:
         print(f"菜单文件 {menu}", file=sys.stderr)
         print("在应用菜单中搜索 triAI。", file=sys.stderr)
-    print("首次打开时，添加仓库、选择分支，保存后点击「构建索引」。", file=sys.stderr)
+    config, data = app_roots()
+    if os.path.lexists(data / "initial/knowledge"):
+        print("已有知识库，请先用新版本打开，保留原配置和旧版本。", file=sys.stderr)
+    elif os.path.lexists(config / "selection/profile.json"):
+        print("已保存仓库，请核对分支后构建索引。", file=sys.stderr)
+    else:
+        print("首次打开时，添加仓库、选择分支，保存后点击「构建索引」。", file=sys.stderr)
 
 
 def main():

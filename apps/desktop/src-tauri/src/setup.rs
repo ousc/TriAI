@@ -46,6 +46,46 @@ pub fn open_enabled(dir: &Path) -> bool {
         && record::load(dir).is_ok_and(|profile| profile.as_ref().is_some_and(bootstrap::open_enabled))
 }
 
+// The producer publishes the complete store by a no-replace rename. A failed
+// build may leave its parent and a temporary sibling, neither is a publication.
+#[cfg(all(installed_bootstrap, target_os = "linux"))]
+fn unpublished(data: &Path) -> Reply<()> {
+    use rustix::{
+        fs::{Mode, OFlags, open, openat},
+        io::Errno,
+    };
+    if !data.is_absolute() { return Err("UNAVAILABLE"); }
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::PATH;
+    let mut current = open("/", flags, Mode::empty()).map_err(|_| "UNAVAILABLE")?;
+    for component in data.join("initial/knowledge").components().skip(1) {
+        let Component::Normal(name) = component else { return Err("UNAVAILABLE") };
+        match openat(&current, name, flags, Mode::empty()) {
+            Ok(next) => current = next,
+            Err(Errno::NOENT) => return Ok(()),
+            Err(_) => return Err("UNAVAILABLE"),
+        }
+    }
+    Err("STALE")
+}
+
+// Capture only the native data root. The final check runs under the selection
+// lock, never on a WebView-supplied path or on a cached capability flag.
+fn selection_check(webview: &tauri::Webview) -> impl FnOnce(&Value) -> Reply<()> + Send + 'static + use<> {
+    #[cfg(all(installed_bootstrap, target_os = "linux"))]
+    {
+        let data = webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE");
+        move |profile: &Value| {
+            unpublished(&data?)?;
+            if std::env::var_os("TRIAI_INITIAL_HOST").is_some() && bootstrap::open_enabled(profile) {
+                return Err("STALE");
+            }
+            Ok(())
+        }
+    }
+    #[cfg(not(all(installed_bootstrap, target_os = "linux")))]
+    { let _ = webview; |_: &Value| Ok(()) }
+}
+
 #[cfg(not(windows))]
 #[derive(Clone, PartialEq, Eq)]
 struct Root {
@@ -100,8 +140,8 @@ impl Root {
     }
 }
 
-// A reloaded record can identify a publication or be cleared, but only a
-// successful save in this document can carry native picker authority.
+// A reloaded record can identify a publication. Only a successful save in
+// this document can carry native picker authority.
 struct Receipt {
     profile: Value,
     picks: Vec<(Root, Value)>,
@@ -197,7 +237,12 @@ impl Pending {
         Ok(metadata)
     }
 
+    #[cfg(all(test, unix))]
     fn save(&self, dir: &Path, choices: &[Value]) -> Reply<Value> {
+        self.save_checked(dir, choices, |_| Ok(()))
+    }
+
+    fn save_checked(&self, dir: &Path, choices: &[Value], check: impl FnOnce(&Value) -> Reply<()>) -> Reply<Value> {
         let roots = self.current()?.roots.clone();
         if roots.is_empty() || roots.len() != choices.len() { return Err("STALE"); }
         vacant(dir)?;
@@ -209,7 +254,7 @@ impl Pending {
         // Serialize the final create-only commit against reset and close.
         // No lock is held while inspecting Git or awaiting user interaction.
         let mut state = self.current()?;
-        record::create(dir, &profile)?;
+        record::create_checked(dir, &profile, || check(&profile))?;
         state.roots.clear();
         // A save-only session must release the Windows directory handles
         // immediately so the user can move the repository after saving.
@@ -306,10 +351,16 @@ impl Pending {
         Ok(())
     }
 
+    #[cfg(all(test, unix))]
     fn clear(&self, dir: &Path) -> Reply<bool> {
+        self.clear_checked(dir, |_| Ok(()))
+    }
+
+    fn clear_checked(&self, dir: &Path, check: impl FnOnce(&Value) -> Reply<()>) -> Reply<bool> {
         let mut state = self.current()?;
         if let Some(receipt) = &mut state.expected { receipt.picks.clear(); }
-        record::clear_if(dir, state.expected.as_ref().map(|receipt| &receipt.profile))?;
+        let expected = state.expected.as_ref().map(|receipt| &receipt.profile);
+        record::clear_if_checked(dir, expected, || expected.map_or(Ok(()), check))?;
         state.roots.clear();
         state.expected = None;
         Ok(true)
@@ -469,7 +520,8 @@ pub async fn triai_setup_save(
 ) -> Reply<Value> {
     authorize(&webview, &bridge)?;
     let choices = selections(request.body())?;
-    profile_action(&webview, &bridge, &session, move |op, dir| op.save(dir, &choices)).await
+    let check = selection_check(&webview);
+    profile_action(&webview, &bridge, &session, move |op, dir| op.save_checked(dir, &choices, check)).await
 }
 
 #[tauri::command]
@@ -576,7 +628,8 @@ pub async fn triai_setup_clear(
 ) -> Reply<bool> {
     authorize(&webview, &bridge)?;
     no_args(request.body())?;
-    profile_action(&webview, &bridge, &session, Pending::clear).await
+    let check = selection_check(&webview);
+    profile_action(&webview, &bridge, &session, move |op, dir| op.clear_checked(dir, check)).await
 }
 
 #[cfg(test)]

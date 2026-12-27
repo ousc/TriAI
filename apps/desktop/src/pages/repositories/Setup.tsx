@@ -74,9 +74,9 @@ export function Setup({picker}:{picker:SetupPicker}){
   const reselectHint=useId()
   const failureId=useId()
   const showReselect=reselect&&!busy&&!failure
-  // The installed producer creates its store once. Clearing the selection
-  // would leave that store behind without the receipt needed to identify it.
-  const preserveSelection=!!(built&&picker.requiresFreshSelection)
+  // Both the first publication and later opens depend on the saved receipt.
+  // Keep it through failed opens and stale-profile checks.
+  const preserveSelection=!!((built&&picker.requiresFreshSelection)||(picker.open&&saved))
   const canBuild=!!(saved&&picker.build&&!picker.open&&!built&&!resetRequired&&!reselect)
   const canBindApi=canBuild&&saved?.restored===false&&saved.repositories.length===2&&typeof picker.buildApi==='function'
   const pending=useRef<symbol|null>(null)
