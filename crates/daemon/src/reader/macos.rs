@@ -1,6 +1,7 @@
 //! Candidate isolation boundary for the single-use Darwin reader. The host
 //! must withhold the snapshot until the post-isolation pipe handshake.
 use super::Error;
+mod frame;
 #[cfg(feature = "native")]
 mod identity;
 #[cfg(feature = "native")]
@@ -298,9 +299,45 @@ fn stage<T>(code: i32, result: Result<T, Error>) -> Result<T, Error> {
     result
 }
 
-// Only the installation handshake is enabled. Even a directly launched
-// worker must refuse a payload before allocating or decoding a request.
-pub(super) fn handshake_only() -> Result<(), Error> {
+// A protocol candidate is distinct from both the startup probe and the
+// ordinary compile-only image. Neither a runtime variable nor this build
+// selection confers permission to query a published snapshot.
+pub(super) fn worker() -> Result<(), Error> {
+    if let Some(mode) = option_env!("TRIAI_MAC_READER_PROTOCOL") {
+        if mode == "request-v1" && !cfg!(any(feature = "native", debug_assertions))
+            && option_env!("TRIAI_READER_PROBE").is_none()
+        {
+            return request();
+        }
+        return Err(DENY);
+    }
+    handshake_only()
+}
+
+fn request() -> Result<(), Error> {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(30);
+    frame::write_frame(super::READY, deadline)?;
+    let data = frame::read_frame(deadline)?;
+    let check = || {
+        if Instant::now() >= deadline { return Err(Error::Timeout); }
+        super::require_verified_reader()
+    };
+    // Keep the platform gate ahead of deserialization and evaluation, even
+    // for a directly invoked worker with caller-controlled pipe contents.
+    check()?;
+    let input: super::Input = serde_json::from_slice(&data).map_err(|_| Error::BadFrame)?;
+    drop(data);
+    if input.budget == 0 || input.budget > 2_000_000 { return Err(DENY); }
+    check()?;
+    let reply = super::evaluate(input);
+    check()?;
+    let bytes = super::request::encode(&reply, &check)?;
+    check()?;
+    frame::write_frame(&bytes, deadline)
+}
+
+fn handshake_only() -> Result<(), Error> {
     use io::Write;
     let mut out = io::stdout().lock();
     out.write_all(super::READY).and_then(|_| out.flush()).map_err(|_| Error::Internal)?;

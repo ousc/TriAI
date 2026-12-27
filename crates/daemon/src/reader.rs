@@ -3,10 +3,11 @@
 //! fetchers, credentials, model providers or database handles cross the pipe.
 use crate::protocol::{Error, Permission, Scope, VERSION};
 use serde::{Deserialize, Serialize};
-use std::{
-    io::{Read, Write},
-    path::Path,
-};
+#[cfg(any(not(target_os = "macos"), feature = "native"))]
+use std::io::Read;
+#[cfg(not(target_os = "macos"))]
+use std::io::Write;
+use std::path::Path;
 #[cfg(not(any(windows, target_os = "macos")))]
 use std::process::{Command, Stdio};
 use triai_core::{
@@ -20,7 +21,7 @@ use triai_core::{
 use triai_store::catalog::{self, Catalog, ReadLease};
 
 pub(crate) mod wire;
-#[cfg(any(windows, all(target_os = "macos", feature = "native")))]
+#[cfg(any(windows, target_os = "macos"))]
 mod request;
 
 const MAX_TRANSFER: u64 = 64 * 1024 * 1024;
@@ -362,10 +363,13 @@ fn evaluate(input: Input) -> Result<Reply, Error> {
 pub unsafe fn worker() -> Result<(), Error> {
     isolate()?;
     #[cfg(target_os = "macos")]
-    {
-        macos::handshake_only()?;
-        require_verified_reader()?;
-    }
+    return macos::worker();
+    #[cfg(not(target_os = "macos"))]
+    stream_worker()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stream_worker() -> Result<(), Error> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .lock()
