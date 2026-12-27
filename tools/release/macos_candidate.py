@@ -83,8 +83,10 @@ def candidate(reader, daemon, build, build_sha256, pin, pin_sha256, team, target
     build_stamp = snapshot(build)
     record = trusted(build, sha(build_sha256))
     fields(record, ["schema", "target", "commit", "lock_sha256", "daemon_sha256",
-                    "reader", "pin_sha256"])
-    require(record["schema"] == "triai-daemon-build/1" and record["target"] == target
+                    "reader", "pin_sha256", "comparison_sha256", "protocol"])
+    sha(record["comparison_sha256"])
+    require(record["schema"] == "triai-daemon-build/2" and record["protocol"] == "request-v1"
+            and record["target"] == target
             and record["commit"] == commit and record["pin_sha256"] == sha(pin_sha256)
             and record["lock_sha256"] == digest(ROOT / "Cargo.lock"), "unmatched daemon build")
     approved = verify_reader(reader, pin, pin_sha256, team, target)
