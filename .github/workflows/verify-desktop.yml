@@ -88,3 +88,8 @@ jobs:
       - name: Audit x64 desktop imports and delay imports
         if: runner.os == 'Windows'
         run: python -I -B tools/release/windows/imports.py "$HOST_DIR/target/$TARGET/release/triai-desktop.exe"
+      - name: Mount temporary host DMG and compare installed resources
+        if: runner.os == 'macOS'
+        run: |
+          python3 -I -B tools/release/macos/host_image.py \
+            --host "$GITHUB_WORKSPACE/$HOST_DIR/target/$TARGET/release/triai-desktop" --target "$TARGET"

@@ -8,6 +8,12 @@ on:
       - 'lean/model/*.rules'
       - 'apps/**'
       - 'assets/**'
+      - 'tools/release/macos/**'
+      - 'tools/release/build_identity.py'
+      - 'tools/release/verify_artifacts.py'
+      - 'tools/release/resources/__init__.py'
+      - 'tools/release/internal_archives.py'
+      - 'tools/release/stage_bundle.py'
       - 'crates/**'
       # Platform confinement is compiled and exercised by verify-reader.yml.
       - '!crates/daemon/src/reader/macos*'
