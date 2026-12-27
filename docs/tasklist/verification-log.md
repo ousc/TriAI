@@ -726,3 +726,13 @@
 
 - 04.04　58bb001 的[原生矩阵与 Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52082690521)启动。Ubuntu 24.04 已能运行 CMake，dpkg-query 查不到 cmake 包。86ff86d 改为查找并执行 PATH 内的 CMake，保留编译器、系统库、C++20 与 ELF 核对。服务器解包环境没有 dpkg 安装记录，prepare139 未通过，须以托管环境为准。
 - 25.03　[桌面宿主](https://github.com/ousc/TriAI/actions/runs/52082690522)分别启动 Windows 和 macOS Intel 编译，ARM 等待执行。无签名、无发布，未计入安装验收。
+
+### 2026-12-27 · 托管环境的 CMake 检查修复
+
+- 04.04　1ae0730 的[原生矩阵](https://github.com/ousc/TriAI/actions/runs/52083165634)已通过 Ubuntu 24.04 的前置检查，开始生成 ABI 核查所需的测试程序。已请求取消被替换的首轮任务。
+- 25.03　macOS 和 Windows 选仓与读取共用启动授权检查。新版[桌面构建](https://github.com/ousc/TriAI/actions/runs/52083165648)已排队，未取得安装验收结果。
+
+### 2026-12-27 · 桌面动效与导航策略
+
+- 24.57　[Linux 托管桌面](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434391) 的 motion.test.cjs 未匹配限定 screen 的媒体查询。调整断言以同时要求 screen、系统允许动效、应用未减弱动效。保留生产 CSS。服务器 frontend140 运行 pnpm run test，Node 48 项和 Vitest 446 项通过。离线资源检查 13 项通过，未据此认定窗口启动成功。
+- 25.03　修正 Windows 内嵌资源测试的入口预期。WebView2 只允许 http://tauri.localhost，仍拒绝直接导航至资源、调试参数和探测路径。待原生运行。
