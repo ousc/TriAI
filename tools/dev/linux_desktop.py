@@ -192,6 +192,8 @@ def install(args):
     parent = directory(prefix.parent)
     require(prefix.name not in ("", ".", "..") and not os.path.lexists(prefix),
             "prefix must be new")
+    require(not (os.statvfs(parent).f_flag & os.ST_NOEXEC),
+            "安装目录所在文件系统禁止执行程序（noexec），请用 --prefix 选择允许执行的本机目录")
     require(not prefix.is_relative_to(grammar) and not prefix.is_relative_to(HOST.parent / "dist"),
             "destination overlaps the grammar or frontend build output")
     if model:
@@ -280,6 +282,9 @@ def install(args):
             require(stat.S_ISREG(meta.st_mode) and stat.S_IMODE(meta.st_mode) == mode
                     and meta.st_nlink == 1 and digest(path) == checksum,
                     "staged file changed")
+            if mode & stat.S_IXUSR:
+                require(os.access(path, os.X_OK, effective_ids=True),
+                        f"当前用户无法执行 {path.relative_to(tree)}，请检查安装目录权限或改用其他 --prefix")
         finish(tree, prefix, entry, rename)
     print(prefix / "bin/triai-desktop")
     if entry:
