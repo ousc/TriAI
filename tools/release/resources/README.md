@@ -129,5 +129,9 @@ macOS 按架构使用对应 Homebrew 的 openssl@3，Windows 使用 vcpkg 的 x6
 在目标机执行 prepare_review.py 时同时传入 `--openssl-root`（含 include 和 lib 的安装目录）与
 `--openssl-license`（同版本许可原文）。核对供应商补丁、来源、架构与实际链接范围。
 审查目录保留 static-openssl.json 和 openssl.LICENSE，第三方声明包含许可全文。
+
+在原生构建机设置 `TARGET` 和 `OPENSSL_DIR` 后，运行 `python3 -IB tools/release/resources/inspect_ssl.py --review-dir "$OUT"` 可在新目录保存本次使用的库摘要与许可原文。输出目录的父目录须已存在。审批时按目标架构和两份库的摘要核对，不能只比较许可文件。
+
+Lance 路线的 `lance-datagen` 启用了 `random_word` 英文词表。汇编时按归档、提交和压缩词表的 Git 对象标识核对 [ENABLE 声明](https://github.com/MitchellRhysHall/random_word/blob/0a981a4bcba1bdb91d93454817421aff64f68cbf/src/license/en.txt)。`cargo.json` 中的 `dictionary_review` 只对应英语词表，Rust 包本身仍需核对许可原件。
 原生签署流程的 build_daemon.py 通过 `--review` 指向同一受审目录，读取该目标已核准的 TRIAI_RESOURCES_SHA256，
 在编译前后比对版本和两个归档的摘要。Linux 继续使用系统动态库，省略这两个选项。

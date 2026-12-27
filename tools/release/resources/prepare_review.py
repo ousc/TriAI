@@ -189,6 +189,26 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
     for row in report["packages"]:
         if row["errors"] or "missing_root_license" not in row["gaps"]:
             continue
+        # lance-datagen enables the English list. Its notice was excluded
+        # from the crate, and does not cover the Rust library itself.
+        if row["name"] == "random_word" and row["version"] == "0.5.3":
+            commit = "0a981a4bcba1bdb91d93454817421aff64f68cbf"
+            member = "src/br/en.br"
+            blob = "e1e4c842c5b0942e0bd744a030a5eba3031f1fb8"
+            repo = "https://github.com/MitchellRhysHall/random_word"
+            require(row["checksum"] == "a624195e0ebed209339a96296c5cee20400354f834b49cc5a7da4f4c38b14d88"
+                    and row.get("repository") == repo and row.get("git_sha1") == commit
+                    and row.get("path_in_vcs") == "" and row.get("source_blobs") == {member: blob},
+                    "random_word English lexicon provenance mismatch")
+            notice = "random_word-enable.txt"
+            sha = "a1cc597b684928c8c936eeb98a4fbdb002af48063d6585abc4a27a1f675407a6"
+            raw = read(sources, notice, sha, MIB)
+            url = f"{repo}/blob/{commit}/src/license/en.txt"
+            row["dictionary_review"] = dict(status="pending", member=member, blob=blob,
+                                            source=url, sha256=sha, file="upstream/" + notice)
+            used[notice] = raw
+            if app_locks.intersection(row["locks"]):
+                native.append(("random_word 0.5.3 / ENABLE (English lexicon only) / " + url, raw))
         pin = by_archive.get(row["checksum"])
         if pin:
             # Some published crates omit either the repository or the VCS
