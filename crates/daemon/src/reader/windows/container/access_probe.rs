@@ -4,7 +4,7 @@
 
 use std::{
     ffi::c_void,
-    io,
+    io::{self, Write},
     mem::size_of_val,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::null_mut,
@@ -20,7 +20,7 @@ use windows_sys::Win32::{
         DuplicateTokenEx, EqualSid, GENERIC_MAPPING, GetTokenInformation, PRIVILEGE_SET, PSID,
         SecurityIdentification, TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE,
         TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenAppContainerSid, TokenCapabilities,
-        TokenImpersonation, TokenIsAppContainer, TokenUser,
+        TokenImpersonation, TokenIsAppContainer, TokenIsLessPrivilegedAppContainer, TokenUser,
     },
     System::Threading::OpenProcessToken,
 };
@@ -74,6 +74,23 @@ unsafe fn sid_text(sid: PSID) -> Observation<String> {
     }
 }
 
+// Match the primary-token query's buffer and length. The returned bytes
+// are deliberately neither interpreted nor used to authorize anything.
+fn observe_class(token: &OwnedHandle) {
+    let mut words = [0usize; 128];
+    let mut length = 0;
+    let class = TokenIsLessPrivilegedAppContainer;
+    // SAFETY: the identification handle is live and the output buffer is
+    // aligned and writable for the exact capacity passed to the system.
+    let success = unsafe {
+        GetTokenInformation(token.as_raw_handle(), class, words.as_mut_ptr().cast(),
+                            size_of_val(&words) as u32, &mut length)
+    } != 0;
+    let error = if success { 0 } else { io::Error::last_os_error().raw_os_error().unwrap_or(-1) };
+    let _ = writeln!(io::stderr().lock(),
+        "Windows reader: identification class={class} success={success} length={length} win32={error}");
+}
+
 fn identities(token: &OwnedHandle, expected: &super::Container) -> Observation<(String, String)> {
     let mut words = [0usize; 128];
     let query = |class: TOKEN_INFORMATION_CLASS, buffer: &mut [usize; 128]| {
@@ -88,11 +105,15 @@ fn identities(token: &OwnedHandle, expected: &super::Container) -> Observation<(
         }
         Ok(size as usize)
     };
-    if query(TokenIsAppContainer, &mut words)? != 4 || words[0] as u32 != 1 {
+    let app = query(TokenIsAppContainer, &mut words)? == 4 && words[0] as u32 == 1;
+    let _ = writeln!(io::stderr().lock(), "Windows reader: identification app_container={app}");
+    if !app {
         return Err("not AppContainer");
     }
     query(TokenCapabilities, &mut words)?;
-    if words[0] as u32 != 0 {
+    let empty = words[0] as u32 == 0;
+    let _ = writeln!(io::stderr().lock(), "Windows reader: identification empty_capabilities={empty}");
+    if !empty {
         return Err("unexpected capabilities");
     }
     if query(TokenAppContainerSid, &mut words)? < size_of::<TOKEN_APPCONTAINER_INFORMATION>() {
@@ -103,7 +124,9 @@ fn identities(token: &OwnedHandle, expected: &super::Container) -> Observation<(
     let package = unsafe {
         let sid = (*words.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer;
         let pinned = expected.capabilities.AppContainerSid;
-        if sid.is_null() || pinned.is_null() || EqualSid(sid, pinned) == 0 {
+        let matched = !sid.is_null() && !pinned.is_null() && EqualSid(sid, pinned) != 0;
+        let _ = writeln!(io::stderr().lock(), "Windows reader: identification package_matches={matched}");
+        if !matched {
             return Err("unexpected package");
         }
         sid_text(sid)?
@@ -167,13 +190,13 @@ pub(super) fn observe(process: HANDLE, expected: &super::Container) {
     }
     let result = (|| {
         let token = identification_token(process)?;
+        observe_class(&token);
         let (user, package) = identities(&token, expected)?;
         let exact = allows(&token, &user, &package)?;
         let all = allows(&token, &user, ALL_PACKAGES)?;
         Ok::<_, &'static str>((exact, all))
     })();
     // Diagnostic output must never change the policy result or abort cleanup.
-    use io::Write;
     let mut log = io::stderr().lock();
     match result {
         Ok((true, all)) => {
