@@ -18,6 +18,7 @@ COMMANDS = ("cargo fmt --all -- --check", "cargo clippy --locked --workspace --a
             "pnpm install --frozen-lockfile", "node integrations/check.cjs", "pnpm run typecheck",
             "pnpm run test", "pnpm run build", "bash check.sh",
             "lake env lean -DwarningAsError=true Projection.lean", "lake env lean --run Demo.lean",
+            "python3 -IB tools/ci/pr_policy.py",
             "python3 tools/ci/check_sources.py", "python3 -B tools/ci/differential.py compare",
             "python3 -B tools/ci/test_differential.py", "needs: [lean, oracle]",
             "uses: ./.github/workflows/differential.yml", "TriAI.Review.allRejected",

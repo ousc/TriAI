@@ -164,6 +164,9 @@ def check_steps(job, body):
         "lean":["actions/checkout","actions/upload-artifact"], "collect":["actions/checkout","actions/upload-artifact"],
     }
     require(actions==expected.get(job,["actions/checkout"]),"action sequence")
+    if job == "preflight":
+        require(scripts.count("python3 -IB tools/ci/pr_policy.py") == 1,
+                "missing standalone workflow and native matrix check")
     if job in COMMANDS:
         require(tuple(scripts)==COMMANDS[job],job+" command or failure propagation")
     downloads = [script for script in scripts if re.search(r"\b(curl|wget)\b",script)]
