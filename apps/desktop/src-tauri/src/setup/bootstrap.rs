@@ -9,6 +9,8 @@ mod windows;
 
 #[cfg(all(installed_bootstrap, unix))]
 pub(super) use unix::installed_build_available;
+#[cfg(all(installed_bootstrap, windows))]
+pub(super) use windows::{installed_build_available, verify_edit_assets};
 
 #[cfg(any(installed_bootstrap, all(windows, target_arch = "x86_64")))]
 fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'static str> {

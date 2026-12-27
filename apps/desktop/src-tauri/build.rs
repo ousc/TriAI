@@ -95,23 +95,40 @@ fn main() {
                 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))),
             "本地模型仅限带有效摘要的 Linux 自用构建");
     }
-    println!("cargo:rerun-if-env-changed=TRIAI_INSTALLED_RESOURCES_SHA256");
+    let installed_pins = [
+        "TRIAI_INSTALLED_RESOURCES_SHA256",
+        "TRIAI_INSTALLED_BOOTSTRAP_SHA256",
+        "TRIAI_INSTALLED_DAEMON_SHA256",
+        "TRIAI_INSTALLED_READER_SHA256",
+    ];
+    for key in installed_pins {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    let require_pin = |key: &str| {
+        assert!(env::var(key).is_ok_and(|pin| pin.len() == 64
+            && pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))),
+            "缺少有效的构建摘要 {key}");
+    };
     if env::var_os("CARGO_FEATURE_LOCAL_GRAMMAR").is_some() {
         assert!(env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
             && env::var_os("CARGO_FEATURE_OFFLINE_SMOKE").is_none()
             && env::var_os("TRIAI_INSTALLED_RESOURCES_SHA256").is_none()
             && env::var_os("TAURI_CONFIG").is_none(),
             "本地语法包仅限 Linux 源码构建");
-        for key in ["TRIAI_LOCAL_GRAMMAR_SHA256", "TRIAI_INSTALLED_BOOTSTRAP_SHA256",
-                    "TRIAI_INSTALLED_DAEMON_SHA256", "TRIAI_INSTALLED_READER_SHA256"] {
-            println!("cargo:rerun-if-env-changed={key}");
-            assert!(env::var(key).is_ok_and(|pin| pin.len() == 64
-                && pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))),
-                "缺少本地构建摘要 {key}");
+        require_pin("TRIAI_LOCAL_GRAMMAR_SHA256");
+        for key in &installed_pins[1..] {
+            require_pin(key);
         }
     } else {
         assert!(env::var_os("TRIAI_LOCAL_GRAMMAR_SHA256").is_none(),
             "发行构建不能使用本地语法包");
+        // Standalone hosts have no installation. Never silently turn an
+        // incomplete installer build into a selection-only desktop.
+        if installed_pins.iter().any(|key| env::var_os(key).is_some()) {
+            for key in installed_pins {
+                require_pin(key);
+            }
+        }
     }
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CUSTOM_PROTOCOL");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_OFFLINE_SMOKE");

@@ -36,23 +36,27 @@ pub struct Startup {
     pub issue: Option<&'static str>,
 }
 
-#[cfg(all(installed_bootstrap, unix))]
+#[cfg(installed_bootstrap)]
 fn installed_host() -> bool {
-    std::env::var_os("TRIAI_INITIAL_HOST").is_none()
+    // A Windows installation never accepts a host override. Even a partial
+    // set of pins must fail closed rather than enabling an unpinned picker.
+    (cfg!(windows) || std::env::var_os("TRIAI_INITIAL_HOST").is_none())
         && (cfg!(feature = "local-grammar")
             || option_env!("TRIAI_INSTALLED_RESOURCES_SHA256").is_some()
-            || option_env!("TRIAI_INSTALLED_BOOTSTRAP_SHA256").is_some())
+            || option_env!("TRIAI_INSTALLED_BOOTSTRAP_SHA256").is_some()
+            || (cfg!(windows) && (option_env!("TRIAI_INSTALLED_DAEMON_SHA256").is_some()
+                || option_env!("TRIAI_INSTALLED_READER_SHA256").is_some())))
 }
 
 // An unpinned standalone host may intentionally support selection alone.
 pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> Startup {
     let can_open = || config().is_some_and(|root| open_enabled(&root.join("selection")));
-    #[cfg(all(installed_bootstrap, unix))]
+    #[cfg(installed_bootstrap)]
     if installed_host() {
         return match bootstrap::installed_build_available() {
             Err(_) => Startup { issue: Some("installation"), ..Startup::default() },
             Ok(true) => Startup { build: true, ..Startup::default() },
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Ok(false) => Startup { published_only: true, ..Startup::default() },
             #[cfg(target_os = "linux")]
             Ok(false) => {
@@ -81,6 +85,18 @@ pub fn source_enabled() -> bool {
 pub fn open_enabled(dir: &Path) -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
         && record::load(dir).is_ok_and(|profile| profile.as_ref().is_some_and(bootstrap::open_enabled))
+}
+
+#[cfg(all(installed_bootstrap, windows))]
+use record::unpublished;
+
+#[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+fn initial_available(data: &Path) -> Reply<bool> {
+    match unpublished(data) {
+        Ok(()) => Ok(true),
+        Err("STALE") => Ok(false),
+        Err(code) => Err(code),
+    }
 }
 
 // The producer publishes the complete store by a no-replace rename. A failed
@@ -126,7 +142,12 @@ fn selection_check(webview: &tauri::Webview) -> impl FnOnce(&Value) -> Reply<()>
     #[cfg(windows)]
     {
         let data = webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE");
-        move |_: &Value| record::unpublished(&data?)
+        move |_: &Value| {
+            let data = data?;
+            #[cfg(installed_bootstrap)]
+            if installed_host() { bootstrap::verify_edit_assets(&data)?; }
+            record::unpublished(&data)
+        }
     }
     #[cfg(all(installed_bootstrap, target_os = "macos"))]
     {
@@ -519,7 +540,7 @@ fn authorize(webview: &tauri::Webview, bridge: &Bridge) -> Reply<()> {
 // Save and clear additionally repeat this check under the selection lock.
 fn authorize_edit(webview: &tauri::Webview, bridge: &Bridge) -> Reply<()> {
     authorize(webview, bridge)?;
-    #[cfg(all(installed_bootstrap, target_os = "macos"))]
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
     if installed_host() {
         unpublished(&webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE")?)?;
     }
