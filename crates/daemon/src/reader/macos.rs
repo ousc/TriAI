@@ -248,9 +248,21 @@ fn confine() -> Result<(), Error> {
         (c"process-exec", 108, 116),
         (c"process-fork", 109, 117),
     ] {
-        // SAFETY: NUL-terminated operation, no filter and no filter arguments.
+        // Diagnostic builds check a concrete executable when probing exec.
+        // Keep production's unfiltered check until the OS behavior is known.
+        let result = if operation == c"process-exec" && option_env!("TRIAI_READER_PROBE") == Some("1") {
+            const SANDBOX_FILTER_PATH: c_int = 1;
+            // SAFETY: the path filter takes a single NUL-terminated path.
+            unsafe {
+                sandbox_check(libc::getpid(), operation.as_ptr(), SANDBOX_FILTER_PATH,
+                              c"/usr/bin/true".as_ptr())
+            }
+        } else {
+            // SAFETY: NUL-terminated operation, no filter or filter arguments.
+            unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) }
+        };
         // Only an explicit denial is accepted. An API error is not a denial.
-        match unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) } {
+        match result {
             1 => {}
             0 => return stage(allowed, Err(DENY)),
             _ => return stage(failed, Err(DENY)),

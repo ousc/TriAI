@@ -24,6 +24,28 @@ use windows_sys::Win32::{
 
 const WORKER: &str = "triai-reader.exe";
 
+// Isolate the loader's SystemRoot dependency in startup probes. Never
+// inherit the host's environment or resolve the directory through PATH.
+fn startup_environment() -> io::Result<Vec<u16>> {
+    if option_env!("TRIAI_READER_PROBE") != Some("1") {
+        return Ok(vec![0, 0]);
+    }
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut root = vec![0u16; 32768];
+    // SAFETY: root is writable for the supplied count of UTF-16 units.
+    let len = unsafe { GetSystemWindowsDirectoryW(root.as_mut_ptr(), root.len() as u32) } as usize;
+    if len == 0 {
+        return Err(Error::last_os_error());
+    }
+    if !(3..root.len()).contains(&len) || root[len] != 0 || root[..len].contains(&0)
+        || !u8::try_from(root[0]).is_ok_and(|c| c.is_ascii_alphabetic())
+        || root[1] != u16::from(b':') || root[2] != u16::from(b'\\')
+    {
+        return Err(denied());
+    }
+    Ok("SystemRoot=".encode_utf16().chain(root[..len].iter().copied()).chain([0, 0]).collect())
+}
+
 fn startup_error(stage: &str, error: &io::Error) {
     if option_env!("TRIAI_READER_PROBE") == Some("1") {
         eprintln!("Windows reader: {stage}, win32={:?}", error.raw_os_error());
@@ -85,11 +107,11 @@ impl Image {
         startup.StartupInfo.hStdError = null_mut();
         let mut info = PROCESS_INFORMATION::default();
         let mut command: Vec<u16> = WORKER.encode_utf16().chain([0]).collect();
-        let environment = [0u16; 2];
+        let environment = startup_environment().inspect_err(|e| startup_error("environment", e))?;
         let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT
             | EXTENDED_STARTUPINFO_PRESENT;
         // SAFETY: explicit application and directory are terminated UTF-16.
-        // The command is writable, environment empty and double-terminated.
+        // The command is writable and the environment double-terminated.
         // The extended attributes, job and only two permitted inherited handles
         // all outlive this call. No fallback to unrestricted inheritance.
         if unsafe {

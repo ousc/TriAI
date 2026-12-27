@@ -365,6 +365,17 @@ impl ReaderJob {
         }
         let created = image.create(&attributes, input.as_handle(), output.as_handle());
         drop(attributes);
+        if created.is_err() && option_env!("TRIAI_READER_PROBE") == Some("1") {
+            let mut nested = 0;
+            // SAFETY: the current process pseudo-handle is valid and the output is writable.
+            if unsafe { IsProcessInJob(GetCurrentProcess(), null_mut(), &mut nested) } != 0 {
+                eprintln!("Windows reader: host in job={}", nested != 0);
+            }
+            if let Ok(info) = self.accounting() {
+                eprintln!("Windows reader: job total={} active={} terminated={}",
+                    info.TotalProcesses, info.ActiveProcesses, info.TotalTerminatedProcesses);
+            }
+        }
         // No spare host-side copy of the worker's ends may suppress EOF.
         drop((input, output));
         SuspendedReader::verified(self, created?, host, image, &container)
@@ -380,6 +391,17 @@ impl ReaderJob {
         } == 0 {
             return Err(Error::last_os_error());
         }
+        let accounting = self.accounting()?;
+        if !self.used || member == 0
+            || accounting.TotalProcesses != 1 || accounting.ActiveProcesses != 1
+            || accounting.TotalTerminatedProcesses != 0
+        {
+            return Err(denied());
+        }
+        self.verify_limits()
+    }
+
+    fn accounting(&self) -> io::Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
         let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         let mut written = 0;
         let length = size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32;
@@ -392,13 +414,10 @@ impl ReaderJob {
         } == 0 {
             return Err(Error::last_os_error());
         }
-        if !self.used || member == 0 || written != length
-            || accounting.TotalProcesses != 1 || accounting.ActiveProcesses != 1
-            || accounting.TotalTerminatedProcesses != 0
-        {
+        if written != length {
             return Err(denied());
         }
-        self.verify_limits()
+        Ok(accounting)
     }
 
     /// Consume the job even on failure, so kill-on-close remains a fallback.
