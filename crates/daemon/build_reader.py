@@ -16,6 +16,7 @@ python3 crates/daemon/build_reader.py --probe-macos TARGET --stage-dir NEW_DIREC
 macOS request-protocol candidate from a clean native checkout:
 python3 crates/daemon/build_reader.py --protocol-macos TARGET --stage-dir NEW_DIRECTORY
 Uses a private temporary Cargo target unless a new --target-dir is specified.
+Both the stage and the Cargo target must be outside the checkout.
 This release-profile build never signs, launches or authorizes the reader.
 """
 import argparse
@@ -50,6 +51,17 @@ def build(target, debug, triple=None, *, probe=False, protocol=False):
     if protocol:
         if probe or debug or triple not in STATIC_HOSTS or STATIC_HOSTS[triple][0] != "Darwin":
             raise ValueError("expected a dedicated macOS release candidate")
+        # Cargo's profile metadata alone cannot detect a rustc flag that
+        # re-enables debug assertions. Pin both the profile and the flags.
+        for key in tuple(env):
+            if key in {"RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS"} or (
+                key.startswith("CARGO_TARGET_") and key.endswith("_RUSTFLAGS")
+            ):
+                del env[key]
+        env["CARGO_ENCODED_RUSTFLAGS"] = "-Cdebug-assertions=no"
+        env["CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS"] = "false"
+        env["RUSTC_WRAPPER"] = ""
+        env["RUSTC_WORKSPACE_WRAPPER"] = ""
         env["TRIAI_MAC_READER_PROTOCOL"] = MAC_PROTOCOL
         env["MACOSX_DEPLOYMENT_TARGET"] = "14.0"
     if probe:
@@ -75,6 +87,10 @@ def build(target, debug, triple=None, *, probe=False, protocol=False):
         if artifact.get("reason") != "compiler-artifact":
             continue
         name = artifact["target"]["name"]
+        if protocol and name in {"triai_daemon", NAME}:
+            profile = artifact.get("profile")
+            if not isinstance(profile, dict) or profile.get("debug_assertions") is not False:
+                raise ValueError("request-protocol reader requires disabled debug assertions")
         if name in {"lbug", "lbug_sys", "ladybug"} or (
             name in {"triai_daemon", "triai_store", NAME} and "native" in artifact["features"]
         ):
@@ -259,6 +275,15 @@ def compile_candidate(target, stage, debug, triple, probe_macos=False, protocol_
     if protocol_macos:
         if system != "Darwin" or debug or probe_macos:
             raise SystemExit("request-protocol mode requires a macOS release build")
+        # Both paths have been resolved by main(). Also catch alternate
+        # spellings of the checkout on case-insensitive macOS volumes.
+        for path in (stage, target):
+            if path.is_relative_to(ROOT) or any(
+                parent.exists() and parent.samefile(ROOT) for parent in path.parents
+            ):
+                raise SystemExit("request-protocol stage and Cargo target must be outside the checkout")
+        if stage.is_relative_to(target):
+            raise SystemExit("use a staging directory outside the reader build tree")
         commit = protocol_commit()
         lock = digest(ROOT / "Cargo.lock")
         # Exclusive creation prevents reusing either a previous probe or a
@@ -328,8 +353,6 @@ def main():
         if args.target_dir.exists() or args.target_dir.is_symlink():
             parser.error("--protocol-macos requires a new Cargo target directory")
         target = args.target_dir.resolve()
-        if stage.is_relative_to(target):
-            parser.error("use a staging directory outside the reader build tree")
         return compile_candidate(target, stage, False, args.protocol_macos, protocol_macos=True)
     target = (args.target_dir or ROOT / "target" / "reader-only").resolve()
     if stage.is_relative_to(target):
