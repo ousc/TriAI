@@ -1,5 +1,7 @@
+#[cfg_attr(windows, path = "install_windows.rs")]
 mod install;
 mod policy;
+#[cfg_attr(windows, path = "selection_windows.rs")]
 mod selection;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -93,10 +95,44 @@ fn staged_tool(req: &Request) -> Result<Tool, &'static str> {
     Tool::staged(root, &req.digest).map_err(|_| "GRAMMAR")
 }
 
+#[cfg(windows)]
+fn windows_grants(req: &Request) -> Result<Vec<std::fs::File>, &'static str> {
+    use triai_daemon::windows_policy::{pin_parent, pin_resource, valid};
+    // Only independently pinned, staged resources are supported here.
+    if !req.staged || !req.expect_stdin { return Err("NO_GRANT"); }
+    let paths = [&req.grammar, &req.store, &req.profile].into_iter().chain(&req.allowed);
+    let mut roots = Vec::<PathBuf>::new();
+    for path in paths {
+        let text = path.to_str().ok_or("ARGUMENTS")?;
+        let key = PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text).to_uppercase());
+        if roots.iter().any(|old| key.starts_with(old) || old.starts_with(&key)) {
+            return Err("OVERLAP");
+        }
+        roots.push(key);
+    }
+    let leaf = req.store.file_name().and_then(|n| n.to_str()).ok_or("STORE_PATH")?;
+    let parent = req.store.parent().ok_or("STORE_PATH")?;
+    if !valid(leaf) || parent.join(leaf).as_os_str() != req.store.as_os_str() {
+        return Err("STORE_PATH");
+    }
+    let mut pins = pin_parent(parent).map_err(|_| "STORE_PATH")?;
+    let grammar = req.grammar.join("assets").join("grammar");
+    for path in [
+        req.grammar.join("resources.json"),
+        grammar.join("triai-syntax.exe"),
+        grammar.join("THIRD-PARTY-NOTICES.txt"),
+    ] {
+        pins.extend(pin_resource(&path).map_err(|_| "GRAMMAR")?);
+    }
+    Ok(pins)
+}
+
 pub fn run() -> Result<(), &'static str> {
     let args = std::env::args_os().skip(1).map(|s| s.into_string().map_err(|_| "ARGUMENTS"))
         .collect::<Result<Vec<_>, _>>()?;
     let req = parse(args.into_iter())?;
+    #[cfg(windows)]
+    let _pins = windows_grants(&req)?;
     let granted = selection::load(&req.profile, &req.allowed, req.expect_stdin.then(std::io::stdin))?;
     if req.allowed.iter().any(|repo| req.store.starts_with(repo)) {
         return Err("STORE_INSIDE_REPOSITORY");
