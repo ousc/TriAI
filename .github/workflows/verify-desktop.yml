@@ -85,3 +85,6 @@ jobs:
           pnpm run test
           cargo test --frozen --release --manifest-path "$HOST_DIR/Cargo.toml" --target "$TARGET" --features custom-protocol
           git diff --exit-code
+      - name: Audit x64 desktop imports and delay imports
+        if: runner.os == 'Windows'
+        run: python -I -B tools/release/windows/imports.py "$HOST_DIR/target/$TARGET/release/triai-desktop.exe"

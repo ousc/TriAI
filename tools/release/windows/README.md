@@ -8,6 +8,8 @@ Windows x64 的内嵌桌面页在未配置后台时提供仓库选择。通过�
 
 ## 离线打包
 
+构建机使用 Program Files 下的 LLVM 检查桌面宿主和五个随包程序。封装前逐个比对 PE 普通导入、延迟导入与程序摘要，遇到未核准的 DLL 即停止。检查只读取文件。Windows 安装机无需 LLVM。
+
 Windows x64 构建使用 `internal_build.py` 的 `staged/internal.json` 格式。准备步骤要求 `stage_bundle.COMPLETE_PROGRAMS` 定义的五个独立 x64 程序和固定资源路径。仅含前三个程序的 `staged/bundle.json` 会被拒绝。
 
 上层构建器在写出最终配置后、调用 Tauri 前传入两个独立来源的参数。

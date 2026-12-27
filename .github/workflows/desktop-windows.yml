@@ -4,6 +4,8 @@ on:
     branches: ['verification/triai-*']
     paths:
       - '.github/workflows/desktop-windows.yml'
+      - 'tools/release/windows/imports.py'
+      - 'tools/release/verify_artifacts.py'
       - 'tools/rules/plan.json'
       - 'lean/model/columns.txt'
       - 'lean/model/*.rules'

@@ -230,6 +230,18 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
         return before, {p.name: (snapshot(p), digest(p)) for p in (config, icon)}
 
     original = verify_inputs()
+    # Audit the actual build inputs. The clean installation machine does
+    # not require LLVM and must never rely on the build machine's PATH.
+    from windows.imports import verify as verify_imports
+    images = {host: host_hash}
+    for name in SIDECARS:
+        key = f"bin/{name}-{TARGET}.exe"
+        images[stage / key] = files[key]
+    for path, pin in images.items():
+        result = verify_imports(path)
+        require(result["target"] == TARGET and result["sha256"] == pin,
+                f"Windows import scan input changed: {path.name}")
+    require(original == verify_inputs(), "Windows package inputs changed during import checks")
     for name in runtime_hashes:
         format_header(stage / "offline/assets" / name)
     # Bundle only. Refuse tools lacking the switches to leave the executable
