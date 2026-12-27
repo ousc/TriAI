@@ -101,6 +101,13 @@ jobs:
             $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
           }
           ninja --version
+      - name: Record target OpenSSL archive and notice digests
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        shell: bash
+        run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" -IB tools/release/resources/inspect_ssl.py
       - name: Isolate bundled Zstd in the macOS database build
         if: runner.os == 'macOS'
         shell: bash
