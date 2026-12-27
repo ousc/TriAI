@@ -65,6 +65,20 @@ Function TriAIHasVC
     Pop $R2
 FunctionEnd
 
+; $0 is a single character. Do not coerce a nonnumeric string to zero.
+!macro TriAIDigit YES NO
+  StrCmpS $0 "0" ${YES}
+  StrCmpS $0 "1" ${YES}
+  StrCmpS $0 "2" ${YES}
+  StrCmpS $0 "3" ${YES}
+  StrCmpS $0 "4" ${YES}
+  StrCmpS $0 "5" ${YES}
+  StrCmpS $0 "6" ${YES}
+  StrCmpS $0 "7" ${YES}
+  StrCmpS $0 "8" ${YES}
+  StrCmpS $0 "9" ${YES} ${NO}
+!macroend
+
 ; Check existing ancestors before extracting or running prerequisites.
 ; The installed host still pins handles and checks each resource itself.
 Function TriAIInstallPath
@@ -72,6 +86,10 @@ Function TriAIInstallPath
   Push $1
   Push $2
   Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
   StrCpy $R1 "$(TriAIPathError)"
   StrLen $0 $INSTDIR
   IntOp $0 $0 + ${TRIAI_MAX_INSTALLED_SUFFIX}
@@ -79,21 +97,111 @@ Function TriAIInstallPath
   StrCpy $R1 "$(TriAILocalPath)"
   StrCpy $0 $INSTDIR 2 1
   StrCmp $0 ":\" 0 triai_check_done
+  StrCpy $0 $INSTDIR 1
+  StrCpy $1 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+  triai_drive_letter:
+    StrCpy $2 $1 1
+    StrCmp $2 "" triai_check_done
+    StrCmpS $0 $2 triai_drive_ready
+    StrCpy $1 $1 "" 1
+    Goto triai_drive_letter
+  triai_drive_ready:
   StrCpy $0 $INSTDIR
   System::Call 'kernel32::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r2, p 0)i.r1'
   IntCmp $1 3 triai_check_done triai_check_done 0
   IntCmp $1 ${NSIS_MAX_STRLEN} triai_check_done 0 triai_check_done
   StrCmp $2 $INSTDIR 0 triai_check_done
-  StrCpy $0 $INSTDIR 3
-  System::Call 'kernel32::GetDriveTypeW(w r0)i.r1'
-  StrCmp $1 3 0 triai_check_done
   StrCpy $0 $INSTDIR 2
   System::Call 'kernel32::QueryDosDeviceW(w r0, w .r2, i ${NSIS_MAX_STRLEN})i.r1'
   StrCmp $1 0 triai_check_done
   StrLen $1 "\Device\HarddiskVolume"
   StrCpy $0 $2 $1
-  StrCmp $0 "\Device\HarddiskVolume" 0 triai_check_done
+  StrCmpS $0 "\Device\HarddiskVolume" 0 triai_check_done
+  StrCpy $0 $2 1 $1
+  triai_volume_digit:
+    !insertmacro TriAIDigit triai_volume_next triai_check_done
+  triai_volume_next:
+    IntOp $1 $1 + 1
+    StrCpy $0 $2 1 $1
+    StrCmp $0 "" 0 triai_volume_digit
+  StrCpy $0 $INSTDIR 3
+  System::Call 'kernel32::GetDriveTypeW(w r0)i.r1'
+  StrCmp $1 3 0 triai_check_done
+
+  ; Check the entire spelling before probing the first missing directory.
+  ; Reserve three directory levels for staged\assets\grammar.
   StrCpy $3 3
+  StrCpy $7 0
+  triai_name_start:
+    IntOp $7 $7 + 1
+    IntCmp $7 253 0 0 triai_check_done
+    StrCpy $4 0
+    StrCpy $5 ""
+    StrCpy $6 0
+  triai_name_char:
+    StrCpy $0 $INSTDIR 1 $3
+    StrCmp $0 "" triai_name_end
+    StrCmp $0 "\" triai_name_end
+    StrCmp $0 "/" triai_check_done
+    StrCmp $0 ":" triai_check_done
+    StrCmp $0 '"' triai_check_done
+    StrCmp $0 "*" triai_check_done
+    StrCmp $0 "?" triai_check_done
+    StrCmp $0 "<" triai_check_done
+    StrCmp $0 ">" triai_check_done
+    StrCmp $0 "|" triai_check_done
+    ; CT_CTYPE1 / C1_CNTRL. Spaces and Unicode letters remain valid.
+    System::Call 'kernel32::GetStringTypeW(i 1, w r0, i 1, *i .r1)i.r2'
+    StrCmp $2 0 triai_check_done
+    IntOp $1 $1 & 0x20
+    StrCmp $1 0 0 triai_check_done
+    IntOp $4 $4 + 1
+    IntCmp $4 255 0 0 triai_check_done
+    StrCmp $6 1 triai_name_advance
+    StrCmp $0 "." 0 triai_stem_char
+    StrCpy $6 1
+    Goto triai_name_advance
+  triai_stem_char:
+    StrCpy $5 "$5$0"
+  triai_name_advance:
+    IntOp $3 $3 + 1
+    Goto triai_name_char
+  triai_name_end:
+    StrCmp $4 0 triai_check_done
+    IntOp $1 $3 - 1
+    StrCpy $0 $INSTDIR 1 $1
+    StrCmp $0 " " triai_check_done
+    StrCmp $0 "." triai_check_done
+  triai_trim_stem:
+    StrCpy $0 $5 1 -1
+    StrCmp $0 " " 0 triai_device_name
+    StrCpy $5 $5 -1
+    Goto triai_trim_stem
+  triai_device_name:
+    StrCmp $5 "CON" triai_check_done
+    StrCmp $5 "NUL" triai_check_done
+    StrCmp $5 "PRN" triai_check_done
+    StrCmp $5 "AUX" triai_check_done
+    StrCmp $5 "CONIN$$" triai_check_done
+    StrCmp $5 "CONOUT$$" triai_check_done
+    StrCmp $5 "CLOCK$$" triai_check_done
+    StrLen $1 $5
+    StrCmp $1 4 0 triai_name_ok
+    StrCpy $1 $5 3
+    StrCmp $1 "COM" triai_port_digit
+    StrCmp $1 "LPT" 0 triai_name_ok
+  triai_port_digit:
+    StrCmp $0 "¹" triai_check_done
+    StrCmp $0 "²" triai_check_done
+    StrCmp $0 "³" triai_check_done
+    !insertmacro TriAIDigit triai_check_done triai_name_ok
+  triai_name_ok:
+    StrCpy $0 $INSTDIR 1 $3
+    StrCmp $0 "" triai_probe_ancestors
+    IntOp $3 $3 + 1
+    Goto triai_name_start
+  triai_probe_ancestors:
+    StrCpy $3 3
   triai_next_component:
     IntOp $3 $3 + 1
     StrCpy $0 $INSTDIR 1 $3
@@ -115,6 +223,10 @@ Function TriAIInstallPath
   triai_check_ok:
     StrCpy $R1 ""
   triai_check_done:
+    Pop $7
+    Pop $6
+    Pop $5
+    Pop $4
     Pop $3
     Pop $2
     Pop $1
@@ -206,6 +318,13 @@ FunctionEnd
     SetErrorLevel 1
     Quit
   triai_runtime_ready:
+    ; Prerequisites may take minutes. Recheck before SetOutPath creates
+    ; any missing components or makes this the installation directory.
+    Call TriAIInstallPath
+    StrCmp $R1 "" triai_write_ready
+    FileWriteUTF16LE $R0 "Installation path rejected after prerequisites.$\r$\n"
+    Goto triai_install_close
+  triai_write_ready:
     ClearErrors
     SetOutPath "$INSTDIR"
     IfErrors triai_dir_fail
