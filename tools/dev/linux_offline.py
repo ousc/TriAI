@@ -63,7 +63,7 @@ def rename_api():
     return rename
 
 
-def maintain(prefix, repair):
+def verify_installation(prefix, *, check_menu, exact_modes):
     # Use the original installer as the inventory. Never trust paths supplied
     # by an existing installation, or recursively delete an installation tree.
     prefix = directory(prefix)
@@ -77,8 +77,10 @@ def maintain(prefix, repair):
     for folder in [prefix, *sorted(dirs, key=lambda p: len(p.parts))]:
         meta = directory(folder).lstat()
         require(meta.st_uid == os.geteuid(), f"安装目录属主不符 {folder}")
+        if exact_modes:
+            require(stat.S_IMODE(meta.st_mode) == 0o700, f"安装目录权限不符 {folder}")
     require(set(prefix.rglob("*")) == files.keys() | dirs, "安装目录已变化，请核对文件")
-    if os.path.lexists(menu):
+    if check_menu and os.path.lexists(menu):
         directory(menu.parent)
         files[menu] = (sha256(content).hexdigest(), 0o600)
     stamps = {}
@@ -89,6 +91,13 @@ def maintain(prefix, repair):
                 and 0 < meta.st_size <= 1 << 30 and sha256(path.read_bytes()).hexdigest() == expected,
                 f"安装文件与本版本不符 {path}")
         stamps[path] = (meta.st_dev, meta.st_ino, meta.st_ctime_ns)
+    return files, dirs, stamps, menu, content
+
+
+def maintain(prefix, repair):
+    prefix = directory(prefix)
+    files, dirs, stamps, menu, content = verify_installation(
+        prefix, check_menu=True, exact_modes=False)
     if repair:
         if menu not in files:
             publish_menu(rename_api(), menu, content)
@@ -125,12 +134,31 @@ def private_folder(folder, created):
         os.close(fd)
 
 
+def check_runtime(programs):
+    # Resolve dependencies without invoking a program or using developer paths.
+    for program in sorted(programs):
+        check = subprocess.run(["/lib64/ld-linux-x86-64.so.2", "--list", str(program)],
+                               env={"LC_ALL": "C"}, capture_output=True, timeout=15)
+        if check.returncode:
+            detail = check.stderr.decode(errors="replace").strip().split(": ")[-3:]
+            raise ValueError(f"{program.name} 运行库检查失败 · " + " ".join(detail))
+
+
 def install(prefix, no_menu):
     require(os.geteuid() != 0, "请以普通用户身份安装")
     prefix = prefix.absolute()
     parent = directory(prefix.parent)
-    require(not os.path.lexists(prefix), "请指定新的安装目录")
     require(not os.statvfs(parent).f_flag & os.ST_NOEXEC, "此目录禁止执行程序")
+    if os.path.lexists(prefix):
+        files, _, _, menu, content = verify_installation(
+            prefix, check_menu=not no_menu, exact_modes=True)
+        require(not os.statvfs(prefix).f_flag & os.ST_NOEXEC, "此目录禁止执行程序")
+        check_runtime(path for path in files if path.parent == prefix / "bin"
+                      or path == prefix / "lib/triAI/grammar/probe")
+        if not no_menu and menu not in files:
+            publish_menu(rename_api(), menu, content)
+        print("已安装当前版本 triAI", prefix)
+        return
     entry = menu_spec(prefix) if no_menu else menu_entry(prefix)
     with ZipFile(ARCHIVE) as archive, tempfile.TemporaryDirectory(dir=parent) as temp:
         tree = Path(temp) / "app"
@@ -148,14 +176,7 @@ def install(prefix, no_menu):
             with path.open("xb") as stream:
                 stream.write(data)
                 os.fchmod(stream.fileno(), 0o500 if program else 0o400)
-        # Ask the system loader to resolve the installed binaries without
-        # executing them or inheriting developer-only library paths.
-        for program in [*sorted((tree / "bin").iterdir()), tree / "lib/triAI/grammar/probe"]:
-            check = subprocess.run(["/lib64/ld-linux-x86-64.so.2", "--list", str(program)],
-                                   env={"LC_ALL": "C"}, capture_output=True, timeout=15)
-            if check.returncode:
-                detail = check.stderr.decode(errors="replace").strip().split(": ")[-3:]
-                raise ValueError(f"{program.name} 运行库检查失败 · " + " ".join(detail))
+        check_runtime([*(tree / "bin").iterdir(), tree / "lib/triAI/grammar/probe"])
         launcher = tree / "triAI.desktop"
         launcher.write_bytes(entry[1])
         launcher.chmod(0o500)
