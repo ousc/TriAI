@@ -1,5 +1,17 @@
 [
   {
+    "name": "@tybys/wasm-util",
+    "version": "0.10.3",
+    "repo": "toyobayashi/wasm-util",
+    "integrity": "sha512-OJhFmlEfdzMr+avACdi40RPtnkW0B6hXyxL/8r+tnEHBWZji36CYRjEXrrvgBmaYsD3oEOBqwYFRKsYvzFe7Bw==",
+    "ref": "a16b188d44ae43cc91edb71996ba2b43ff0996d9",
+    "sha": "772a335c052c7df8835f91bf47bb1e2845ba201e",
+    "path": "LICENSE",
+    "file": "wasm-util.LICENSE",
+    "tag": null,
+    "sha256": "09e436100bf926e78df875ec80cf3d0c643dfec779b52cfe2aa96afa0de714cb"
+  },
+  {
     "name": "saxes",
     "version": "6.0.0",
     "repo": "lddubeau/saxes",
