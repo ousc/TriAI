@@ -889,3 +889,17 @@
 - 04.04　[4f1c297 Windows](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034287) 原生测试两项成功后退出 0xc0000409。该提交早于 UTF-8 清单调整。外部断电用例仍未执行。
 - 25.03　8ef79e8 [读取器任务](https://github.com/ousc/TriAI/actions/runs/52099747826) 增加诊断宿主目录变量对照，保留原始失败。Mac 受限配对仍需签名环境实测。[Mac 桌面](https://github.com/ousc/TriAI/actions/runs/52099747830) 包含先前待运行的挂载检查。
 - 25.04　[原生构建](https://github.com/ousc/TriAI/actions/runs/52099748011) 新增 OpenSSL 库和许可摘要采集。服务器通过 actionlint、工作流权限检查和入口加载。原生记录待回传。
+
+### 2026-12-27 · 原生构建资源与窗口后台
+
+- 05.05　四份托管日志的 Rust 均为 1.88.0，单任务时限 150 分钟，Cargo 并行数 2。耗时按任务开始至结束计，空闲磁盘按任务启动时工作卷计。Intel 记录与其余三份提交不同。
+
+| 目标与任务 | 提交 | 镜像版本 | CPU | 空闲磁盘 | CMake | 耗时 | 原生结果 |
+| --- | --- | --- | ---: | ---: | --- | --- | --- |
+| [Ubuntu x64](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034040) | 4f1c297 | ubuntu24 20261129.29.1 | 4 | 89 GiB | 3.31.6 | 24 分 31 秒 | 9 项通过 |
+| [Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034411) | 4f1c297 | macos15 20261215.0602.1 | 3 | 44 GiB | 4.5.1 | 38 分 18 秒 | 9 项通过 |
+| [Intel Mac](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591652) | 1452a32 | macos15 20261215.0925.1 | 4 | 104 GiB | 4.4.3 | 97 分 21 秒 | 9 项通过 |
+| [Windows x64](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034287) | 4f1c297 | win22 20261213.394.1 | 4 | 148 GiB | 3.31.6 | 53 分 45 秒 | 两项后异常退出 |
+
+- 05.05　四组原生用例分别核对通过数、过滤及忽略数的修改已通过服务器 actionlint 和工作流策略检查，待下一次原生构建。
+- 25.03　[8ef79e8 Windows 启动](https://github.com/ousc/TriAI/actions/runs/52099747826/job/161097760007) 保持读取器权限与空输入一致，只改变诊断宿主的目录变量。两次 CreateProcessW 均返回 2，作业内启动进程计数均为 0。停止重复调整目录变量。
