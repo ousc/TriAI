@@ -9,21 +9,31 @@ pub(super) fn load(dir: &Path) -> Reply<Option<Value>> {
     storage::load(dir)
 }
 
+#[cfg(windows)]
+pub(super) fn unpublished(data: &Path) -> Reply<()> {
+    storage::initial_target(data, false).map(|_| ())
+}
+
+#[cfg(windows)]
+pub(super) fn prepare_initial(data: &Path) -> Reply<std::path::PathBuf> {
+    storage::initial_target(data, true)?.ok_or(profile::IO)
+}
+
 pub(super) fn create_checked(
     dir: &Path, profile: &Value, check: impl FnOnce() -> Reply<()>,
 ) -> Reply<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     { storage::create(dir, profile, check) }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     { check()?; storage::create(dir, profile) }
 }
 
 pub(super) fn clear_if_checked(
     dir: &Path, expected: Option<&Value>, check: impl FnOnce() -> Reply<()>,
 ) -> Reply<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     { storage::clear_if(dir, expected, check) }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     { check()?; storage::clear_if(dir, expected) }
 }
 

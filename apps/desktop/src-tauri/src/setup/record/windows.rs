@@ -63,10 +63,13 @@ struct Locked {
     path: PathBuf,
     private: Private,
     volume: u64,
-    // Pin the entire chain against replacement. The last handle also takes
-    // exclusive FILE_LIST_DIRECTORY access, including while the file is absent.
+    // Only the selection leaf takes exclusive FILE_LIST_DIRECTORY access.
+    // Common ancestors and the bootstrap's initial directory share reads.
     _directories: Vec<File>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose { Selection, Initial }
 
 fn volume(file: &File) -> Reply<u64> {
     let mut id = FILE_ID_INFO::default();
@@ -77,7 +80,7 @@ fn volume(file: &File) -> Reply<u64> {
     Ok(id.VolumeSerialNumber)
 }
 
-fn directory(path: &Path, create: bool) -> Reply<Option<Locked>> {
+fn directory(path: &Path, create: bool, purpose: Purpose) -> Reply<Option<Locked>> {
     let path = local_path(path.to_str().ok_or(IO)?).map_err(|_| IO)?;
     let mut current = PathBuf::from(&path[..7]);
     local_drive(path.as_bytes()[4]).map_err(|_| IO)?;
@@ -91,12 +94,15 @@ fn directory(path: &Path, create: bool) -> Reply<Option<Locked>> {
         let open = || OpenOptions::new()
             .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | if last { READ_CONTROL } else { 0 })
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .share_mode(if last { 0 } else { FILE_SHARE_READ }).open(&current);
+            .share_mode(if last && purpose == Purpose::Selection { 0 } else { FILE_SHARE_READ })
+            .open(&current);
         let file = match open() {
             Ok(file) => file,
             Err(error) => {
                 let error = code(error);
-                if part.is_none() || !matches!(error, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) {
+                let missing = error == ERROR_FILE_NOT_FOUND
+                    || (purpose == Purpose::Selection && error == ERROR_PATH_NOT_FOUND);
+                if part.is_none() || !missing {
                     return Err(unavailable(error));
                 }
                 if !create { return Ok(None); }
@@ -119,6 +125,28 @@ fn directory(path: &Path, create: bool) -> Reply<Option<Locked>> {
         handles.push(file);
     }
     Ok(Some(Locked { path: current, private, volume: drive.ok_or(IO)?, _directories: handles }))
+}
+
+// The desktop prepares only the private parent. Bootstrap independently pins
+// it and performs the final no-replace rename under its selection read guard.
+pub(super) fn initial_target(data: &Path, create: bool) -> Reply<Option<PathBuf>> {
+    // Validate before joining: Windows verbatim joins can normalize dot segments.
+    let base = local_path(data.to_str().ok_or(IO)?).map_err(|_| IO)?;
+    let parent = PathBuf::from(base).join("initial");
+    let Some(dir) = directory(&parent, create, Purpose::Initial)? else { return Ok(None) };
+    let target = dir.path.join("knowledge");
+    // Keep the entire chain pinned. An existing file, directory or junction
+    // blocks selection edits even if it cannot be opened as a knowledge store.
+    match OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .share_mode(FILE_SHARE_READ).open(&target)
+    {
+        Ok(_) => Err("STALE"),
+        Err(error) => match code(error) {
+            ERROR_FILE_NOT_FOUND => Ok(Some(target)),
+            other => Err(unavailable(other)),
+        },
+    }
 }
 
 fn stamp(file: &File, dir: &Locked, name: &str) -> Reply<(u64, i64)> {
@@ -198,14 +226,14 @@ fn publish(file: &File, destination: &Path) -> Reply<()> {
 }
 
 pub(super) fn load(path: &Path) -> Reply<Option<Value>> {
-    let Some(dir) = directory(path, false)? else { return Ok(None) };
+    let Some(dir) = directory(path, false, Purpose::Selection)? else { return Ok(None) };
     Ok(read(&dir)?.map(|(value, _)| value))
 }
 
-pub(super) fn create(path: &Path, profile: &Value) -> Reply<()> {
+pub(super) fn create(path: &Path, profile: &Value, check: impl FnOnce() -> Reply<()>) -> Reply<()> {
     let bytes = serde_json::to_vec(profile).map_err(|_| INVALID)?;
     decode(&bytes)?;
-    let dir = directory(path, true)?.ok_or(IO)?;
+    let dir = directory(path, true, Purpose::Selection)?.ok_or(IO)?;
     if read(&dir)?.is_some() { return Err("STALE"); }
     let temp = format!(".profile-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed));
     let mut file = open_file(&dir, &temp, true)?.ok_or(IO)?;
@@ -214,6 +242,7 @@ pub(super) fn create(path: &Path, profile: &Value) -> Reply<()> {
         file.write_all(&bytes).map_err(|_| IO)?;
         file.sync_all().map_err(|_| IO)?;
         if stamp(&file, &dir, &temp)?.0 != bytes.len() as u64 { return Err(IO); }
+        check()?;
         publish(&file, &dir.path.join(NAME))
     })();
     if result.is_err() { let _ = remove(&file); }
@@ -222,11 +251,14 @@ pub(super) fn create(path: &Path, profile: &Value) -> Reply<()> {
     file.sync_all().map_err(|_| IO)
 }
 
-pub(super) fn clear_if(path: &Path, expected: Option<&Value>) -> Reply<()> {
+pub(super) fn clear_if(
+    path: &Path, expected: Option<&Value>, check: impl FnOnce() -> Reply<()>,
+) -> Reply<()> {
     let absent = || if expected.is_none() { Ok(()) } else { Err("STALE") };
-    let Some(dir) = directory(path, false)? else { return absent() };
+    let Some(dir) = directory(path, false, Purpose::Selection)? else { return absent() };
     let Some((current, file)) = read(&dir)? else { return absent() };
     if expected != Some(&current) { return Err("STALE"); }
     stamp(&file, &dir, NAME)?;
+    check()?;
     remove(&file)
 }
