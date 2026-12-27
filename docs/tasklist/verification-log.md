@@ -1086,3 +1086,10 @@
 - 23.02　run192、run192c 使用 desk191 的私用安装版，独立临时配置由随包生成器生成。核对官方 npm 包 SHA-512 后，在隔离网络、普通用户和空白 Codex 配置下启动 Codex CLI 0.180.0。使用 [app-server 工具调用接口](https://github.com/openai/codex/blob/rust-v0.180.0/scripts/mcp_conformance/run_codex_compliance.py)，未调用模型。两轮均从桌面首建，移走源码，重启桌面，固定各自的首个发布。
 - 23.02　发现八项工具。context、calls、references、search、query、trace 与命令行结果相同。调用 264 → 263，调用点 266。trace 仅覆盖空结果。impact 传入未登记的变更 0，两端均返回 BAD_QUERY，仍缺有效变更。
 - 23.02　Codex 同一连接用蜜句柄读取 explain 摘要，R18 成员为真。新 CLI 连接不能沿用旧句柄，返回 BAD_QUERY。改用原子 R18(271,266,263) 后摘要和蜜完全一致。R04 每页 1 行，4 页依次拼接与完整结果相同。退出 Codex 后 CLI 仍能查到原调用。取消、重连、撤权、并发隔离及另两款产品待验。
+
+### 2026-12-27 · 多客户端连接
+
+进展　Linux 桌面端脱仓重开后，Claude Code 通过项目配置连接成功。两次新 Codex 会话退出后，原会话仍能查到相同的调用关系和蜜。
+
+- 23.02　run193 在断网 Ubuntu 中使用已安装的客户端模板。Claude Code 2.1.42 的 mcp get triai 返回 Connected，项目范围、命令和工作区匹配。只验证连接，未发起模型请求或工具查询。
+- Codex CLI 0.180.0 保持首个会话，另起两个先后接入的进程。三个会话均列出八个工具，context 和 calls 与 CLI 相符，调用返回同一蜜前缀 7c4aecacf8fa。两次同伴退出后原会话结果均保持一致，全部退出后 CLI 仍可查。跨权限隔离与断线恢复另待核实。
