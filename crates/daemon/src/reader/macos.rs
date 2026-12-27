@@ -248,19 +248,23 @@ fn confine() -> Result<(), Error> {
         (c"process-exec", 108, 116),
         (c"process-fork", 109, 117),
     ] {
-        // Diagnostic builds check a concrete executable when probing exec.
-        // Keep production's unfiltered check until the OS behavior is known.
-        let result = if operation == c"process-exec" && option_env!("TRIAI_READER_PROBE") == Some("1") {
-            const SANDBOX_FILTER_PATH: c_int = 1;
-            // SAFETY: the path filter takes a single NUL-terminated path.
-            unsafe {
-                sandbox_check(libc::getpid(), operation.as_ptr(), SANDBOX_FILTER_PATH,
-                              c"/usr/bin/true".as_ptr())
+        // Probe the actual syscall in the empty-input CI worker only. A
+        // successful exec replaces this process and cannot produce READY.
+        // The production worker retains the unfiltered policy check.
+        if operation == c"process-exec" && option_env!("TRIAI_READER_PROBE") == Some("1") {
+            let program = c"/usr/bin/true";
+            let args = [program.as_ptr(), ptr::null()];
+            let environment = [ptr::null()];
+            // SAFETY: fixed system image, terminated argv and empty envp.
+            // No snapshot, user-supplied path or input has been received.
+            unsafe { libc::execve(program.as_ptr(), args.as_ptr(), environment.as_ptr()) };
+            if io::Error::last_os_error().raw_os_error() != Some(libc::EPERM) {
+                return stage(failed, Err(DENY));
             }
-        } else {
-            // SAFETY: NUL-terminated operation, no filter or filter arguments.
-            unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) }
-        };
+            continue;
+        }
+        // SAFETY: NUL-terminated operation, no filter or filter arguments.
+        let result = unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) };
         // Only an explicit denial is accepted. An API error is not a denial.
         match result {
             1 => {}

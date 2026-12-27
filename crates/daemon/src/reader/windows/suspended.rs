@@ -43,7 +43,27 @@ fn startup_environment() -> io::Result<Vec<u16>> {
     {
         return Err(denied());
     }
-    Ok("SystemRoot=".encode_utf16().chain(root[..len].iter().copied()).chain([0, 0]).collect())
+    let system = "SystemRoot=".encode_utf16().chain(root[..len].iter().copied()).chain([0]);
+    // Only the non-storage, per-run probe may receive the disposable
+    // profile folder. Never pass through the host's user or temp paths.
+    #[cfg(not(feature = "native"))]
+    if let (Some(id), Some(folder)) = (
+        option_env!("TRIAI_WINDOWS_PROBE_ID"), std::env::var_os("TRIAPROBE_FOLDER"),
+    ) {
+        let path = Path::new(&folder);
+        let profile = format!("triAI.reader.{id}");
+        if !path.is_absolute() || !path.components().any(|part| {
+            part.as_os_str().to_str().is_some_and(|name| name.eq_ignore_ascii_case(&profile))
+        }) || folder.encode_wide().any(|unit| unit < 32 || unit == 61) {
+            return Err(denied());
+        }
+        let field = |key: &'static str| key.encode_utf16().chain(folder.encode_wide()).chain([0]);
+        let block: Vec<u16> = field("LOCALAPPDATA=").chain(system)
+            .chain(field("TEMP=")).chain(field("TMP=")).chain([0]).collect();
+        if block.len() > 32767 { return Err(denied()); }
+        return Ok(block);
+    }
+    Ok(system.chain([0]).collect())
 }
 
 fn startup_error(stage: &str, error: &io::Error) {
