@@ -82,7 +82,12 @@ fn selection_check(webview: &tauri::Webview) -> impl FnOnce(&Value) -> Reply<()>
             Ok(())
         }
     }
-    #[cfg(not(all(installed_bootstrap, target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        let data = webview.app_handle().path().app_data_dir().map_err(|_| "UNAVAILABLE");
+        move |_: &Value| record::unpublished(&data?)
+    }
+    #[cfg(not(any(windows, all(installed_bootstrap, target_os = "linux"))))]
     { let _ = webview; |_: &Value| Ok(()) }
 }
 
@@ -251,6 +256,8 @@ impl Pending {
             .collect::<Reply<Vec<_>>>()?;
         let profile = json!({"schema":"triai-selection/1","repositories":repositories});
         let receipt = summary(&profile)?;
+        #[cfg(windows)]
+        let retain = build_enabled();
         // Serialize the final create-only commit against reset and close.
         // No lock is held while inspecting Git or awaiting user interaction.
         let mut state = self.current()?;
@@ -259,7 +266,7 @@ impl Pending {
         // A save-only session must release the Windows directory handles
         // immediately so the user can move the repository after saving.
         #[cfg(windows)]
-        let roots = Vec::new();
+        let roots = if retain { roots } else { Vec::new() };
         state.expected = Some(Receipt { profile, picks: roots });
         Ok(receipt)
     }
@@ -323,6 +330,10 @@ impl Pending {
             return Err("FORBIDDEN");
         }
         let result = bootstrap::run(dir, &expected, &roots, api_slot, || self.current().is_ok());
+        #[cfg(windows)]
+        if result.is_ok() {
+            if let Some(receipt) = &mut self.current()?.expected { receipt.picks.clear(); }
+        }
         drop(self.current()?);
         let receipt = result.map_err(|code| match code {
             "STALE" | "BUSY" | "FORBIDDEN" | "BAD_FRAME" => code,

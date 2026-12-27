@@ -199,25 +199,7 @@ pub(super) fn enabled() -> bool {
 }
 
 pub(super) fn workspace(expected: &Value, api_digest: Option<&str>) -> Reply<String> {
-    let rows = expected["repositories"].as_array().ok_or(DENY)?;
-    if !(1..=2).contains(&rows.len()) { return Err(DENY); }
-    let mut identity = Sha256::new();
-    if let Some(digest) = api_digest {
-        if rows.len() != 2 || !valid_handle(digest) { return Err(DENY); }
-        identity.update(b"triai/installed/api-slot/1\0");
-        identity.update((digest.len() as u64).to_be_bytes());
-        identity.update(digest.as_bytes());
-    } else {
-        identity.update(b"triai/installed/1\0");
-    }
-    for row in rows {
-        for field in ["path", "device", "inode", "name", "branch", "commit"] {
-            let value = row[field].as_str().filter(|s| !s.is_empty()).ok_or(DENY)?;
-            identity.update((value.len() as u64).to_be_bytes());
-            identity.update(value.as_bytes());
-        }
-    }
-    Ok(format!("local-{:x}", identity.finalize()))
+    super::super::workspace(expected, api_digest)
 }
 
 #[cfg(all(installed_bootstrap, target_os = "linux"))]

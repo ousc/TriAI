@@ -44,6 +44,9 @@ fn setup_capability(build_enabled: bool, open_enabled: bool) -> Option<String> {
         serde_json::from_str(include_str!("setup-capability.json")).ok()?;
     capability.get_mut("permissions")?.as_array_mut()?.retain(|permission| {
         if cfg!(windows) {
+            if permission == "allow-triai-setup-build" {
+                return build_enabled && !open_enabled;
+            }
             return matches!(permission.as_str(), Some("allow-triai-setup-pick" |
                 "allow-triai-setup-clear" | "allow-triai-setup-save" | "allow-triai-setup-saved"));
         }
@@ -243,10 +246,11 @@ mod tests {
             let acl: serde_json::Value =
                 serde_json::from_str(&setup_capability(build, open).unwrap()).unwrap();
             let permissions = acl["permissions"].as_array().unwrap();
-            let (build, open) = (build && !cfg!(windows), open && !cfg!(windows));
-            assert_eq!(permissions.len(), if build != open { 5 } else { 4 });
-            assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-build"), build && !open);
-            assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-open"), open && !build);
+            let can_build = build && !open;
+            let can_open = open && !build && !cfg!(windows);
+            assert_eq!(permissions.len(), if can_build || can_open { 5 } else { 4 });
+            assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-build"), can_build);
+            assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-open"), can_open);
         }
     }
 

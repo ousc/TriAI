@@ -2,11 +2,41 @@
 use serde_json::Value;
 use std::path::Path;
 
-#[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(any(all(unix, installed_bootstrap), all(target_os = "linux", target_arch = "x86_64")))]
 mod unix;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod windows;
+
+#[cfg(any(installed_bootstrap, all(windows, target_arch = "x86_64")))]
+fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'static str> {
+    use sha2::{Digest, Sha256};
+    const DENY: &str = "FORBIDDEN";
+    let rows = expected["repositories"].as_array().ok_or(DENY)?;
+    if !(1..=2).contains(&rows.len()) { return Err(DENY); }
+    let mut identity = Sha256::new();
+    if let Some(digest) = api_digest {
+        if rows.len() != 2 || digest.len() != 64 || !digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) { return Err(DENY); }
+        identity.update(b"triai/installed/api-slot/1\0");
+        identity.update((digest.len() as u64).to_be_bytes());
+        identity.update(digest.as_bytes());
+    } else {
+        identity.update(b"triai/installed/1\0");
+    }
+    for row in rows {
+        for field in ["path", "device", "inode", "name", "branch", "commit"] {
+            let value = row[field].as_str().filter(|s| !s.is_empty()).ok_or(DENY)?;
+            identity.update((value.len() as u64).to_be_bytes());
+            identity.update(value.as_bytes());
+        }
+    }
+    Ok(format!("local-{:x}", identity.finalize()))
+}
 
 #[cfg(installed_bootstrap)]
 pub(crate) fn install_roots(resources: std::path::PathBuf, data: std::path::PathBuf) {
+    #[cfg(windows)]
+    windows::install_roots(resources, data);
+    #[cfg(unix)]
     unix::install_roots(resources, data);
 }
 
@@ -76,9 +106,11 @@ pub(super) fn connect(
 }
 
 pub(super) fn enabled() -> bool {
-    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    { windows::enabled() }
+    #[cfg(any(all(unix, installed_bootstrap), all(target_os = "linux", target_arch = "x86_64")))]
     { unix::enabled() }
-    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
+    #[cfg(not(any(installed_bootstrap, all(any(windows, target_os = "linux"), target_arch = "x86_64"))))]
     { false }
 }
 
@@ -96,9 +128,11 @@ pub(super) fn run(
         #[cfg(not(all(installed_bootstrap, target_os = "linux")))]
         return Err("FORBIDDEN");
     }
-    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    { windows::run(dir, expected, roots, active) }
+    #[cfg(any(all(unix, installed_bootstrap), all(target_os = "linux", target_arch = "x86_64")))]
     { unix::configured(expected, roots)?.run(dir, expected, active) }
-    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
+    #[cfg(not(any(installed_bootstrap, all(any(windows, target_os = "linux"), target_arch = "x86_64"))))]
     {
         let _ = (dir, expected, roots);
         Err("UNAVAILABLE")

@@ -119,7 +119,7 @@ fn main() {
     let supported = matches!(
         (env::var("CARGO_CFG_TARGET_OS").unwrap().as_str(),
          env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str()),
-        ("linux", "x86_64") | ("macos", "aarch64" | "x86_64")
+        ("linux" | "windows", "x86_64") | ("macos", "aarch64" | "x86_64")
     );
     if supported && env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_some()
         && env::var_os("CARGO_FEATURE_OFFLINE_SMOKE").is_none()
