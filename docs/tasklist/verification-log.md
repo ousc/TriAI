@@ -909,3 +909,8 @@
 - 04.04　[831d9b6 Windows](https://github.com/ousc/TriAI/actions/runs/52094808805/job/161081796131) 启用 UTF-8 清单后通过中文数据库提交、回滚及重开。事务 3、取消 2、动态库 2、中断恢复 3，四组均无忽略或过滤。实际加载系统 msvcp140.dll。后续静态库检查在识别 COFF 压缩符号时失败，整项保留失败。
 - 05.05　207cea5 将有明确节号的本地 Static 辅助函数与外部符号分开，未知格式继续报错并记录字段。服务器仅核对解析边界，原始异常行没有保留，修复效果待[同提交四平台构建](https://github.com/ousc/TriAI/actions/runs/52102469442)。
 - 25.06　[8ef79e8 Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52099747819/job/161097646379) 通过。hooks170b 在服务器用 NSIS 编译双语安装前后钩子。完成页衔接添加仓库、选择分支和保存。错误提示分别定位日志、解压、运行库、安装目录和路径长度。占位依赖仅用于宏编译，输出已删除，未计入安装验收。
+
+### 2026-12-27 · Mac 双架构受限启动
+
+- 25.03　831d9b6 [Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835358) 与 [Intel](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835587) 均报告 isolation_ready。空输入退出 65，非空单字节退出 77。诊断未传入真实快照。mac171 调整安装配对等待时间以容纳握手后的签名核对，并检查子进程仍存活。服务器双架构库及读取器共四次类型检查通过，签名实测待完成。
+- 04.04　[164d455 Windows](https://github.com/ousc/TriAI/actions/runs/52097244522/job/161089655724) 切换静态 OpenSSL 后四组 10 项仍通过，旧归档检查报同一 COFF 格式错误。该提交早于 207cea5 的解析调整。
