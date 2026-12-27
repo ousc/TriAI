@@ -795,3 +795,14 @@
 - 25.05　1452a32 的 [Apple Silicon 宿主](https://github.com/ousc/TriAI/actions/runs/52086033787/job/161053592243) 在原生运行器上通过生产编译、lipo、48 项桥接与动效检查、446 项前端测试、62 项宿主测试。同一提交四目标桌面检查均已通过。DMG、签名与真实数据读取另行验收。
 - 25.03　dbcf5ea 的 [Linux 正式窗口与离线 CLI](https://github.com/ousc/TriAI/actions/runs/52088071575/job/161060099943) 和 [Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52088071552/job/161060100160) 已通过。[ARM 读取器](https://github.com/ousc/TriAI/actions/runs/52087174746/job/161057215610) 与 Intel 一样在 process-exec 查询退出 116。[Windows 探针](https://github.com/ousc/TriAI/actions/runs/52089046806/job/161063239387) 带 SystemRoot 后仍报错 2，宿主已处于 Job，子 Job 总数、活动与终止数均为 0。
 - 25.04　licenses150 核对 937 个归档，无读取或摘要错误。按归档摘要取 DataFusion 两包、UNIC 五包、winapi 两包的源文件头声明，分别仅取 16、9、6 行。全部保留缺根许可状态。尚未关联材料的包为 cesu8、deepsize_derive、htmlescape、lance-namespace-reqwest-client、lbug、random_word。
+
+### 2026-12-27 · 原生库与 Windows 启动对照
+
+- 04.04　[1452a32 Ubuntu 24.04](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591873) 通过 ABI 审查、3 + 2 + 2 + 2 项原生检查和独立读取器配对。ARM 任务已取消，未计通过。
+- 25.03　win151 在服务器加载候选命令并完成 Windows MSVC 目标类型检查。[28fe998](https://github.com/ousc/TriAI/actions/runs/52090061428/job/161066540837) 确认仅启动 Windows 作业。若空输入受限启动失败，在一次性托管机上用同一随机身份对照[微软的临时配置流程](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer)。保留原失败，不给读取器传入查询、仓库或快照。生产构建不创建配置。
+
+### 2026-12-27 · 归档声明与原生依赖
+
+- 25.04　licenses152 已核对 937 个归档，0 项读取或校验错误。cesu8 1.1.0 按锁定摘要取文件头 8 行，关联原有 COPYRIGHT-RUST.txt。lbug 按归档摘要、版本、仓库和提交关联 Rust 与内嵌 C++ 两份独立许可材料，保留 dirty 标记及适用范围审查。85 项缺根许可记录均保留。未关联补件的 4 项为 deepsize_derive、htmlescape、lance-namespace-reqwest-client、random_word。
+- 04.04　[1452a32 Windows 原生任务](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591871) 同样在 LNK1248 和 LNK1189 失败，沿用 64a498c 的静态库调整，未重跑旧提交。
+- 25.03　[Windows 对照](https://github.com/ousc/TriAI/actions/runs/52090061428/job/161066540837) 首次启动报错 2，同一身份创建临时配置后报错 203，未进入子 Job。临时配置已删除，原始失败保持。下一次对照仅向启动宿主提供用户目录变量，读取器的环境与权限保持不变。
