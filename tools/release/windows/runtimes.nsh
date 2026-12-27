@@ -121,17 +121,79 @@
     Pop $R0
 !macroend
 
+; $R1 in: EdgeUpdate pv. Out: 1 for four decimal version components
+; (each 0..65535) with at least one nonzero digit, otherwise 0.
+Function TriAIValidWebViewVersion
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  Push $R7
+  StrCpy $R2 0 ; character offset
+  StrCpy $R3 0 ; completed components
+  StrCpy $R7 0 ; any nonzero digit
+  triai_pv_component:
+    StrCpy $R5 0
+    StrCpy $R6 0
+  triai_pv_read:
+    StrCpy $R4 $R1 1 $R2
+    StrCmpS $R4 "" triai_pv_separator
+    StrCmpS $R4 "." triai_pv_separator
+    StrCmpS $R4 "0" triai_pv_digit
+    StrCmpS $R4 "1" triai_pv_digit
+    StrCmpS $R4 "2" triai_pv_digit
+    StrCmpS $R4 "3" triai_pv_digit
+    StrCmpS $R4 "4" triai_pv_digit
+    StrCmpS $R4 "5" triai_pv_digit
+    StrCmpS $R4 "6" triai_pv_digit
+    StrCmpS $R4 "7" triai_pv_digit
+    StrCmpS $R4 "8" triai_pv_digit
+    StrCmpS $R4 "9" triai_pv_digit triai_pv_invalid
+  triai_pv_digit:
+    IntOp $R6 $R6 + 1
+    IntCmp $R6 5 0 0 triai_pv_invalid
+    IntOp $R5 $R5 * 10
+    IntOp $R5 $R5 + $R4
+    IntCmp $R5 65535 0 0 triai_pv_invalid
+    IntOp $R7 $R7 | $R4
+    IntOp $R2 $R2 + 1
+    Goto triai_pv_read
+  triai_pv_separator:
+    StrCmp $R6 0 triai_pv_invalid
+    IntOp $R3 $R3 + 1
+    StrCmpS $R4 "" triai_pv_end
+    StrCmp $R3 4 triai_pv_invalid
+    IntOp $R2 $R2 + 1
+    Goto triai_pv_component
+  triai_pv_end:
+    StrCmp $R3 4 0 triai_pv_invalid
+    StrCmp $R7 0 triai_pv_invalid
+    StrCpy $R1 1
+    Goto triai_pv_done
+  triai_pv_invalid:
+    StrCpy $R1 0
+  triai_pv_done:
+    Pop $R7
+    Pop $R6
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+FunctionEnd
+
 Function TriAIHasWebView
   SetRegView 32
+  ClearErrors
   ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  StrCmp $R1 "" triai_check_user
-  StrCmp $R1 "0.0.0.0" 0 triai_webview_found
+  IfErrors triai_check_user
+  Call TriAIValidWebViewVersion
+  StrCmp $R1 1 triai_webview_done
   triai_check_user:
+    ClearErrors
     ReadRegStr $R1 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-    StrCmp $R1 "" triai_webview_missing
-    StrCmp $R1 "0.0.0.0" triai_webview_missing
-  triai_webview_found:
-    StrCpy $R1 1
+    IfErrors triai_webview_missing
+    Call TriAIValidWebViewVersion
     Goto triai_webview_done
   triai_webview_missing:
     StrCpy $R1 0

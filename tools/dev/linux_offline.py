@@ -105,6 +105,26 @@ def maintain(prefix, repair):
     print("已卸载 triAI，知识库已保留")
 
 
+def private_folder(folder, created):
+    # mkdir(parents=True) applies mode only to the final component. Create
+    # each directory ourselves and never chmod a pre-existing path.
+    if folder not in created:
+        folder.mkdir(mode=0o700)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        meta = os.fstat(fd)
+        require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.geteuid(),
+                f"安装目录类型或属主不符 {folder}")
+        identity = (meta.st_dev, meta.st_ino)
+        if folder not in created:
+            os.fchmod(fd, 0o700)
+            created[folder] = identity
+        require(created[folder] == identity and stat.S_IMODE(os.fstat(fd).st_mode) == 0o700,
+                f"安装目录已变化或权限不符 {folder}")
+    finally:
+        os.close(fd)
+
+
 def install(prefix, no_menu):
     require(os.geteuid() != 0, "请以普通用户身份安装")
     prefix = prefix.absolute()
@@ -114,11 +134,15 @@ def install(prefix, no_menu):
     entry = menu_spec(prefix) if no_menu else menu_entry(prefix)
     with ZipFile(ARCHIVE) as archive, tempfile.TemporaryDirectory(dir=parent) as temp:
         tree = Path(temp) / "app"
-        tree.mkdir(mode=0o700)
+        created = {}
+        private_folder(tree, created)
         for name, (expected, program) in json.loads(archive.read("files.json")).items():
             path = tree / name
             require(tree in path.parents and ".." not in path.parts, "无效路径")
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            folder = tree
+            for part in path.parent.relative_to(tree).parts:
+                folder /= part
+                private_folder(folder, created)
             data = archive.read("payload/" + name)
             require(sha256(data).hexdigest() == expected, f"文件损坏 {name}")
             with path.open("xb") as stream:
@@ -135,6 +159,8 @@ def install(prefix, no_menu):
         launcher = tree / "triAI.desktop"
         launcher.write_bytes(entry[1])
         launcher.chmod(0o500)
+        for folder in created:
+            private_folder(folder, created)
         finish(tree, prefix, None if no_menu else entry, rename_api())
     print("已安装 triAI", prefix)
     print(prefix / "bin/triai-desktop" if no_menu else "应用菜单 → triAI → 添加仓库 → 构建索引")

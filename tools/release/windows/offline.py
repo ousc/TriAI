@@ -233,7 +233,8 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
     # Audit the actual build inputs. The clean installation machine does
     # not require LLVM and must never rely on the build machine's PATH.
     from windows.imports import verify as verify_imports
-    images = {host: host_hash}
+    syntax = "assets/grammar/triai-syntax.exe"
+    images = {host: host_hash, stage / syntax: files[syntax]}
     for name in SIDECARS:
         key = f"bin/{name}-{TARGET}.exe"
         images[stage / key] = files[key]
