@@ -721,3 +721,8 @@
 - 04.04　txn136，Ubuntu 24.04 隔离用户空间，GCC 13、OpenSSL 3、Rust 1.88、lbug 0.24.1 源码。事务 3 项、取消 2 项通过，无忽略和过滤。显式中断 7 次、同伴探测 7 次，超时路径同伴探测 24 次。
 - 25.03　isolate137 缺少重命名后的 ZSTD 符号，重新配置仍复用了旧归档。移出旧归档后 isolate138b 完成后台及首建优化构建，归档核对 192 处定义及 13 处引用，两程序通过系统运行库核对。
 - 新增独立验证分支触发器，服务器 actionlint 检查通过。托管运行结果另记。
+
+### 2026-12-27 · 独立分支的首轮托管构建
+
+- 04.04　58bb001 的[原生矩阵与 Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52082690521)启动。Ubuntu 24.04 已能运行 CMake，dpkg-query 查不到 cmake 包。86ff86d 改为查找并执行 PATH 内的 CMake，保留编译器、系统库、C++20 与 ELF 核对。服务器解包环境没有 dpkg 安装记录，prepare139 未通过，须以托管环境为准。
+- 25.03　[桌面宿主](https://github.com/ousc/TriAI/actions/runs/52082690522)分别启动 Windows 和 macOS Intel 编译，ARM 等待执行。无签名、无发布，未计入安装验收。
