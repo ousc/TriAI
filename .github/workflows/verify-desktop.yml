@@ -1,21 +1,17 @@
 name: Verify unsigned desktop hosts
 
 on:
-  push:
-    branches: ['verification/triai-*']
-    paths-ignore:
-      - 'docs/tasklist/**'
-      - '.github/workflows/native.yml'
-      - 'tools/ci/linux_native.py'
-      - 'tools/ci/native_deps.py'
-      - 'tools/ci/lbug/**'
-      - 'tools/ci/lbug_archive.py'
+  workflow_call:
+    inputs:
+      windows:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-desktop-${{ github.ref }}
+  group: verify-desktop-${{ github.ref }}-${{ inputs.windows }}
   cancel-in-progress: true
 
 jobs:
@@ -26,16 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            arch: arm64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
-            arch: x64
+        include: ${{ fromJSON(inputs.windows && '[{"os":"windows-2022","target":"x86_64-pc-windows-msvc","arch":"x64"}]' || '[{"os":"macos-15","target":"aarch64-apple-darwin","arch":"arm64"},{"os":"macos-15-intel","target":"x86_64-apple-darwin","arch":"x86_64"}]') }}
     defaults:
       run:
         shell: bash
@@ -99,6 +86,7 @@ jobs:
           cargo test --frozen --release --manifest-path "$HOST_DIR/Cargo.toml" --target "$TARGET" --features custom-protocol
           git diff --exit-code
   desktop-linux:
+    if: ${{ !inputs.windows }}
     uses: ./.github/workflows/desktop-linux.yml
     with:
       package: false

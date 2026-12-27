@@ -1,7 +1,9 @@
 //! Open each child relative to a pinned directory, including loose heads.
 //! No path derived from a ref, config, or object-store indirection is opened.
 use super::super::windows_root::{local_drive, valid_part};
-use super::local::{Heads, MAX_DEPTH, MAX_ENTRIES, MAX_PACK, Result, branch, check, finish, printable};
+use super::local::{Heads, MAX_DEPTH, MAX_ENTRIES, MAX_PACK, Result, branch, finish, printable};
+#[cfg(not(test))]
+use super::local::check;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -41,6 +43,16 @@ use windows_sys::{
 const UNSAFE_ATTRIBUTES: u32 = FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE
     | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
+#[cfg(test)]
+#[track_caller]
+fn check(ok: bool) -> Result<()> {
+    if !ok {
+        let caller = std::panic::Location::caller();
+        eprintln!("refs windows check failed at {}:{}", caller.line(), caller.column());
+    }
+    super::local::check(ok)
+}
+
 fn refname(name: &str) -> Result<()> {
     branch(name)?;
     for part in name.split('/') {
@@ -65,10 +77,16 @@ fn stamp(file: &File) -> Result<Stamp> {
             let mut value = <$ty>::default();
             // SAFETY: the class and output layout are paired below. The
             // borrowed handle and the entire buffer live through the call.
-            check(unsafe {
+            let success = unsafe {
                 GetFileInformationByHandleEx(file.as_raw_handle(), $class,
                     (&raw mut value).cast(), size_of::<$ty>() as u32)
-            } != 0)?;
+            } != 0;
+            #[cfg(test)]
+            if !success {
+                let code = std::io::Error::last_os_error().raw_os_error();
+                eprintln!("GetFileInformationByHandleEx({}) Win32={code:?}", stringify!($class));
+            }
+            check(success)?;
             value
         }};
     }
@@ -108,7 +126,10 @@ impl Pin {
     fn read(&self, limit: u64) -> Result<String> {
         check(!self.before.directory && self.before.len <= limit)?;
         let mut text = String::new();
-        (&self.file).take(limit + 1).read_to_string(&mut text).map_err(|_| ())?;
+        (&self.file).take(limit + 1).read_to_string(&mut text).map_err(|_error| {
+            #[cfg(test)]
+            eprintln!("refs read Win32={:?}", _error.raw_os_error());
+        })?;
         check(text.len() as u64 == self.before.len)?;
         self.verify()?;
         Ok(text)
@@ -141,6 +162,10 @@ impl Pin {
             NtOpenFile(&mut raw, access, &object, &mut io, FILE_SHARE_READ, options)
         };
         if status == STATUS_OBJECT_NAME_NOT_FOUND { return Ok(None); }
+        #[cfg(test)]
+        if status != 0 || raw.is_null() {
+            eprintln!("NtOpenFile NTSTATUS={status:#010x} directory={directory} data={data}");
+        }
         check(status == 0 && !raw.is_null())?;
         // SAFETY: a successful NtOpenFile returned a fresh owned handle.
         let pin = Self::open(unsafe { File::from_raw_handle(raw) }, directory)?;
@@ -148,8 +173,14 @@ impl Pin {
         Ok(Some(pin))
     }
 
+    #[cfg_attr(test, track_caller)]
     fn dir(&self, part: &str) -> Result<Self> {
-        self.child(part, true, false)?.ok_or(())
+        let child = self.child(part, true, false)?;
+        #[cfg(test)]
+        if child.is_none() {
+            eprintln!("refs missing directory at line {}", std::panic::Location::caller().line());
+        }
+        child.ok_or(())
     }
 
     fn absent(&self, part: &str) -> Result<()> {
@@ -175,6 +206,10 @@ fn next(dir: &Pin, first: bool) -> Result<Option<(String, bool, [u8; 16])>> {
         return Ok(None);
     }
     let offset = offset_of!(Entry, FileName);
+    #[cfg(test)]
+    if status != 0 || !(offset..=capacity).contains(&io.Information) {
+        eprintln!("NtQueryDirectoryFile NTSTATUS={status:#010x} first={first} bytes={}", io.Information);
+    }
     check(status == 0 && (offset..=capacity).contains(&io.Information))?;
     // SAFETY: Entry's fixed fields are integers. The buffer is zero-filled,
     // aligned for Entry and large enough for its fixed header and first u16.
@@ -200,7 +235,12 @@ fn loose(dir: &Pin, prefix: &str, depth: usize, heads: &mut Heads, pins: &mut Ve
         check(heads.entries <= MAX_ENTRIES)?;
         let name = format!("{prefix}{part}");
         refname(&name)?;
-        let child = dir.child(&part, directory, true)?.ok_or(())?;
+        let child = dir.child(&part, directory, true)?;
+        #[cfg(test)]
+        if child.is_none() {
+            eprintln!("refs enumerated child missing");
+        }
+        let child = child.ok_or(())?;
         check(child.before.id == id)?;
         if directory {
             loose(&child, &format!("{name}/"), depth + 1, heads, pins)?;
@@ -218,13 +258,23 @@ pub(super) fn inspect(root: &Path) -> Result<Value> {
     check(name.len() <= 255 && printable(name))?;
     let mut path = root.components();
     let Some(Component::Prefix(prefix)) = path.next() else { return Err(()) };
-    let Prefix::VerbatimDisk(letter) = prefix.kind() else { return Err(()) };
+    let Prefix::VerbatimDisk(letter) = prefix.kind() else {
+        #[cfg(test)]
+        eprintln!("refs unexpected drive prefix");
+        return Err(());
+    };
     check(letter.is_ascii_alphabetic() && path.next() == Some(Component::RootDir))?;
-    local_drive(letter).map_err(|_| ())?;
+    local_drive(letter).map_err(|_| {
+        #[cfg(test)]
+        eprintln!("refs local drive check failed");
+    })?;
     let drive = OpenOptions::new().access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(format!(r"\\?\{}:\", char::from(letter))).map_err(|_| ())?;
+        .open(format!(r"\\?\{}:\", char::from(letter))).map_err(|_error| {
+            #[cfg(test)]
+            eprintln!("refs drive open Win32={:?}", _error.raw_os_error());
+        })?;
     let mut selected = Pin::open(drive, true)?;
     let mut ancestors = Vec::new();
     for (i, part) in path.enumerate() {
@@ -250,7 +300,12 @@ pub(super) fn inspect(root: &Path) -> Result<Value> {
     let refs = git.dir("refs")?;
     refs.absent("replace")?;
     let mut heads = Heads::default();
-    let head = git.child("HEAD", false, true)?.ok_or(())?;
+    let head = git.child("HEAD", false, true)?;
+    #[cfg(test)]
+    if head.is_none() {
+        eprintln!("refs missing HEAD");
+    }
+    let head = head.ok_or(())?;
     let raw = head.read(512)?;
     let text = raw.strip_suffix('\n').unwrap_or(&raw);
     if let Some(target) = text.strip_prefix("ref: refs/heads/") {
