@@ -1,0 +1,7 @@
+{
+  "app": {"main":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "lib": {
+    "main":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "dev":"cccccccccccccccccccccccccccccccccccccccc"
+  }
+}

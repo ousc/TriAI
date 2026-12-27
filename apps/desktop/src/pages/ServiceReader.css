@@ -1,0 +1,136 @@
+.reader-release .reader-entry {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  gap:var(--space-lg); border-bottom:1px solid var(--line);
+  padding-bottom:var(--space-lg); margin-bottom:var(--space-lg);
+}
+.reader-entry > div { min-width:0; flex:1 1 22rem }
+.reader-entry p { color:var(--dim); margin-top:var(--space-xs) }
+.reader-release > p { margin-block:var(--space-sm); font-variant-numeric:tabular-nums }
+
+.workspace-line.reader-fields {
+  align-items:flex-end; justify-content:flex-start; gap:var(--space-md);
+  padding-block:var(--space-md) var(--space-lg);
+}
+.workspace-line.reader-fields > label {
+  margin:0; color:var(--dim); font-size:var(--text-small);
+  flex:0 1 15rem; min-width:0;
+}
+.reader-fields .field { display:block; font-size:var(--text-body); min-height:44px }
+.reader-fields > button { min-height:44px; justify-content:center }
+.reader-fields.reader-search > label:first-child { flex:1 1 22rem }
+.reader-fields.reader-search > label:nth-child(2) { flex-basis:9rem }
+
+.reader-scene {
+  --reader-size:clamp(72px,11vh,112px);
+  display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:var(--space-lg);
+  min-width:0; padding-block:clamp(8px,2vh,24px);
+}
+.reader-scene[data-state="empty"] { --reader-size:64px; padding-block:var(--space-sm) }
+.reader-scene > .notice { margin:0 }
+.reader-illustration {
+  display:grid; place-items:center; position:relative; pointer-events:none;
+  width:var(--reader-size); max-width:100%; aspect-ratio:1;
+  background:radial-gradient(ellipse, rgb(245 198 110 / 9%), transparent 70%);
+}
+.reader-illustration .tri-scene { width:100% }
+.reader-scene[data-page="calls"] .reader-illustration {
+  width:calc(2 * var(--reader-size)); aspect-ratio:2;
+}
+.reader-illustration .tri-scene-mark {
+  position:absolute; width:58%; inset:16.83% auto auto 16.83%;
+}
+.reader-illustration > svg {
+  position:absolute; inset:0; width:100%; height:100%; stroke-width:.45; color:var(--gold);
+}
+.workspace-line.reader-progress { gap:var(--space-xs); justify-content:flex-start }
+.reader-progress > button { margin-inline-start:auto }
+.reader-progress .reader-loader { padding:0; flex:none }
+.reader-progress .reader-loader > div { width:32px; height:32px }
+.reader-progress .reader-loader > output { display:none }
+
+.reader-results {
+  margin:var(--space-md) 0; padding:0; list-style:none;
+  border-block:1px solid var(--line);
+}
+.reader-results > .workspace-line {
+  justify-content:flex-start; margin:0; gap:var(--space-xs);
+  padding:var(--space-sm); border-inline-start:2px solid transparent;
+}
+.reader-results > li + li { border-top:1px solid var(--line) }
+.reader-results > li:focus-within {
+  border-inline-start-color:var(--gold); background:var(--panel);
+}
+.reader-results > li > p {
+  flex:1 1 19rem; min-width:0; overflow-wrap:anywhere; padding:var(--space-xs);
+  font-family:var(--mono); font-variant-numeric:tabular-nums;
+}
+.reader-results > li > p.reader-occurrence {
+  flex-basis:26rem; font-family:inherit; line-height:1.65; white-space:pre-wrap;
+}
+.reader-position {
+  display:flex; flex:1 1 100%; min-width:0; align-items:center; justify-content:space-between;
+  flex-wrap:wrap; gap:var(--space-sm); margin-block:var(--space-xs);
+  padding:var(--space-md); border-radius:var(--radius); border:1px solid var(--line);
+  background:var(--night); font-variant-numeric:tabular-nums;
+}
+.reader-position > [role=status] { flex:1 1 22rem; min-width:0; overflow-wrap:anywhere }
+.reader-position > .notice { margin:0 }
+.reader-position .reader-honey-id {
+  margin-top:var(--space-xs); font:var(--text-small)/1.5 var(--mono); color:var(--dim);
+}
+.reader-position .reader-loader { flex-direction:row; padding:0; min-width:0 }
+.reader-position .reader-loader > div { width:32px; height:32px; flex:none }
+.reader-excerpt,.reader-excerpt-actions {
+  flex:1 1 100%; min-width:0; border-top:1px solid var(--line); padding-top:var(--space-sm);
+}
+.reader-excerpt {
+  max-height:18rem; overflow:auto; overscroll-behavior:contain; user-select:text;
+}
+.reader-excerpt code {
+  display:block; font-size:var(--text-body); white-space:pre-wrap; overflow-wrap:anywhere;
+  unicode-bidi:plaintext;
+}
+.reader-excerpt-actions { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-sm) }
+.reader-excerpt-actions > .notice { margin:0 }
+.reader-trace { border-top:1px solid var(--line); margin-top:var(--space-xl) }
+.reader-trace h2 svg { color:var(--gold) }
+@media (max-width:680px) {
+  .reader-fields.workspace-line > label:nth-child(n),
+  .reader-fields.workspace-line > button,
+  .reader-results > li > p,
+  .reader-entry > button { flex:1 1 100%; justify-content:center }
+}
+
+/* Direct calls share the paged results component with ordinary search.
+   Trace only the selected call, never every result or a missing event link. */
+@keyframes tri-reader-path {
+  0% { transform:scaleX(0); opacity:.6 }
+  72% { transform:scaleX(1); opacity:1 }
+  100% { transform:scaleX(1); opacity:0 }
+}
+@keyframes tri-reader-reveal {
+  from { opacity:.8 }
+  to { opacity:1 }
+}
+@media screen and (prefers-reduced-motion:no-preference) {
+  :root:not([data-reduce-motion]) .reader-results:is([aria-label="上游调用"],[aria-label="下游调用"]) > li:has(> button[aria-current="true"]) > p {
+    position:relative;
+  }
+  :root:not([data-reduce-motion]) .reader-results:is([aria-label="上游调用"],[aria-label="下游调用"]) > li:has(> button[aria-current="true"]) > p::after {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    inset-inline:var(--space-xs);
+    bottom:0;
+    height:2px;
+    background:var(--gold);
+    transform-origin:left;
+    opacity:0;
+    animation:tri-reader-path 300ms ease-out;
+  }
+  :root:not([data-reduce-motion]) .reader-position > [role="status"],
+  :root:not([data-reduce-motion]) .reader-excerpt,
+  :root:not([data-reduce-motion]) .reader-trace > .reader-results {
+    animation:tri-reader-reveal var(--motion,120ms) ease-out;
+  }
+}

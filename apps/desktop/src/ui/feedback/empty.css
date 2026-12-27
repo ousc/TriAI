@@ -1,0 +1,21 @@
+.feedback-stars {
+  display: block;
+  inline-size: min(112px, 70%);
+  aspect-ratio: 2;
+  margin: var(--space-md) auto 0;
+  background: url('./stars.svg') center / contain no-repeat;
+  pointer-events: none;
+}
+.feedback-stars + .notice {
+  justify-content: center;
+  margin-block-start: var(--space-xs);
+}
+/* Reader pages already provide a topic-specific illustration. */
+.reader-scene > .feedback-stars { display: none }
+.reader-scene > .feedback-stars + .notice { margin: 0 }
+@media (max-height: 480px) {
+  .feedback-stars { inline-size: min(72px, 60%); margin-top: var(--space-xs) }
+}
+@media (forced-colors: active) {
+  .feedback-stars { display: none }
+}

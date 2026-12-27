@@ -1,0 +1,134 @@
+# Windows 离线依赖
+
+## 首次启动
+
+Windows x64 的内嵌桌面页在未配置后台时提供仓库选择。通过系统目录窗口选择本地 Git 仓库，再选择分支。保存时重新读取分支尖端，记录提交、卷号和完整文件标识。保存结束即释放目录句柄。重启只显示上次保存的仓库名、分支和提交，清除记录后可以重新选择。
+
+当前 Windows 向导仅授予选择、保存、查看和清除权限。首次索引和重开知识库尚未启用。显式指定后台时走独立的认证连接，连接失败不会退回选仓。Windows 原生安装仍待验证。
+
+## 离线打包
+
+Windows x64 构建使用 `internal_build.py` 的 `staged/internal.json` 格式。准备步骤要求 `stage_bundle.COMPLETE_PROGRAMS` 定义的五个独立 x64 程序和固定资源路径。仅含前三个程序的 `staged/bundle.json` 会被拒绝。
+
+上层构建器在写出最终配置后、调用 Tauri 前传入两个独立来源的参数。
+
+- `runtime_root` 是构建方提供的本地运行库目录绝对路径，与应用暂存目录相互独立。
+- `manifest_sha256` 是从受信构建记录取得的运行库清单摘要，使用 64 位小写十六进制。禁止从待核验的运行库目录计算或读取这个预期值。
+
+```python
+from windows import offline
+
+merge = offline.prepare(merge, runtime_root, manifest_sha256)
+```
+
+也可在已有的完整暂存目录上单独执行准备步骤。
+
+```powershell
+python -B tools/release/windows/offline.py apps/desktop/src-tauri/staged/internal.json $RuntimeRoot $ManifestSha256
+```
+
+`$RuntimeRoot` 下的 `resources.json` 使用[随包资源清单](../resources/README.md)格式，列出两条 `kind=runtime` 记录。将安装程序放在其 `assets` 子目录，文件名为 `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` 与 `VC_redist.x64.exe`，并附清单指定的 UTF-8 文本许可。清单摘要由构建方从独立记录取得。运行库安装程序的外层启动器可能是 32 位，目标架构由事先核定的 x64 安装程序摘要绑定。
+
+构建方在所有附带程序就位后执行本步骤，用输出的 `staged/offline/merge.json` 作为完整宿主的 Tauri 合并配置。该文件同时关闭内置 WebView2 获取逻辑并注册 [NSIS 安装前钩子](https://v2.tauri.app/reference/config/#installerhooks)，两项须一起使用。保持暂存目录只读且内容不变。输入缺失或不匹配时保留命令标准错误，停止构建。
+
+安装钩子从包内解压两份依赖，运行 [VC++ x64 安装程序](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)并按 [Microsoft 的注册表检查与脱机安装说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)检查 WebView2。错误日志保存在 `%LOCALAPPDATA%\triAI\offline-install.log`。VC++ 返回 3010 时先重启，再运行安装程序。其余非零状态停止安装，包括已有更新版本导致的安装冲突。
+
+## 内部封装
+
+命令行入口只准备合并配置。受保护的 Windows x64 构建任务通过 `internal_build.build` 调用 `offline.bundle`。构建任务需预置兼容的 [Tauri CLI](https://v2.tauri.app/reference/cli/#bundle)、NSIS 和插件缓存，并设置 `TRIAI_WINDOWS_RUNTIME_ROOT` 与 `TRIAI_WINDOWS_RUNTIME_SHA256`。Cargo 使用离线模式，构建机还需独立限制网络访问。
+
+1. 上层完成原生服务与读取器预检，核对资源和五个程序，调用 `prepare`，再用同一份合并配置执行 `cargo tauri build --no-bundle`。
+2. `bundle` 核对已编译的 `triai-desktop.exe` 和上层传入的摘要。在临时目录重建离线配置，逐文件对照实际暂存目录，包括安装钩子、运行库和许可。已有安装器输出、额外文件或重新定向的目录均会中止封装。
+3. [Tauri bundle](https://v2.tauri.app/reference/cli/#bundle) 只生成 NSIS 安装器，指定 `--no-sign --no-binary-patching`。封装结束后复核宿主、暂存目录、配置和图标，并检查唯一输出的 PE 文件头和摘要。
+
+上层将报告写入 `windows-installer.json`，记录构建身份、宿主、附带程序、清单、运行库和安装器摘要。报告范围限于输入和输出文件，包内文件还需安装后逐项核验。此步骤不签名、不安装，也不授予发布权限。
+
+## 安装向导
+
+[Tauri NSIS 配置](https://v2.tauri.app/reference/config/#nsisconfig)使用宿主构建生成的 `generated/icon.ico`。安装前准备阶段从 [三女神版画](../../../assets/triai.svg) 生成 164 × 314 的 24 位侧栏位图，沿用深夜蓝与蜂蜜金。图像生成只用 Python 标准库。调整 SVG 的图层或路径命令后需同步检查 [artwork.py](artwork.py)。
+
+[欢迎与完成页](welcome.nsh)使用系统语言选择简体中文或英文。交互安装时可看到运行库进度、重启提示和文件检查错误。完成页的启动选项默认不勾选。静默和被动模式保留退出码，不等待用户确认。位图和向导文本只参与 NSIS 编译。
+
+在 Windows 验收时分别核对两种语言下的欢迎页、目录提示、完成页与安装图标，并检查 100% 和 150% 显示缩放下的文字换行。静默验收时检查日志和退出码。
+
+## 安装位置
+
+合并配置里的 `staged/` 相对 `apps/desktop/src-tauri/` 解析。[Tauri 的 NSIS 打包器](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs)会从附带程序文件名中移除目标三元组。[安装模板](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi)将它们放入用户选定的安装目录。
+
+- `$INSTDIR` 包含宿主、`triai.exe`、`triai-daemon.exe`、`triai-analyzer.exe`、`triai-reader.exe` 与 `triai-bootstrap.exe`。
+- `$INSTDIR\staged` 包含应用资源清单和资源。`offline` 子目录保留运行库清单与许可。两份安装程序只解压到 NSIS 临时目录。
+
+准备步骤按两份清单生成带 UTF-8 BOM 的 `installed.nsh`。安装后钩子检查宿主和五个程序能否读取首字节，并核对两份清单、每个应用资源及随附许可、两份运行库所需许可的实际文件长度。检查失败时，安装器记录相对路径并返回非零状态，安装目录可能已写入部分文件。日志使用 [UTF-16LE](https://nsis.sourceforge.io/Docs/Chapter4.html#filewriteutf16le)，在非中文系统上也能记录中文文件名。长度检查无法发现等长替换，安装验收仍须复核摘要。
+
+`internal_build.py` 的原生服务与隔离读取器预检目前仅支持 Linux。Windows 构建会在封装前停止。待 Windows 原生联验接通后，需在断网、无预装 WebView2 的 Windows x64 主机验证中文路径安装、宿主启动和命名管道连接，并比对实际安装的宿主、附带程序和资源摘要。按[安装验收](../install/README.md)保留实际记录。
+
+## 安装后复核
+
+在隔离的 Windows x64 验收机上完成安装，退出桌面程序和后台，确保复核期间只有验收账户能修改安装树。将验收工具及其依赖保存在安装目录外，使用原生 x64 Python 3.11 或更新版本运行。
+
+```powershell
+python -I -B tools/release/windows/verify_installed.py $InstallDir $Installer $ApprovedInventory $InventorySha256
+if ($LASTEXITCODE -ne 0) { throw '安装复核失败' }
+```
+
+前三个参数依次为安装目录、原 NSIS 安装器和外部核准清单，均使用本地固定磁盘上的绝对路径。安装器及核准清单放在安装目录外。最后一个参数从独立审批记录取得，值为清单原始字节的 SHA-256。不要从待测安装树自行生成核准清单。构建期的 `windows-installer.json` 仅记录打包输入和制品，缺少安装后生成的文件。
+
+核准清单使用 UTF-8 JSON 对象，包含下表全部字段。摘要均为 64 位小写十六进制。
+
+| 字段 | 取值 |
+| --- | --- |
+| schema | `triai-windows-installed/1` |
+| target | `x86_64-pc-windows-msvc` |
+| version | 三段式数字版本 |
+| commit | 40 或 64 位小写十六进制 Git 提交号 |
+| installer_sha256 | 原 NSIS 安装器的摘要 |
+| files | 从安装目录起算的相对路径到文件摘要的映射，路径分隔符为 `/` |
+
+`files` 应列出 `triai-desktop.exe`、五个附带程序、`staged/resources.json`、`staged/offline/resources.json`、所有应用资源及许可和运行库许可。若安装器生成 `uninstall.exe`，也要独立核准其摘要并按实际大小写列出。清单上限为 4 MiB、8192 个文件。多余文件或目录、路径重定向、硬链接和摘要不一致均会中止复核。
+
+工具依次运行安装目录中后台程序的 `--verify-reader-pair` 和 `--verify-reader-startup`，核对安装配对和受限读取器的启动、握手、空输入拒绝退出。任一步失败返回非零状态。全部通过后标准输出才会写出一条 JSON 记录，供验收留档。记录中的 `isolation_checked`、`native_service`、`release_authorized` 保持为 false。文件和网络隔离、真实查询及桌面首启仍需独立验收。
+
+## Skill 与 MCP 模板
+
+应用清单 `staged/resources.json` 和外部核准清单的 `files` 都须覆盖以下六项。
+路径相对于安装目录中的 `staged/assets/integrations/`。安装复核会单独检查这组文件，
+两份清单同时漏项也会失败。离线运行库清单仍只列出两个运行库。
+
+- `skills/triai/SKILL.md` 和 `skills/triai/references/queries.json`
+- `clients/codex.toml`、`clients/claude-code.json`、`clients/cursor.json` 和 `clients/render.py`
+
+模板保留 `__TRIAI_EXE__` 占位符。使用 Python 3.11 或更高版本运行 `render.py` 时，
+传入安装目录下 `triai.exe` 的绝对路径。脚本只预览配置，可用 `--store` 指定已授权的
+本地服务目录。`--desktop` 仅适用于 Linux。安装和复核均不执行预览脚本，也不修改客户端配置。
+
+## 签后配对与安装复核
+
+签署和时间戳会改变程序摘要。先单独签署读取器，保留最终字节。由独立验签方核准读取器记录，再在无签署权限的原生 x64 构建环境重编后台。签署后台后，核准新的安装清单，按上节执行配对和启动检查。
+
+```powershell
+python -IB tools/release/sign/windows/review.py $handoff $handoffSha256 --reader-pin $pin --daemon-build $daemonBuild --manifest $manifest --inspection $inspection --report $report
+```
+
+发布控制方独立提供交接记录和摘要。交接记录的 schema 为 `triai-windows-handoff/1`，build 为最终安装器的单项构建记录，identity 与平台报告的发布者一致。其余字段为 SHA-256。
+
+| 字段 | 核准内容 |
+| --- | --- |
+| reader_pin_sha256 | 签后读取器记录，包含最终时间戳 |
+| lock_sha256 | 构建提交的 Cargo.lock |
+| daemon_build_sha256 | 绑定读取器的后台构建记录 |
+| signed_daemon_sha256 | 上述后台完成签署和时间戳后的程序 |
+| inventory_sha256 | 外部核准的完整安装清单 |
+| inspection_sha256 | verify_installed.py 输出 |
+| report_sha256 | 独立平台验签报告 |
+
+复核按路径逐项匹配安装清单与验签报告中的 EXE 和 DLL，包括语法工具与实际存在的卸载器。读取器在后台编译后须保持原签名、时间戳和摘要。此步骤核对既有记录，原生证书链验证、隔离查询和发布审批分别执行。
+
+### 后台编译输入
+
+在隔离的 Windows x64 MSVC 环境使用 Python 3.11+、已配置的原生工具链和离线依赖。将输出放在工作树外的新路径，保留标准输出的 UTF-8 JSON 作为 daemon-build 记录。
+
+```powershell
+python -IB tools/release/sign/windows/build_daemon.py $reader --pin $pin --pin-sha256 $pinSha256 --publisher $publisher --commit $commit --version $version --output $output
+```
+
+读取器记录包含 schema（`triai-windows-reader-pin/1`）、target、commit、version、lock_sha256，以及独立平台报告中读取器的完整回执字段 path、sha256、publisher、signature、chain、timestamp、timestamp_chain。时间戳使用 UTC，末尾为 Z。path 固定为 `triai-reader.exe`。审批摘要和发布者从受保护渠道取得。

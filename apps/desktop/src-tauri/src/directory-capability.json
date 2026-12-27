@@ -1,0 +1,7 @@
+{
+  "identifier": "repository-directory-local",
+  "description": "List names from the authorized repository snapshot.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-repository-directory"]
+}

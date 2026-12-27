@@ -1,0 +1,106 @@
+//! Launch only the bootstrap explicitly configured by the native host.
+use serde_json::Value;
+use std::path::Path;
+
+#[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+mod unix;
+
+#[cfg(installed_bootstrap)]
+pub(crate) fn install_roots(resources: std::path::PathBuf, data: std::path::PathBuf) {
+    unix::install_roots(resources, data);
+}
+
+pub(super) fn call_enabled() -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { unix::call_enabled() }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    { false }
+}
+
+pub(super) fn source_enabled() -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { unix::source_enabled() }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    { false }
+}
+
+pub(super) fn open_enabled(expected: &Value) -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { unix::reopen(expected).is_ok() }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    { let _ = expected; false }
+}
+
+/// Only the published store and its binding are needed on restart. Never
+/// run the producer or resolve a branch from an offline checkout here.
+pub(super) fn reopen(
+    bridge: &crate::service::Bridge,
+    expected: &Value,
+    active: impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if !active() { return Err("STALE"); }
+        let host = unix::reopen(expected)?;
+        let (root, workspace, release, child) = host.start(active)?;
+        bridge.activate(root, workspace, &release, child)
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = (bridge, expected, active);
+        Err("FORBIDDEN")
+    }
+}
+
+/// Only a successful, independently checked build may attempt activation.
+/// A spawned child is always transferred to the bridge, even on cancellation.
+pub(super) fn connect(
+    bridge: &crate::service::Bridge,
+    expected: &Value,
+    api_slot: bool,
+    active: impl Fn() -> bool,
+) -> Result<bool, &'static str> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if !active() { return Err("STALE"); }
+        let Some(host) = unix::after_build(expected, api_slot)? else { return Ok(false) };
+        let (root, workspace, release, child) = host.start(active)?;
+        bridge.activate(root, workspace, &release, child)?;
+        Ok(true)
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = (bridge, expected, api_slot, active);
+        Ok(false)
+    }
+}
+
+pub(super) fn enabled() -> bool {
+    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+    { unix::enabled() }
+    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
+    { false }
+}
+
+pub(super) fn run(
+    dir: &Path,
+    expected: &Value,
+    roots: &[std::path::PathBuf],
+    api_slot: bool,
+    active: impl Fn() -> bool,
+) -> Result<Value, &'static str> {
+    if !active() { return Err("STALE"); }
+    if api_slot {
+        #[cfg(all(installed_bootstrap, target_os = "linux"))]
+        return unix::configured_api(expected, roots)?.run(dir, expected, active);
+        #[cfg(not(all(installed_bootstrap, target_os = "linux")))]
+        return Err("FORBIDDEN");
+    }
+    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+    { unix::configured(expected, roots)?.run(dir, expected, active) }
+    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
+    {
+        let _ = (dir, expected, roots);
+        Err("UNAVAILABLE")
+    }
+}

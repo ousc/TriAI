@@ -1,0 +1,16 @@
+name: Cross-platform verification
+on:
+  push:
+    branches: ['verification/triai-*']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    uses: ./.github/workflows/native.yml
+  desktop-linux:
+    uses: ./.github/workflows/desktop-linux.yml
+    with:
+      package: false
+      appimage: false

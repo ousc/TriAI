@@ -1,0 +1,193 @@
+[
+  {
+    "request": {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triai_context","arguments":{}}},
+    "expected": {
+      "workspace": "fixture",
+      "release": "demo-attach",
+      "rule_version": "triai/1",
+      "targets": [],
+      "snapshots": [],
+      "changes": []
+    }
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_search",
+        "arguments": {"workspace":"fixture","release":"demo-attach","text":"refAt","mode":"exact","limit":10}
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","coverage":"unknown","next_cursor":null,"items":[]}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_references",
+        "arguments": {"workspace":"fixture","release":"demo-attach","target":"0","declaration":"0"}
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","coverage":"unknown","next_cursor":null,"items":[]}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_calls",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "target": "0",
+          "symbol": "0",
+          "direction": "incoming",
+          "scope": "direct"
+        }
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","coverage":"unknown","next_cursor":null,"items":[]}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_trace",
+        "arguments": {"workspace":"fixture","release":"demo-attach","run":"0","send":"1"}
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","coverage":"unknown","next_cursor":null,"items":[]}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 6,
+      "method": "tools/call",
+      "params": {"name":"triai_impact","arguments":{"workspace":"fixture","release":"demo-attach","change":"0"}}
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","coverage":"unknown","next_cursor":null,"items":[]}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 7,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_query",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "request": {"op":"ask","query":["atom","R01","0","0","1"]}
+        }
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","result":{"op":"ask","member":true}}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 8,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_query",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "request": {"op":"select","relation":"R01","args":["0",null,null]}
+        }
+      }
+    },
+    "expected": {
+      "workspace": "fixture",
+      "release": "demo-attach",
+      "result": {"op":"select","rows":[["0","0","1"]],"next_cursor":null}
+    }
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 9,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_query",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "request": {
+            "op": "ask",
+            "query": [
+              "witness",
+              [
+                "both",
+                ["atom","R01","0","0",["var",0]],
+                ["absent",["atom","R01","0","0","18446744073709551615"]]
+              ]
+            ]
+          }
+        }
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","result":{"op":"ask","member":true}}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_explain",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "subject": {"relation":"R01","args":["0","0","1"]},
+          "view": "summary"
+        }
+      }
+    },
+    "expected": {
+      "workspace": "fixture",
+      "release": "demo-attach",
+      "rule_version": "triai/1",
+      "result": {"view":"summary","member":true,"honey_id":"fixture-atom","relation":"R01","args":["0","0","1"]}
+    }
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_query",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "request": {"op":"ask","query":["atom","R01","0","0","0"]}
+        }
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","result":{"op":"ask","member":false}}
+  },
+  {
+    "request": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "tools/call",
+      "params": {
+        "name": "triai_query",
+        "arguments": {
+          "workspace": "fixture",
+          "release": "demo-attach",
+          "request": {"op":"select","relation":"R69","args":["0",null,"0"]}
+        }
+      }
+    },
+    "expected": {"workspace":"fixture","release":"demo-attach","result":{"op":"select","rows":[],"next_cursor":null}}
+  }
+]

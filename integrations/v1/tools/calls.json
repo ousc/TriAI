@@ -1,0 +1,47 @@
+{
+  "name": "triai_calls",
+  "description": "Look up incoming or outgoing direct possible calls (R14 + R18), or static reachability (R19).",
+  "annotations": {"readOnlyHint":true,"openWorldHint":false},
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "target": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+      "symbol": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+      "direction": {"enum":["incoming","outgoing"]},
+      "scope": {"enum":["direct","reachable"]},
+      "limit": {"type":"integer","minimum":1,"maximum":100},
+      "cursor": {"type":"string","minLength":1}
+    },
+    "required": ["workspace","release","target","symbol","direction","scope"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {"type":"string","minLength":1},
+      "release": {"type":"string","minLength":1},
+      "coverage": {"enum":["complete","partial","unknown"]},
+      "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]},
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "caller": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "callee": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "site": {"type":"string","pattern":"^(0|[1-9][0-9]*)$"},
+            "honey_id": {"type":"string","minLength":1}
+          },
+          "required": ["caller","callee","honey_id"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["workspace","release","coverage","next_cursor","items"],
+    "additionalProperties": false
+  }
+}

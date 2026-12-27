@@ -1,0 +1,116 @@
+@import './ui/tokens.css';
+@import './ui/controls.css';
+* { box-sizing: border-box }
+body,h1,h2,p,pre { margin: 0 }
+svg { width: 17px; height: 17px; flex-shrink: 0; stroke-width: 1.7 }
+button,.flex,.brand,.title,.meta,header,.tools,.search,.columns,.call,.section,.source,.record,h2,.label {
+  display: flex; align-items: center; gap: 9px;
+}
+.call:hover { background: #1b2b43; color: white }
+code,kbd,pre { font: 12px/1.7 var(--mono) }
+kbd { margin-left: auto; color: var(--dim); font-size: 11px }
+small { display: block; font-size: var(--text-small); color: var(--dim); font-weight: 400 }
+.shell { display: grid; grid-template-columns: 208px minmax(0,1fr); min-height: 100vh }
+nav { display: flex; flex-direction: column; padding: 0 14px 16px; height: 100vh; position: sticky; top: 0; background: #09111f; border-right: 1px solid var(--line); overflow: auto }
+.brand { height: 80px; font-size: 23px; font-weight: 650; margin-left: 9px; position: relative; letter-spacing: -.8px }
+.brand svg { color: var(--gold); width: 31px; height: 31px }
+.brand svg+svg { position: absolute; width: 14px; height: 14px; left: 8.5px; fill: currentColor }
+.workspace,.title button,.search { border: 1px solid #324057; background: var(--panel); border-radius: 7px }
+.workspace svg:last-child,.label,.kind,.location svg:last-child { margin-left: auto }
+nav small { margin: 28px 10px 8px }
+nav button { margin-bottom: 4px; gap: 11px; min-height: 40px }
+nav [aria-current] { background: #2a2830; color: var(--gold) }
+.settings { margin-top: auto }
+header { height: 55px; border-bottom: 1px solid var(--line); color: var(--dim); padding: 0 3vw; font-size: 13px }
+.label { color: var(--gold); background: #322b24; font-size: var(--text-small); padding: 3px 8px; border-radius: 5px; gap: 5px }
+.label svg { width: 13px }
+section { max-width: 1560px; padding: 28px 3vw 42px; margin: auto }
+.title,.tools,.columns,.flex,.source { justify-content: space-between }
+h1 { font-size: var(--text-title); font-weight: 600 }
+h2 { font-size: var(--text-heading) }
+.meta { margin: 7px 0 23px; color: var(--dim); font-size: 13px }
+.meta svg,.added .item { color: var(--positive) }
+.reader { display: grid; grid-template-columns: minmax(0, 1fr) minmax(290px, 32%); gap: 18px; align-items: start }
+.panel,.honey,.setup { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); min-width: 0; overflow: hidden }
+.panel { overflow-x: auto }
+.tools,.columns { padding: 13px 16px; color: var(--dim); font-size: 13px; border-bottom: 1px solid var(--line) }
+.tools { min-height: 64px }
+.tools label { display: flex; gap: 6px; align-items: center; accent-color: var(--gold) }
+.search { flex: 1; min-width: 0; max-width: 360px; padding: 0 10px; background: #0b1525; height: 36px }
+.search input { outline: 0; flex: 1; color: white }
+.search input::placeholder { color: var(--dim) }
+.search button { padding: 2px }
+.columns { padding-block: 8px; font-size: var(--text-small); background: #152136 }
+.call,.event { border-bottom: 1px solid #202e43; gap: 0; padding-right: 16px; position: relative }
+.call:last-child,.event:last-child { border-bottom: 0 }
+.call > button:first-child,.stub { width: 24px; padding: 3px }
+.item { flex: 1; text-align: left; border-radius: 0; min-height: 66px; padding: 8px 0; gap: 10px }
+.item strong { font: 600 14px var(--mono); color: #edf4ff }
+.item svg,.section svg,.record svg,.changed .item,.context { color: var(--gold) }
+.item small { font: 11px/1.8 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.item span { min-width: 0 }
+.call .item:hover:not(:disabled) { background: transparent }
+.active,.event[aria-pressed=true],td button[aria-pressed=true] { background: #2a2a30; box-shadow: inset 3px 0 var(--gold) }
+.kind { font-size: var(--text-small); flex-shrink: 0; color: var(--dim) }
+.ipc { color: #90e6d7; padding: 2px 8px; border-radius: 4px; background: #163b40 }
+.honey { padding: 19px; position: sticky; top: 16px }
+.section { padding-bottom: 16px; border-bottom: 1px solid var(--line) }
+.honey h2 { margin: 22px 0 10px; font-family: var(--mono) }
+p { line-height: 1.8; color: var(--dim); font-size: 13px }
+.source { margin: 24px 0 5px; font-size: 13px }
+.source code,.tools span,.title code { color: var(--dim) }
+.location,.context { width: 100%; padding-inline: 0; font-size: var(--text-small); overflow-wrap: anywhere }
+.context { justify-content: center }
+pre { overflow: auto; padding: 12px 0; background: #091322; border-radius: 7px; margin: 5px 0; font-size: var(--text-small) }
+pre span { display: block; min-width: max-content; padding-right: 12px }
+pre i { margin: 0 9px; font-style: normal; color: var(--dim) }
+.highlight { color: #f7d394; background: #302b25 }
+.record { flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 20px; font-size: 13px }
+dl { width: 100%; display: grid; grid-template-columns: auto 1fr; gap: 10px; margin-bottom: 0 }
+dt { color: var(--dim) }
+dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums }
+table { border-collapse: collapse; width: 100%; font: 13px var(--mono) }
+td,th { text-align: left; padding: 0; border-bottom: 1px solid var(--line) }
+th { padding: 15px 10px; font-weight: 500 }
+td .item { width: 100%; padding: 10px; min-height: 54px }
+.legend { padding: 14px }
+.legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--gold); margin: 0 4px }
+.legend i+i { margin-left: 16px; background: var(--positive) }
+.event { width: 100%; padding: 10px 16px; gap: 10px; font-size: 13px }
+.event span:first-child { width: 90px }
+.event code { width: 40px; text-align: right }
+.axis { display: flex; justify-content: space-between; margin: 15px 60px 8px 112px; color: var(--dim); font: 12px var(--mono) }
+.track { position: relative; height: 40px; flex: 1; background: repeating-linear-gradient(90deg, #334054 0 1px, transparent 1px 25%); border-right: 1px solid #334054 }
+.track i { position: absolute; top: 14px; height: 12px; background: #76aeda; border-radius: 3px }
+[aria-pressed=true] .track i { background: var(--gold) }
+.empty,.setup { max-width: 440px; margin: 10vh auto; padding: 28px }
+.empty { text-align: center }
+.empty > svg { width: 38px; height: 38px; color: var(--gold) }
+.empty h2,.empty button { justify-content: center; margin: 12px auto }
+.setup label { display: block; margin: 21px 0; color: #b8c6da }
+@media (max-width: 1090px) {
+  .shell { grid-template-columns: 166px minmax(0,1fr) }
+  nav { padding-inline: 9px }
+  nav kbd { display: none }
+  section { padding-inline: 18px }
+  .reader { gap: 12px; grid-template-columns: minmax(0,1fr) 270px }
+  .honey { padding: 14px }
+}
+@media (max-width: 920px) {
+  .reader { grid-template-columns: minmax(0,1fr) }
+  .honey { position: static }
+}
+@media (max-width: 660px) {
+  .shell { display: block }
+  nav { position: static; flex-direction: row; height: auto; padding: 6px; gap: 3px; flex-wrap: wrap }
+  nav small,.brand { display: none }
+  nav button { font-size: var(--text-small); margin: 0; padding: 4px; gap: 3px }
+  .settings { margin: 0 }
+  section { padding: 16px 8px }
+  h1 { font-size: 20px }
+  .meta { flex-wrap: wrap; font-size: 11px }
+  .call { min-width: 340px }
+}
+.workspace-dialog { background: transparent; color: var(--ink); border: 0; padding: 0; width: min(440px, 94vw) }
+.workspace-dialog::backdrop { background: rgb(4 10 22 / 78%) }
+.workspace-dialog .setup { margin: 0 }

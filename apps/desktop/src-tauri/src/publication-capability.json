@@ -1,0 +1,7 @@
+{
+  "identifier": "publication-local",
+  "description": "Browse approved releases and submit decisions only with a separate host review grant.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-publication"]
+}

@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUpRight, Search, X } from 'lucide-react'
+import { ServiceError, type Release } from '../../api/contracts'
+import { Notice } from '../../ui/Controls'
+import { useReadingFilter, useReturnFocus } from '../reading'
+import { ChannelStatus, fingerprint, labels, pinnedChannels, type Channels } from './ChannelStatus'
+import './search.css'
+
+const groups = {code:'代码', document:'文档', runtime:'运行记录'}
+type Origin = keyof typeof groups
+type Mode = 'exact'|'hybrid'
+export type SearchRequest = Release & {
+  text:string; repository?:string; origin?:Origin; mode:Mode; cursor?:string
+}
+export type SearchLocation = Release & {
+  repository:string; origin:Origin; entity:string; fragment:string
+}
+export type SearchHit = SearchLocation & {
+  label:string; excerpt:string; reason:string; score:number
+} & ({channel:'exact'} | {channel:'text'|'vector'; generation:string})
+export type SearchResult = Release & {
+  channels:Channels; items:SearchHit[]; next_cursor:string|null
+  coverage:'complete'|'partial'|'unknown'
+}
+// The host applies repository/source filters BEFORE pagination, pins a single
+// ranked window and resolves opaque fragments against that same release.
+export type SearchHost = {
+  repositories:readonly string[]
+  search:(request:SearchRequest,signal:AbortSignal)=>Promise<SearchResult>
+  locate:(location:SearchLocation)=>void | {title:string; text:string}
+}
+type Props = {context:Release; host:SearchHost}
+
+function locationOf(hit:SearchHit):SearchLocation {
+  const {workspace,release,repository,origin,entity,fragment} = hit
+  return {workspace,release,repository,origin,entity,fragment}
+}
+
+type Window = SearchResult & { mode:Mode; seen:Set<string>; excluded:boolean }
+
+function merge(host:SearchHost, req:SearchRequest, result:SearchResult, previous?:Window):Window {
+  const sameRelease = (x:Release) => x.workspace === req.workspace && x.release === req.release
+  if (!sameRelease(result)) throw new ServiceError('BAD_FRAME')
+  const channels = pinnedChannels(req,result.channels)
+  const seen = new Set(previous?.seen)
+  if (previous && fingerprint(previous.channels) !== fingerprint(channels)) throw new ServiceError('BAD_CURSOR')
+  if (result.next_cursor !== null) {
+    if (!result.next_cursor || seen.has(result.next_cursor)) throw new ServiceError('BAD_CURSOR')
+    seen.add(result.next_cursor)
+  }
+  const key = (item:SearchHit) => JSON.stringify(locationOf(item))
+  const items = new Map<string,SearchHit>(previous?.items.map(item => [key(item),item] as const))
+  let excluded = previous?.excluded ?? false
+  for (const hit of result.items) {
+    if (!sameRelease(hit) || !host.repositories.includes(hit.repository) ||
+        (req.repository && req.repository !== hit.repository) || !Object.hasOwn(groups,hit.origin) ||
+        (req.origin && req.origin !== hit.origin) || !hit.entity || !hit.fragment || !Number.isFinite(hit.score) ||
+        (hit.channel !== 'exact' && (req.mode === 'exact' || !hit.generation ||
+          channels[hit.channel]?.generation !== hit.generation))) {
+      excluded = true
+      continue
+    }
+    if (!items.has(key(hit))) items.set(key(hit),hit)
+  }
+  const coverage = [result.coverage, previous?.coverage]
+  return {...result,channels,items:[...items.values()],seen,excluded,mode:req.mode,
+    coverage:coverage.includes('unknown') ? 'unknown' : coverage.includes('partial') ? 'partial' : 'complete'}
+}
+
+function Results({host,request,restart,reset}:{
+  host:SearchHost; request:SearchRequest; restart:()=>void; reset?:()=>void
+}) {
+  const [page,setPage] = useState<Window>()
+  const restore = useReturnFocus('search')
+  const [preview,setPreview] = useState<{title:string; text:string; key:string}>()
+  const errors = {
+    timeout:'检索超时',
+    expired:'发布或索引版本不一致',error:'无法读取检索结果',
+    invalid:'检索条件无效',missing:'指定发布不可用',
+    denied:'无权查看结果',
+  }
+  const [state,setState] = useState<'busy'|'ready'|'cancelled'|keyof typeof errors>('busy')
+  const active = useRef<AbortController|null>(null)
+  const busy = state === 'busy'
+  function cancel() {
+    active.current?.abort()
+    setState('cancelled')
+  }
+  async function load(controller:AbortController, prev?:Window) {
+    const {signal} = controller
+    if (signal.aborted) return
+    setState('busy')
+    let req:SearchRequest = prev?.next_cursor ? {...request,mode:prev.mode,cursor:prev.next_cursor} : request
+    try {
+      let result:SearchResult
+      try {
+        result = await host.search(req,signal)
+      } catch (error) {
+        if (signal.aborted || prev || req.mode !== 'hybrid' ||
+          !(error instanceof ServiceError && error.code === 'INDEX_NOT_READY')) throw error
+        req = {...request,mode:'exact'}
+        result = await host.search(req,signal)
+      }
+      if (signal.aborted) return
+      if (request.mode==='hybrid' && req.mode==='exact') {
+        result = {...result,channels:{text:null,vector:null},
+          coverage:result.coverage==='unknown'?'unknown':'partial'}
+      }
+      setPage(merge(host,req,result,prev))
+      setState('ready')
+    } catch (error) {
+      if (signal.aborted) return
+      const code = error instanceof ServiceError && error.code
+      if (code === 'FORBIDDEN' || code === 'UNAUTHORIZED' || code === 'NO_RELEASE') setPage(undefined)
+      setState(code==='BAD_CURSOR'||code==='BAD_FRAME'?'expired':
+        code==='NO_RELEASE'?'missing':code==='BAD_QUERY'?'invalid':code==='TIMEOUT'?'timeout':
+        code==='UNAUTHORIZED'||code==='FORBIDDEN'?'denied':code==='CANCELLED'?'cancelled':'error')
+    }
+  }
+  useEffect(() => {
+    const controller = new AbortController()
+    setPage(undefined)
+    setPreview(undefined)
+    setState('busy')
+    active.current = controller
+    const timer = setTimeout(() => void load(controller),150)
+    return () => {
+      clearTimeout(timer)
+      active.current?.abort()
+    }
+    // The parent keys each result window by the entire request and attempt.
+  },[host])
+  return <div aria-label="搜索结果" role="region">
+    {page && <ChannelStatus channels={page.channels} onlyExact={request.mode==='exact'} busy={busy} retry={restart}/>}
+    {busy && <div className="lookup-line"><span role="status">检索中…</span>
+      <button onClick={cancel}><X aria-hidden="true"/>取消</button></div>}
+    {state === 'cancelled' && <div className="lookup-line">已取消检索<button onClick={restart}>重新搜索</button></div>}
+    {state!=='busy' && state!=='ready' && state!=='cancelled' && <div className="lookup-line">
+      <Notice tone="error">{errors[state]}</Notice>
+      {state!=='denied' && <button onClick={restart}>重新搜索</button>}
+    </div>}
+    {page && <>
+      {page.excluded && <Notice>已排除不匹配项</Notice>}
+      {(page.items.length>0 || page.coverage!=='complete') && <p role="status">候选 · {page.items.length}
+        {page.coverage==='unknown'?' · 覆盖范围未知':page.coverage==='partial'?' · 部分覆盖':''}</p>}
+      {!page.items.length && state==='ready' && page.coverage==='complete' && !page.next_cursor && !page.excluded && <div className="lookup-line">
+        <span role="status">无匹配结果</span>{reset && <button onClick={reset}>清除筛选</button>}
+      </div>}
+      {Object.entries(groups).map(([origin,label]) => {
+        const hits = page.items.filter(hit=>hit.origin===origin)
+        return hits.length > 0 && <div className="lookup-group" key={origin}>
+          <h2>{label} <small>{hits.length}</small></h2>
+          <ul>{hits.map(hit => <li key={JSON.stringify(locationOf(hit))}>
+            <div className="lookup-line">
+              <strong>{hit.label}</strong><span>{hit.repository}</span>
+              <button {...restore(JSON.stringify(locationOf(hit)))} onClick={()=>{
+                const location = locationOf(hit)
+                const detail = host.locate(location)
+                setPreview(detail ? {...detail,key:JSON.stringify(location)} : undefined)
+              }} aria-label={'定位片段 '+hit.label}>
+                定位片段<ArrowUpRight aria-hidden="true"/>
+              </button>
+            </div>
+            <pre>{hit.excerpt}</pre>
+            {preview && preview.key===JSON.stringify(locationOf(hit)) && <div role="region" aria-label={preview.title}>
+              <div className="lookup-line">
+                <strong>{preview.title}</strong>
+                <button aria-label="收起片段" onClick={()=>setPreview(undefined)}>收起</button>
+              </div>
+              <pre>{preview.text}</pre>
+            </div>}
+            <small>{labels[hit.channel]} · {hit.reason} · 相关度 {hit.score.toLocaleString('zh-CN',{maximumSignificantDigits:4})}</small>
+          </li>)}</ul>
+        </div>
+      })}
+      {page.next_cursor && (state==='ready'||state==='cancelled') &&
+        <button onClick={()=>{
+          active.current?.abort()
+          const controller = new AbortController()
+          active.current = controller
+          void load(controller,page)
+        }}>加载更多</button>}
+    </>}
+  </div>
+}
+
+function SearchForm({context,host}:Props) {
+  const [text,setText] = useReadingFilter('search.text','')
+  const [composing,setComposing] = useState(false)
+  const [repository,setRepository] = useReadingFilter('search.repository','')
+  const [origin,setOrigin] = useReadingFilter<Origin|''>('search.origin','')
+  const [mode,setMode] = useReadingFilter<Mode>('search.mode','hybrid')
+  const [attempt,setAttempt] = useState(0)
+  const restart = () => setAttempt(n=>n+1)
+  const reset = () => { setOrigin(''); setRepository(''); setMode('hybrid') }
+  const request:SearchRequest = {...context,text:text.trim(),mode,repository:repository||undefined,origin:origin||undefined}
+  return <div className="lookup">
+    <p>发布 <code>{context.release}</code></p>
+    <form role="search" onSubmit={event=>{event.preventDefault(); if (!composing) restart()}}>
+      <label>检索内容<input className="field" type="search" value={text}
+        onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
+        onChange={e=>setText(e.target.value)}/></label>
+      <label>仓库<select className="field" value={repository} onChange={e=>setRepository(e.target.value)}>
+        <option value="">所有仓库</option>
+        {host.repositories.map(id=><option key={id} value={id}>{id}</option>)}
+      </select></label>
+      <label>来源<select className="field" value={origin} onChange={e=>setOrigin(e.target.value as Origin|'')}>
+        <option value="">全部来源</option>
+        {Object.entries(groups).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+      </select></label>
+      <label>方式<select className="field" value={mode} onChange={e=>setMode(e.target.value as Mode)}>
+        <option value="hybrid">混合</option><option value="exact">精确</option>
+      </select></label>
+      <button className="primary" disabled={!request.text || composing}><Search aria-hidden="true"/>搜索</button>
+    </form>
+    {request.text && !composing && <Results key={JSON.stringify([request,attempt])} request={request}
+      host={host} restart={restart} reset={repository || origin || mode!=='hybrid'?reset:undefined}/>}
+  </div>
+}
+
+export function SearchPage(props:Props) {
+  return <SearchForm key={JSON.stringify([props.context.workspace,props.context.release,props.host.repositories])} {...props}/>
+}

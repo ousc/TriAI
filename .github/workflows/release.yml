@@ -1,0 +1,80 @@
+name: Release rehearsal (isolated)
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PROTECTED: ${{ github.ref_protected }}
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      identity: ${{ steps.freeze.outputs.identity }}
+    steps:
+      - name: Require a protected tag creation
+        env:
+          CREATED: ${{ github.event.created }}
+        run: test "$PROTECTED" = true && test "$CREATED" = true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - id: freeze
+        shell: bash
+        run: |
+          identity=$(python3 -B tools/release/publish/drill.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --protected "$PROTECTED")
+          [[ "$identity" =~ ^[a-f0-9]{64}$ ]]
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "Synthetic candidate $identity for $GITHUB_SHA. No installers or signatures." >> "$GITHUB_STEP_SUMMARY"
+  bundle:
+    needs: candidate
+    uses: ./.github/workflows/bundle.yml
+    with:
+      mode: rehearsal
+      commit: ${{ github.sha }}
+  before-sign:
+    needs: [candidate, bundle]
+    runs-on: ubuntu-24.04
+    environment: rehearsal-sign
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Review the frozen inputs without signing credentials
+        env:
+          EXPECTED: ${{ needs.candidate.outputs.identity }}
+        run: |
+          actual=$(python3 -B tools/release/publish/drill.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --protected "$PROTECTED")
+          test "$actual" = "$EXPECTED"
+          python3 -B tools/release/sign/test_records.py -v
+          python3 -B tools/release/publish/test_gate.py -v
+  final:
+    needs: [candidate, before-sign]
+    runs-on: ubuntu-24.04
+    environment: rehearsal-final
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify the private copy, simulate visibility and stop distribution
+        env:
+          EXPECTED: ${{ needs.candidate.outputs.identity }}
+        run: |
+          python3 -B tools/release/publish/drill.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --protected "$PROTECTED" --expected "$EXPECTED"
+          echo "Temporary rehearsal $EXPECTED stopped. No external assets created." >> "$GITHUB_STEP_SUMMARY"

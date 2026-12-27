@@ -1,0 +1,81 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import {ArrowRight, History, RefreshCw} from 'lucide-react'
+import type { LocalInput, LocalOutput } from '../../api/local.generated'
+import { ServiceError } from '../../api/contracts'
+import { createRequests } from '../../api/requests'
+import { navigate, type Route } from '../../navigation/routes'
+import { Notice } from '../../ui/Controls'
+import { Feedback } from '../../ui/feedback/Feedback'
+
+type Details = {commit:string; profile:string; dependencies:readonly string[]} | {unavailable:true}
+export interface HistoryHost {
+  history(request:LocalInput['history'], signal:AbortSignal):Promise<LocalOutput['history'] & {
+    workspace:string; details:ReadonlyMap<string, Details>
+  }>
+  subscribe(workspace:string, notify:(head:string) => void):() => void
+}
+
+export function ReleasePicker({host,route,lazy=false}: {
+  host:HistoryHost; route:Route & {context:NonNullable<Route['context']>};lazy?:boolean
+}) {
+  const {workspace,release} = route.context
+  const [head,setHead] = useState<string>()
+  const [requested,request] = useState(!lazy)
+  const [revision,refresh] = useState(0)
+  const query = useMemo(()=>createRequests<[string,Details]>(
+    JSON.stringify(['history',workspace,release,revision]),
+    async (cursor,signal)=>{
+      const page = await host.history(cursor===undefined ? {workspace} : {workspace,cursor},signal)
+      if (page.workspace !== workspace || page.releases.some(id => !id || !page.details.has(id))
+          || new Set(page.releases).size!==page.releases.length)
+        throw new ServiceError('BAD_FRAME')
+      return {items:page.releases.map(id=>[id,page.details.get(id)!] as [string,Details]),
+        next_cursor:page.next_cursor,coverage:'complete'}
+    }, ([id])=>id
+  ),[host,workspace,release,revision])
+  const {rows,cursor,busy,failure}=useSyncExternalStore(query.subscribe,query.snapshot)
+  const denied=failure==='FORBIDDEN'||failure==='UNAUTHORIZED'
+  useEffect(()=>{
+    if(!requested)return
+    void query.more()
+    return query.cancel
+  },[query,requested])
+  useEffect(()=>{
+    setHead(undefined)
+    if (denied) return
+    let active=true
+    const stop=host.subscribe(workspace,value=>{if(active) setHead(value)})
+    return ()=>{active=false;stop()}
+  },[host,workspace,denied])
+  function choose(selected: string) {
+    navigate({page:route.page,context:{workspace,release:selected}})
+  }
+  // The native cursor is consumed even if a reply is lost. Always establish
+  // a fresh first page on retry instead of appending to that earlier chain.
+  function restart(){refresh(n=>n+1)}
+  if (denied) return <Feedback code={failure}/>
+  return <div className="release-picker">
+    {head && head !== release && <div className="workspace-line">
+      <Notice>新发布 · {head}</Notice>
+      <button onClick={() => choose(head)}>切换至新发布</button>
+    </div>}
+    <details onToggle={event=>{if(event.currentTarget.open)request(true)}}>
+      <summary><History aria-hidden/>发布历史 · {release}</summary>
+      {lazy&&requested&&!failure&&<button type="button" disabled={busy} onClick={restart}>
+        <RefreshCw aria-hidden/>刷新历史
+      </button>}
+      <ul className="repository-list">{failure!=='BAD_CURSOR'&&rows.map(([id,item]) =>
+        <li key={id} aria-current={id === release ? 'true' : undefined} className="repository-row workspace-line">
+          <div><strong>{id}</strong>{!('unavailable' in item)&&<> · <code>{item.commit}</code>
+            <small>配置 {item.profile} · {item.dependencies.length ? '依赖 ' + item.dependencies.join('、') : '无依赖'}</small></>}</div>
+          <button aria-label={id === release ? '当前发布 ' + id : undefined}
+            disabled={id === release} onClick={() => choose(id)}>{id === release ? '当前' : '切换到 ' + id}
+            {id!==release&&<ArrowRight aria-hidden/>}</button>
+        </li>)}</ul>
+      {!busy&&!failure&&cursor===null&&!rows.length&&<Notice>暂无发布记录</Notice>}
+      {busy && <Notice>加载中…</Notice>}
+      {failure ? <Feedback code={failure} retry={lazy?restart:()=>void query.more()}/> :
+        cursor && <button aria-label="加载更多发布" disabled={busy} onClick={()=>void query.more()}>加载更多</button>}
+    </details>
+  </div>
+}

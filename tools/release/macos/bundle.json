@@ -1,0 +1,12 @@
+{
+  "targets": ["dmg"],
+  "macOS": {
+    "minimumSystemVersion": "14.0",
+    "dmg": {
+      "background": "generated/triai-install.png",
+      "windowSize": {"width": 720, "height": 440},
+      "appPosition": {"x": 172, "y": 244},
+      "applicationFolderPosition": {"x": 548, "y": 244}
+    }
+  }
+}

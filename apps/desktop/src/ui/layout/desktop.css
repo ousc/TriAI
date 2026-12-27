@@ -1,0 +1,119 @@
+.visually-hidden {
+  position:absolute; width:1px; height:1px; overflow:hidden;
+  clip-path:inset(50%); padding:0; margin:-1px; white-space:nowrap;
+}
+main, main > section, .reader, .knowledge-grid > *, .explorer-grid > *, .aux-split > * {
+  min-inline-size:0; max-inline-size:100%; overflow-wrap:anywhere;
+}
+/* Keep ordinary content responsive while allowing utility classes to control
+   wrapping, truncation and sizing in the command palette and embedded UI. */
+@layer theme {
+  :where(main > section) :where(code,pre,select,input,button) { max-inline-size:100% }
+  :where(main > section) pre { white-space:pre; overflow:auto; overscroll-behavior:contain }
+  :where(main > section) code { overflow-wrap:anywhere }
+  :where(main > section) button { overflow-wrap:anywhere; white-space:normal }
+}
+main .workspace-table, main .call-scroll, main .panel { overflow:auto; overscroll-behavior-inline:contain }
+.workspace-shell {
+  --rail-width: 12.5rem;
+  --shell-gutter:clamp(12px,2.5vw,42px);
+  min-height:100vh;
+}
+.workspace-shell > header {
+  display:flex; align-items:center; gap:var(--space-xs); height:auto; min-height:60px;
+  padding:var(--space-sm) var(--shell-gutter); background:#091222;
+}
+.workspace-shell > header > .brand {
+  display:flex; color:var(--ink); height:36px; margin:0 var(--space-lg) 0 0;
+  font-size:21px; letter-spacing:-.04em;
+}
+.workspace-shell > header > button {
+  width:36px; height:36px; padding:0; justify-content:center;
+}
+.workspace-shell .command-slot { margin-inline-start:auto; min-width:0 }
+.workspace-shell .command-slot > button {
+  border:1px solid var(--line); background:var(--panel); min-height:36px;
+  padding:6px var(--space-md); min-width:min(16vw,220px);
+}
+.workspace-shell .command-slot > button:hover:not(:disabled) { border-color:var(--dim); background:var(--hover) }
+.workspace-shell .command-slot > button > kbd {
+  border:1px solid #36475f; border-radius:4px; padding:0 5px; white-space:nowrap;
+}
+.workspace-shell > .page-nav {
+  position:relative; display:flex; flex-wrap:nowrap; align-items:center; gap:var(--space-xs);
+  overflow:auto; padding:var(--space-sm) var(--shell-gutter); background:#0a1323;
+  border-bottom:1px solid var(--line); scrollbar-width:thin; scrollbar-color:#394864 transparent;
+}
+.workspace-shell > .page-nav > button {
+  flex:none; min-height:36px; padding:7px 12px; white-space:nowrap;
+  color:#b8c6da; font-size:var(--text-body); gap:var(--space-sm);
+}
+.workspace-shell > .page-nav > button > svg,
+.workspace-shell > header > button > svg { width:17px; height:17px; stroke-width:1.75 }
+.workspace-shell > .page-nav > button[aria-current="page"] {
+  color:var(--gold); background:rgb(245 198 110 / 10%); font-weight:600;
+  box-shadow:inset 0 -2px var(--gold);
+}
+.workspace-shell > .page-nav > button:focus-visible,
+.workspace-shell > header button:focus-visible { outline:var(--focus); outline-offset:1px }
+.workspace-shell > section {
+  width:100%; margin-block:0; max-inline-size:1560px; padding-inline:var(--shell-gutter);
+}
+@media (min-width:1200px) {
+  .workspace-shell[data-navigation] {
+    display:grid; grid-template-columns:var(--rail-width) minmax(0,1fr);
+    grid-template-rows:auto 1fr;
+    background:linear-gradient(to right,#0a1323 calc(var(--rail-width) - 1px),
+      var(--line) calc(var(--rail-width) - 1px) var(--rail-width),var(--night) var(--rail-width));
+  }
+  .workspace-shell[data-navigation] > header { grid-column:1 / -1; padding-inline-start:22px }
+  .workspace-shell[data-navigation] > header > .brand { width:calc(var(--rail-width) - 22px) }
+  .workspace-shell > .page-nav {
+    position:sticky; top:0; align-self:start; align-items:stretch; flex-direction:column;
+    max-height:100vh; padding:20px 12px; background:transparent; border:0;
+  }
+  .workspace-shell > .page-nav > button { gap:12px; min-height:40px }
+  .workspace-shell > .page-nav > button[aria-current="page"] { box-shadow:inset 3px 0 var(--gold) }
+  .workspace-shell > .page-nav > button:is([data-workspace-page="calls"],[data-workspace-page="integrations"]):not(:first-child) {
+    position:relative; margin-block-start:20px;
+  }
+  .workspace-shell > .page-nav > button:is([data-workspace-page="calls"],[data-workspace-page="integrations"]):not(:first-child)::before {
+    content:""; position:absolute; inset:-13px 8px auto; height:1px; background:var(--line);
+  }
+}
+main .repo-row, main .repository-row { min-width:0 }
+main .workspace-line > div { min-width:0 }
+main summary { cursor:pointer }
+main .clock-group { min-width:0 }
+main .time-ruler { gap:var(--space-sm); flex-wrap:wrap }
+@media (max-width:850px) {
+  main :is(.knowledge-grid,.explorer-grid,.reader,.aux-split) { grid-template-columns:minmax(0,1fr) }
+  main .honey { position:static }
+  main .workspace-line,main .aux-line { flex-wrap:wrap }
+  main .lookup form { flex-wrap:wrap; min-width:0 }
+}
+@media (max-width:540px) {
+  .workspace-shell > header { min-height:52px; flex-wrap:wrap }
+  .workspace-shell > header > .brand { margin-inline-end:4px; font-size:19px }
+  .workspace-shell .command-slot > button { min-width:0; padding:6px 8px }
+  .workspace-shell .command-slot > button > kbd { display:none }
+  main .workspace-line > label,main .lookup form > label { width:100% }
+  main .workspace-line > button { flex-shrink:1 }
+  main :is(.title,.meta,.source,.tools,.section) { flex-wrap:wrap }
+  main .repository-row { padding:var(--space-sm) }
+  main .repository-row dl { grid-template-columns:minmax(0,1fr) }
+  main .repository-row dd { text-align:left; margin:0 }
+  main .search { flex-basis:100% }
+}
+
+/* A long option determines a select's intrinsic width even when the label
+   itself wraps. Keep the picker in the row and the action on its own line. */
+main :is(.workspace-line,.aux-line) > label {
+  min-inline-size:0;
+  max-inline-size:100%;
+}
+main :is(.workspace-line,.aux-line) select.field { max-inline-size:min(100%, 28rem) }
+main :is(.workspace-line,.aux-line) > span { max-inline-size:100%; overflow-wrap:anywhere }
+main .workspace-table { min-inline-size:0; max-inline-size:100% }
+main .workspace-table td:last-child:has(button) { min-inline-size:9rem }
+main .workspace-table :is(td,th) button { text-align:start }

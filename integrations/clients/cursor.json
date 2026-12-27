@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "triai": {
+      "command": "__TRIAI_EXE__",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

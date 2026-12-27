@@ -1,0 +1,7 @@
+{
+  "identifier": "position-source-local",
+  "description": "Read a separately approved archived position from a reopened release.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-position-source"]
+}

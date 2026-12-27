@@ -1,0 +1,58 @@
+name: Differential collectors
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [rust, native]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      LBUG_BUILD_FROM_SOURCE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Bind commit, rules and exact input batches
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "BUNDLE=$RUNNER_TEMP/output" >> "$GITHUB_ENV"
+          python3 -B tools/ci/differential.py inputs "$RUNNER_TEMP/output" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          rustc -vV | tee "$RUNNER_TEMP/output/rustc.version"
+      - name: Collect Rust full evaluation and paginated enumerations
+        if: matrix.engine == 'rust'
+        run: |
+          export TRIAI_ORACLE_INPUT="$BUNDLE/inputs" TRIAI_ORACLE_OUTPUT="$BUNDLE/result"
+          cargo test --locked -p triai-core --test oracle_reference collect_external_batch -- --exact 2>&1 | tee "$BUNDLE/raw.log"
+      - name: Independently import, reopen and query LadybugDB
+        if: matrix.engine == 'native'
+        run: |
+          cargo build --locked -p triai-store --features native --example oracle_persistent 2>&1 | tee "$BUNDLE/build.log"
+          worker="$GITHUB_WORKSPACE/target/debug/examples/oracle_persistent"
+          sha256sum "$worker" | cut -d' ' -f1 > "$BUNDLE/worker.sha256"
+          python3 -B tools/oracle/golden.py collect "$worker" "$BUNDLE/result" "$GITHUB_SHA" 2>&1 | tee "$BUNDLE/raw.log"
+      - name: Seal the complete report tree
+        run: |
+          git diff --exit-code
+          python3 -B tools/ci/differential.py seal "$BUNDLE" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --engine "$ENGINE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: tri-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.engine }}
+          path: ${{ runner.temp }}/output
+          if-no-files-found: error

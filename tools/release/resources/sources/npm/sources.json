@@ -1,0 +1,38 @@
+[
+  {
+    "name": "saxes",
+    "version": "6.0.0",
+    "repo": "lddubeau/saxes",
+    "integrity": "sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA==",
+    "ref": "211fa0ebec9b628affc09219199639887174bfc3",
+    "sha": "187f3ba399862022f4e670b2a3a1dbc6d7e6a800",
+    "path": "LICENSE",
+    "file": "saxes.LICENSE",
+    "tag": null,
+    "sha256": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e"
+  },
+  {
+    "name": "@tailwindcss/oxide-wasm32-wasi",
+    "version": "4.3.5",
+    "repo": "tailwindlabs/tailwindcss",
+    "integrity": "sha512-OJhFmlEfdzMr+avACdi40RPtnkW0B6hXyxL/8r+tnEHBWZji36CYRjEXrrvgBmaYsD3oEOBqwYFRKsYvzFe7Bw==",
+    "ref": "9b2c925c19aae46ff4f9cf54a2fa6d2dbac7fa19",
+    "sha": "d6a82290738a9f78946cbcb4594535d6984086dd",
+    "path": "LICENSE",
+    "file": "tailwindcss.LICENSE",
+    "tag": "v4.3.5",
+    "sha256": "60e0b68c0f35c078eef3a5d29419d0b03ff84ec1df9c3f9d6e39a519a5ae7985"
+  },
+  {
+    "name": "@napi-rs/wasm-runtime",
+    "version": "1.2.2",
+    "repo": "napi-rs/napi-rs",
+    "integrity": "sha512-OJhFmlEfdzMr+avACdi40RPtnkW0B6hXyxL/8r+tnEHBWZji36CYRjEXrrvgBmaYsD3oEOBqwYFRKsYvzFe7Bw==",
+    "ref": "5b344c367eeed81d1917f7c4d8e65b1adc16de12",
+    "sha": "7fe7e35eff46457f65a4e30a717fada632de9e03",
+    "path": "LICENSE",
+    "file": "napi-rs.LICENSE",
+    "tag": null,
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215"
+  }
+]

@@ -1,0 +1,7 @@
+{
+  "identifier": "setup-local",
+  "description": "Manage the local selection and optionally build or open its matching index in the setup window.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-setup-pick", "allow-triai-setup-clear", "allow-triai-setup-save", "allow-triai-setup-saved", "allow-triai-setup-build", "allow-triai-setup-open"]
+}

@@ -1,0 +1,169 @@
+name: Native
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Native / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    env:
+      TARGET: ${{ matrix.target }}
+      LBUG_BUILD_FROM_SOURCE: '1'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Verify Rust host and tool versions
+        shell: bash
+        run: |
+          echo "Image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          uname -a
+          df -h .
+          case "$RUNNER_OS" in
+            macOS) sysctl hw.ncpu hw.memsize ;;
+            Linux) nproc; free -m ;;
+            Windows) echo "Processors: $NUMBER_OF_PROCESSORS" ;;
+          esac
+          rustc -vV
+          rustc -vV | grep -Fx "host: $TARGET"
+          cmake --version
+          if [[ "$RUNNER_OS" == Windows ]]; then python --version; else python3 --version; fi
+      - name: Check Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B tools/ci/test_linux_native.py
+          python3 -B tools/ci/linux_native.py --prepare
+          echo 'CC=/usr/bin/gcc-13' >> "$GITHUB_ENV"
+          echo 'CXX=/usr/bin/g++-13' >> "$GITHUB_ENV"
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc-13' >> "$GITHUB_ENV"
+      - name: Locate OpenSSL on macOS
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
+          echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
+          root=$(brew --prefix openssl@3)
+          test -f "$root/include/openssl/ssl.h"
+          echo "OPENSSL_DIR=$root" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$root" >> "$GITHUB_ENV"
+      - name: Install OpenSSL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install openssl:x64-windows --classic
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          if (!(Test-Path "$root/include/openssl/ssl.h")) { throw 'Missing OpenSSL headers' }
+          foreach ($name in 'libcrypto', 'libssl') {
+            $dll = Get-ChildItem -Path "$root/bin/$name*.dll" -File
+            if (!$dll) { throw "Missing $name runtime" }
+            $dll.FullName
+          }
+          "OPENSSL_DIR=$root" >> $env:GITHUB_ENV
+          "OPENSSL_ROOT_DIR=$root" >> $env:GITHUB_ENV
+          "$root/bin" >> $env:GITHUB_PATH
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC x64 tools' }
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion') {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if (!$value) { throw "Missing MSVC environment: $key" }
+            "$key=$value" >> $env:GITHUB_ENV
+          }
+          foreach ($tool in 'ninja.exe','cl.exe','link.exe','dumpbin.exe','rc.exe','mt.exe') {
+            $exe = Get-Command $tool -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
+          }
+          ninja --version
+      - name: Isolate bundled Zstd in the native database build
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          toolchain="$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
+          if [[ "$RUNNER_OS" == Windows ]]; then toolchain=$(cygpath -am "$toolchain"); fi
+          test -f "$toolchain"
+          echo "CMAKE_TOOLCHAIN_FILE=$toolchain" >> "$GITHUB_ENV"
+      - name: Check locked source and feature selection
+        shell: bash
+        run: |
+          cargo tree --locked -p triai-store --features native -e features -i lbug | tee "$RUNNER_TEMP/native-tree.txt"
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" -B tools/ci/test_native_deps.py
+          "$py" -B tools/ci/native_deps.py "$TARGET" --tree "$RUNNER_TEMP/native-tree.txt"
+      - name: Check reader architecture and imports without running it
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" -B crates/daemon/build_reader.py --compile-only "$TARGET" --stage-dir "$RUNNER_TEMP/reader-check"
+      - name: Audit actual Linux executables against the system ABI
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --locked -p triai-store --features native --no-run --message-format=json-render-diagnostics \
+            --test native --test native_cancel --test native_libraries --test commit_crash \
+            > "$RUNNER_TEMP/native.jsonl"
+          python3 -B tools/ci/linux_native.py --cargo-json "$RUNNER_TEMP/native.jsonl"
+      - name: Exercise Windows archive recovery across process exits
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p triai-store --lib --test archive_sync
+      - name: Link LadybugDB and run the native integration tests
+        shell: bash
+        run: |
+          cargo test --locked -p triai-store --features native --test native | tee "$RUNNER_TEMP/native-test.log"
+          grep -E '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; .* 0 filtered out;' "$RUNNER_TEMP/native-test.log"
+          case "$RUNNER_OS" in
+            macOS) find target/debug/deps -type f -name 'native-*' ! -name '*.d' -exec otool -L {} \; ;;
+          esac
+          cargo test --locked -p triai-store --features native --test native_libraries --test native_cancel -- --nocapture
+          cargo test --locked -p triai-store --features native --test commit_crash
+      - name: Inspect the isolated native database archive
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
+      - name: Link macOS read service and initial catalogue builder
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cargo build --locked -p triai-daemon --features native,repository-sync,search-text \
+            --bin triai-daemon --bin triai-bootstrap
+          for binary in triai-daemon triai-bootstrap; do
+            lipo -verify_arch "$(uname -m)" "target/debug/$binary"
+            otool -L "target/debug/$binary"
+          done
+      - name: Exercise the native daemon with a separately built pure Rust reader
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage=$(mktemp -d "$RUNNER_TEMP/service.XXXXXXXX")
+          cargo build --locked -p triai-daemon --features native --bin triai-daemon
+          install -m 755 target/debug/triai-daemon "$stage/triai-daemon"
+          python3 -B tools/ci/linux_native.py --binary "$stage/triai-daemon"
+          python3 -B crates/daemon/build_reader.py --debug --stage-dir "$stage"
+          python3 -B tools/ci/service_pair.py "$stage"
