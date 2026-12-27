@@ -1,0 +1,53 @@
+[package]
+name = "triai-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+triai-core.workspace = true
+triai-store = { path = "../store" }
+triai-analysis = { path = "../analysis", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process", "net"] }
+
+[features]
+repository-sync = ["dep:triai-analysis"]
+search-text = ["dep:triai-search"]
+native = ["dep:lbug", "triai-store/native"]
+
+[dependencies.lbug]
+version = "=0.24.1"
+optional = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
+[dependencies.triai-search]
+path = "../search"
+features = ["text"]
+optional = true
+
+[dev-dependencies]
+tempfile = "3"
+triai-analysis = { path = "../analysis" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Wdk_Foundation", "Wdk_Storage_FileSystem",
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes",
+    "Win32_System_Threading", "Win32_System_Memory", "Win32_System_JobObjects",
+] }
+
+[[bin]]
+name = "triai-bootstrap"
+path = "src/bin/triai-bootstrap.rs"
+required-features = ["native", "repository-sync", "search-text"]

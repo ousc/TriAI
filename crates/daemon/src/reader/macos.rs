@@ -1,0 +1,277 @@
+//! Candidate isolation boundary for the single-use Darwin reader. The host
+//! must withhold the snapshot until the post-isolation pipe handshake.
+use super::Error;
+#[cfg(feature = "native")]
+mod identity;
+#[cfg(feature = "native")]
+pub(super) mod spawn;
+
+// Only the daemon carries the signed reader identity. These values are
+// pinned before the daemon is signed, never supplied by a launch request.
+#[cfg(feature = "native")]
+pub(super) fn authenticated_reader(
+    path: &std::path::Path,
+    check: impl Fn() -> Result<(), Error>,
+) -> Result<spawn::Running, Error> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let team = option_env!("TRIAI_MAC_READER_TEAM").ok_or(DENY)?;
+    let cdhash = option_env!("TRIAI_MAC_READER_CDHASH").ok_or(DENY)?;
+    let sha = option_env!("TRIAI_INSTALLED_READER_SHA256").ok_or(DENY)?;
+    let host = std::env::current_exe().map_err(|_| DENY)?;
+    if !host.ends_with("triAI.app/Contents/MacOS/triai-daemon")
+        || host.with_file_name("triai-reader").as_os_str() != path.as_os_str()
+        || path.canonicalize().map_err(|_| DENY)?.as_os_str() != path.as_os_str()
+    {
+        return Err(DENY);
+    }
+    check()?;
+    let mut file = std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path).map_err(|_| DENY)?;
+    let meta = file.metadata().map_err(|_| DENY)?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o6022 != 0
+        || meta.len() == 0 || meta.len() > 1 << 30
+    {
+        return Err(DENY);
+    }
+    identity::native_image(&file)?;
+    let mut hash = Sha256::new();
+    if io::copy(&mut io::Read::take(&mut file, meta.len() + 1), &mut hash).map_err(|_| DENY)? != meta.len()
+        || format!("{:x}", hash.finalize()) != sha
+    {
+        return Err(DENY);
+    }
+    // Retain the original file until after the child announces confinement.
+    // Pin the current pathname as well as the descriptor: a replacement at
+    // the same path or an in-place update must invalidate this launch.
+    let stamp = |m: &std::fs::Metadata| {
+        (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec(), m.mode(), m.nlink())
+    };
+    let unchanged = || {
+        if stamp(&file.metadata().map_err(|_| DENY)?) != stamp(&meta)
+            || stamp(&path.symlink_metadata().map_err(|_| DENY)?) != stamp(&meta)
+            || path.canonicalize().map_err(|_| DENY)?.as_os_str() != path.as_os_str()
+        {
+            return Err(DENY);
+        }
+        check()
+    };
+    unchanged()?;
+    identity::verify_file(path, team, cdhash)?;
+    unchanged()?;
+    let child = spawn::Suspended::new(path)?;
+    let mut child = child.resume(|pid| {
+        identity::verify_pid(pid, path, team, cdhash)?;
+        unchanged()
+    })?;
+    super::await_reader(child.stdout.as_mut().ok_or(DENY)?, &check)?;
+    identity::verify_pid(child.id(), path, team, cdhash)?;
+    unchanged()?;
+    Ok(child)
+}
+use libc::{c_char, c_int};
+use std::{io, mem::{MaybeUninit, size_of, size_of_val}, ptr};
+
+const DENY: Error = Error::Forbidden;
+const SANDBOX_NAMED: u64 = 1;
+const PROC_PIDFDPIPEINFO: c_int = 6;
+const GROWTH: usize = 1024 * 1024 * 1024;
+
+// Darwin libSystem. sandbox_init is deprecated; a system that cannot
+// install the named profile or attest its restrictions must refuse the job.
+unsafe extern "C" {
+    static kSBXProfilePureComputation: c_char;
+    fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
+    fn sandbox_free_error(error: *mut c_char);
+    fn sandbox_check(pid: libc::pid_t, operation: *const c_char, filter: c_int, ...) -> c_int;
+}
+
+// sys/proc_info.h: proc_fileinfo followed by pipe_info. Pipe handles are
+// opaque kernel identifiers. Never emit them in diagnostics or on the wire.
+#[repr(C)]
+struct PipeInfo {
+    open_flags: u32,
+    status: u32,
+    offset: libc::off_t,
+    kind: i32,
+    guard: u32,
+    stat: libc::vinfo_stat,
+    handle: u64,
+    peer: u64,
+    pipe_status: c_int,
+    reserved: c_int,
+}
+
+fn pipe(fd: c_int, direction: c_int) -> Result<(u64, u64), Error> {
+    let mut info = MaybeUninit::<PipeInfo>::zeroed();
+    let size = size_of::<PipeInfo>() as c_int;
+    // SAFETY: F_GETFL takes no additional argument. The output buffer has
+    // the SDK layout and only integer fields; require the complete record.
+    let info = unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags < 0 || flags & (libc::O_ACCMODE | libc::O_NONBLOCK) != direction
+            || libc::proc_pidfdinfo(libc::getpid(), fd, PROC_PIDFDPIPEINFO,
+                info.as_mut_ptr().cast(), size) != size
+        {
+            return Err(DENY);
+        }
+        info.assume_init()
+    };
+    if info.stat.vst_mode & libc::S_IFMT != libc::S_IFIFO
+        || info.handle == 0 || info.peer == 0 || info.handle == info.peer
+    {
+        return Err(DENY);
+    }
+    Ok((info.handle, info.peer))
+}
+
+fn pipes() -> Result<[(u64, u64); 2], Error> {
+    let input = pipe(0, libc::O_RDONLY)?;
+    let output = pipe(1, libc::O_WRONLY)?;
+    if [input.0, input.1].iter().any(|v| *v == output.0 || *v == output.1) {
+        return Err(DENY);
+    }
+    Ok([input, output])
+}
+
+// An inherited descriptor can be above the current soft limit. Enumerate
+// actual open descriptors, closing in bounded batches until only 0/1 remain.
+fn descriptors(close_extras: bool) -> Result<(), Error> {
+    let mut entries = [libc::proc_fdinfo { proc_fd: -1, proc_fdtype: 0 }; 256];
+    loop {
+        // SAFETY: a writable array sized in bytes, for the current PID only.
+        let bytes = unsafe {
+            libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0,
+                entries.as_mut_ptr().cast(), size_of_val(&entries) as c_int)
+        };
+        if bytes <= 0 || bytes % libc::PROC_PIDLISTFD_SIZE != 0 {
+            return Err(DENY);
+        }
+        let count = (bytes / libc::PROC_PIDLISTFD_SIZE) as usize;
+        let mut seen = [false; 2];
+        for entry in entries.get(..count).ok_or(DENY)? {
+            match entry.proc_fd {
+                fd @ (0 | 1) if entry.proc_fdtype == libc::PROX_FDTYPE_PIPE as u32 => {
+                    seen[fd as usize] = true;
+                }
+                fd if fd >= 2 && close_extras => {
+                    // SAFETY: worker() requires exclusive ownership of all
+                    // inherited descriptors and no other threads.
+                    if unsafe { libc::close(fd) } != 0 { return Err(DENY); }
+                }
+                _ => return Err(DENY),
+            }
+        }
+        if count <= 2 {
+            return if seen == [true, true] { Ok(()) } else { Err(DENY) };
+        }
+    }
+}
+
+fn task_size() -> Result<u64, Error> {
+    let mut info = MaybeUninit::<libc::proc_taskinfo>::zeroed();
+    let size = size_of::<libc::proc_taskinfo>() as c_int;
+    // SAFETY: the kernel supplies the entire task record on success.
+    let info = unsafe {
+        if libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0,
+            info.as_mut_ptr().cast(), size) != size
+        {
+            return Err(DENY);
+        }
+        info.assume_init()
+    };
+    if info.pti_threadnum != 1 || info.pti_virtual_size == 0 { return Err(DENY); }
+    Ok(info.pti_virtual_size)
+}
+
+fn limits(resource: c_int) -> Result<libc::rlimit, Error> {
+    let mut value = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: valid writable output record.
+    if unsafe { libc::getrlimit(resource, &mut value) } != 0 { return Err(DENY); }
+    Ok(value)
+}
+
+fn restrict(resource: c_int, ceiling: u64) -> Result<(), Error> {
+    let current = limits(resource)?;
+    let cap = ceiling.min(current.rlim_cur).min(current.rlim_max);
+    let limit = libc::rlimit { rlim_cur: cap, rlim_max: cap };
+    // SAFETY: both fields initialized; never increase inherited limits.
+    if unsafe { libc::setrlimit(resource, &limit) } != 0 { return Err(DENY); }
+    let actual = limits(resource)?;
+    if actual.rlim_cur != cap || actual.rlim_max != cap { return Err(DENY); }
+    Ok(())
+}
+
+// Darwin counts shared mappings in virtual size. Bound additional space,
+// then require that the same large reservation that worked before now fails.
+// PROT_NONE never touches pages. Refuse kernels with advisory-only limits.
+fn can_reserve() -> Result<bool, Error> {
+    let len = GROWTH * 2;
+    // SAFETY: no fixed address, file backing, dereference or live alias.
+    let addr = unsafe {
+        libc::mmap(ptr::null_mut(), len, libc::PROT_NONE,
+            libc::MAP_ANON | libc::MAP_PRIVATE, -1, 0)
+    };
+    if addr == libc::MAP_FAILED {
+        if io::Error::last_os_error().raw_os_error() == Some(libc::ENOMEM) {
+            return Ok(false);
+        }
+        return Err(DENY);
+    }
+    // SAFETY: release exactly the reservation just acquired.
+    if unsafe { libc::munmap(addr, len) } != 0 { return Err(DENY); }
+    Ok(true)
+}
+
+fn confine() -> Result<(), Error> {
+    let mut message = ptr::null_mut();
+    // SAFETY: sandbox.h exports the NUL-terminated named profile. No source
+    // bytes, user-defined paths or injected profile strings reach the API.
+    let status = unsafe {
+        sandbox_init(&raw const kSBXProfilePureComputation, SANDBOX_NAMED, &mut message)
+    };
+    if !message.is_null() {
+        // SAFETY: the string was allocated by sandbox_init.
+        unsafe { sandbox_free_error(message) };
+        return Err(DENY);
+    }
+    if status != 0 { return Err(DENY); }
+    for operation in [
+        c"file-read-data", c"file-write-data", c"network-outbound", c"network-inbound",
+        c"mach-lookup", c"mach-register", c"process-exec", c"process-fork",
+    ] {
+        // SAFETY: NUL-terminated operation, no filter and no filter arguments.
+        // Only an explicit denial is accepted. An API error is not a denial.
+        if unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) } != 1 {
+            return Err(DENY);
+        }
+    }
+    // Probe before reducing NOFILE so exhaustion cannot mimic confinement.
+    for write in [false, true] {
+        let opened = std::fs::OpenOptions::new().read(!write).write(write).open("/dev/null");
+        if !matches!(opened, Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES))) {
+            return Err(DENY);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn isolate() -> Result<(), Error> {
+    task_size()?;
+    descriptors(true)?;
+    let original = pipes()?;
+    restrict(libc::RLIMIT_CORE, 0)?;
+    restrict(libc::RLIMIT_CPU, 30)?;
+    restrict(libc::RLIMIT_FSIZE, 0)?;
+    if !can_reserve()? { return Err(DENY); }
+    restrict(libc::RLIMIT_AS, task_size()?.checked_add(GROWTH as u64).ok_or(DENY)?)?;
+    if can_reserve()? { return Err(DENY); }
+    confine()?;
+    restrict(libc::RLIMIT_NOFILE, 2)?;
+    task_size()?;
+    descriptors(false)?;
+    if pipes()? != original { return Err(DENY); }
+    Ok(())
+}

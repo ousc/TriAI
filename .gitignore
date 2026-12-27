@@ -1,0 +1,24 @@
+# Local research and build scratch
+/work/
+/outputs/
+.DS_Store
+
+# Build products
+/target/
+node_modules/
+/apps/desktop/dist/
+/apps/desktop/src-tauri/target/
+/lean/.lake/
+
+# Per-machine environment and signing materials
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Python checks
+__pycache__/
+*.pyc

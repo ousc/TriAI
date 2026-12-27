@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "triai-lance-daemon"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "Apache-2.0"
+
+[[bin]]
+name = "triai-daemon"
+path = "main.rs"
+
+[features]
+default = ["repository-sync"]
+repository-sync = ["triai-daemon/repository-sync"]
+
+[dependencies]
+triai-daemon = { path = "../../../daemon", features = ["native", "search-text"] }
+triai-search-lance = { path = "..", features = ["text"] }
+triai-core = { path = "../../../core" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+libc = "0.2"
+rustix = { version = "1", features = ["process"] }
+serde_json = "1"
+sha2 = "0.10"
