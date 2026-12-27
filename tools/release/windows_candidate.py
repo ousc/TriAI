@@ -77,6 +77,47 @@ def _diagnostic(root: Path, pin: str, probe_id=None) -> str:
     return checksum
 
 
+def _profile_folder(api, security, actual, name, local):
+    """Bind the SID's local folder to this run's newly created profile."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    kernel = c.WinDLL("kernel32.dll", winmode=0x800)
+    ole = c.WinDLL("ole32.dll", winmode=0x800)
+    convert = security.ConvertSidToStringSidW
+    convert.argtypes, convert.restype = [c.c_void_p, c.POINTER(w.LPWSTR)], w.BOOL
+    folder = api.GetAppContainerFolderPath
+    folder.argtypes, folder.restype = [w.LPCWSTR, c.POINTER(w.LPWSTR)], w.LONG
+    kernel.LocalFree.argtypes, kernel.LocalFree.restype = [c.c_void_p], c.c_void_p
+    ole.CoTaskMemFree.argtypes, ole.CoTaskMemFree.restype = [c.c_void_p], None
+    text, path = w.LPWSTR(), w.LPWSTR()
+    try:
+        require(convert(actual, c.byref(text)) and text, "control SID conversion failed")
+        status = folder(text, c.byref(path))
+        require(status == 0 and path and path.value, f"control folder lookup failed: {status}")
+        reported = Path(path.value)
+    finally:
+        if path:
+            ole.CoTaskMemFree(path)
+        if text:
+            require(not kernel.LocalFree(text), "control SID string cleanup failed")
+
+    require(local.is_absolute() and len(local.drive) == 2 and ".." not in local.parts,
+            "invalid control local directory")
+    profile = local / "Packages" / name
+    private = profile / "AC"
+    require(reported in (profile, private), "control folder outside the new profile")
+    # Use the exact local folder returned by Windows. The AC subdirectory
+    # may not yet exist on a profile that has never started a process.
+    return reported
+
+
+def _folder_identity(folder):
+    # Reject junctions before inspecting their children. Only compare identities:
+    # the system can legitimately change last-write times during the probe.
+    return tuple(snapshot(part, folder=True)[:2] for part in (*reversed(folder.parents), folder))
+
+
 def _profile_control(output, probe_id, daemon, pin):
     """Hosted VM only. A control never replaces the failed startup result."""
     import ctypes as c
@@ -110,18 +151,27 @@ def _profile_control(output, probe_id, daemon, pin):
         system = Path(os.environ["SystemRoot"])
         require(system.is_absolute(), "missing system directory")
         # The host's Windows profile APIs need the user's known folders.
-        # The worker still receives only the OS-derived SystemRoot block.
         folders = {key: os.environ[key] for key in ("USERPROFILE", "LOCALAPPDATA", "APPDATA")}
         require(all(Path(path).is_absolute() for path in folders.values()),
                 "invalid hosted profile folders")
-        print("Windows reader: temporary profile with host folders, empty input", flush=True)
-        result = subprocess.run([host, "--verify-reader-startup"], cwd=pair,
-                                env={"SystemRoot": str(system), "PATH": str(system / "System32"),
-                                     **folders},
-                                stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
-        require(before == _stage_snapshot(pair, files) and digest(host) == daemon
-                and digest(reader) == pin, "changed control pair")
-        print("Windows reader: profile control exit", result.returncode, flush=True)
+        private = _profile_folder(api, security, actual, name, Path(folders["LOCALAPPDATA"]))
+        identity = _folder_identity(private)
+        env = {"SystemRoot": str(system), "PATH": str(system / "System32"), **folders,
+               "TEMP": str(private), "TMP": str(private)}
+        for label in ("B", "C"):
+            if label == "C":
+                # The diagnostic host builds its own allowlisted child environment.
+                env["TRIAPROBE_FOLDER"] = str(private)
+            require(_folder_identity(private) == identity, "changed control folder")
+            print(f"Windows reader: profile control {label}, empty input", flush=True)
+            result = subprocess.run([host, "--verify-reader-startup"], cwd=pair, env=env,
+                                    stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
+            require(before == _stage_snapshot(pair, files) and digest(host) == daemon
+                    and digest(reader) == pin, "changed control pair")
+            require(_folder_identity(private) == identity, "changed control folder")
+            print(f"Windows reader: profile control {label} exit", result.returncode, flush=True)
+            if result.returncode == 0:
+                break
     finally:
         for item in (actual, expected):
             if item:
@@ -154,7 +204,10 @@ def build(output: Path, *, probe_startup=False) -> Path:
                       probe_startup=probe_startup)
     except subprocess.CalledProcessError as error:
         if probe_id and error.cmd[-1] == "--verify-reader-startup":
-            _profile_control(output, probe_id, daemon, pin)
+            try:
+                _profile_control(output, probe_id, daemon, pin)
+            except Exception as control_error:
+                raise error from control_error
         raise
     require(digest(REPO / "Cargo.lock") == lock, "Cargo.lock changed during pairing")
     report = output / "windows-candidate.json"
