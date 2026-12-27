@@ -33,7 +33,7 @@ python -B tools/release/windows/offline.py apps/desktop/src-tauri/staged/interna
 
 构建方在所有附带程序就位后执行本步骤，用输出的 `staged/offline/merge.json` 作为完整宿主的 Tauri 合并配置。该文件同时关闭内置 WebView2 获取逻辑并注册 [NSIS 安装前钩子](https://v2.tauri.app/reference/config/#installerhooks)，两项须一起使用。保持暂存目录只读且内容不变。输入缺失或不匹配时保留命令标准错误，停止构建。
 
-安装钩子从包内解压两份依赖，运行 [VC++ x64 安装程序](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)并按 [Microsoft 的注册表检查与脱机安装说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)检查 WebView2。错误日志保存在 `%LOCALAPPDATA%\triAI\offline-install.log`。VC++ 返回 3010 时先重启，再运行安装程序。其余非零状态停止安装，包括已有更新版本导致的安装冲突。
+运行库清单中 `VC_redist.x64.exe` 的 `version` 填写经核准的四段产品版本 `14.x.y.z`。安装器先检查 [VC++ x64 注册信息](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)。本机版本达到随包版本时跳过安装，否则运行离线安装程序，成功后再次核对。返回 3010 时需重启后重新安装，其他非零返回值或复核失败会停止安装。WebView2 按 [Microsoft 脱机安装说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)单独检查。日志位于 `%LOCALAPPDATA%\triAI\offline-install.log`。
 
 ## 内部封装
 
