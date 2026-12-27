@@ -14,7 +14,7 @@
 | 随包后台与受限读取器 | [Intel Mac](https://github.com/ousc/TriAI/actions/runs/52091743521/job/161071952267) 在沙箱中执行固定系统程序被拒，隔离握手与空输入退出通过。[Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835358) 与 [Intel](https://github.com/ousc/TriAI/actions/runs/52094808713/job/161081835587) 同提交通过启动及输入拒绝，签名配对与实际查询待验。[Windows Server 2022 与 2025 对照](https://github.com/ousc/TriAI/actions/runs/52110436350) 中，两个系统查询主令牌和识别令牌的信息类 46 均返回错误 87，临时配置清理均返回 0。读取器仍未获准接收数据。需验证原生受限启动、Windows 多线程句柄隔离及实际数据读取，核对后台、CLI、分析器与读取器配对 | [25.03](25.03.md) |
 | macOS 双架构镜像 | Intel 与 Apple Silicon 宿主已通过编译与架构检查。Intel 已完成临时宿主 DMG 只读回检。Apple Silicon 待执行。两个架构均须核验带完整后台和资源的正式镜像 | [25.05](25.05.md) |
 | Windows x64 安装 | 分支读取回归已通过。仍需核准运行库，离线安装并验证已安装的桌面与受限服务协同读取 | [25.06](25.06.md) |
-| 随包资源与许可 | licenses183 已收录 Intel Mac OpenSSL 候选和 random_word 英文词表声明，85 个缺根许可项均保留。核实 htmlescape、random_word 本身的许可、内嵌的 `@tybys/wasm-util` 与各目标实际链接和分发清单 | [25.04](25.04.md) |
+| 随包资源与许可 | scope188c 已核对生产脚本的 9 个锁条目，licenses186 已收录 selectors 全文、Intel Mac OpenSSL 候选及 random_word 英文词表声明，85 个缺根许可项均保留。核实 htmlescape、random_word 本身的许可、内嵌的 `@tybys/wasm-util` 与各目标实际链接和分发清单 | [25.04](25.04.md) |
 | 干净系统离线安装 | 在四目标最低系统记录复位基线，逐件核验五种正式安装包的安装、重装、仓库管理与重开。桌面、CLI、MCP 应读到同一发布，移走后台应明确报错 | [25.02](25.02.md)、[25.10](25.10.md) |
 | 隔离签署与平台信任 | 核实审批、输入制品和拒绝日志。实签并离线核验两套 macOS 应用与公证记录，检查 Windows 安装器及内部文件签名和时间戳 | [27.03](27.03.md)、[27.04](27.04.md)、[27.06](27.06.md) |
 | 发布与回退演练 | 在隔离环境验证受保护标签、未公开资产回读、拒绝覆盖及停止分发与恢复数据。真实公开另需授权 | [28.01](28.01.md)、[28.05](28.05.md)、[28.06](28.06.md) |
