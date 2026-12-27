@@ -50,6 +50,17 @@ impl Container {
         if unsafe { BCryptGenRandom(null_mut(), id.as_mut_ptr(), 16, 2) } != 0 {
             return Err(denied());
         }
+        // The non-storage CI probe can compare two empty-input launches
+        // with the same random identity. No runtime overrides or profile APIs.
+        #[cfg(not(feature = "native"))]
+        if option_env!("TRIAI_READER_PROBE") == Some("1") {
+            if let Some(hex) = option_env!("TRIAI_WINDOWS_PROBE_ID") {
+                if hex.len() != 32 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    return Err(denied());
+                }
+                id = u128::from_str_radix(hex, 16).map_err(|_| denied())?.to_le_bytes();
+            }
+        }
         let name: Vec<u16> = format!("triAI.reader.{:032x}", u128::from_le_bytes(id))
             .encode_utf16().chain([0]).collect();
         let mut sid = null_mut();
