@@ -765,3 +765,15 @@
 
 - 25.04　licenses145 离线核对 937 个归档，0 个读取或摘要错误。libappindicator-sys 与 libappindicator 0.9.0 来自同一份桌面锁、同一干净提交 eafd1e3682a1247f595410266091e9684021cb6f。核对两个归档摘要和各自子目录后，在 cargo.json 关联父包 MIT 与 Apache 许可。仍保留 missing_root_license，未授予分发权限。剩余 15 个包未关联补件。
 - 25.03　[1452a32 Windows 读取器](https://github.com/ousc/TriAI/actions/runs/52086033741/job/161053591894) 通过独立编译和配对，在创建挂起进程阶段返回 Win32 错误 2。win145 增加仅诊断构建可见的固定阶段名称与错误码，通过服务器 Windows x64 目标类型检查，未放宽隔离条件。
+
+### 2026-12-27 · Windows 桌面分支读取恢复
+
+- 25.06　[Windows x64 桌面](https://github.com/ousc/TriAI/actions/runs/52086033703/job/161053591942) 在 1452a32 通过生产宿主编译、PE 架构校验、48 项桥接与动效检查、446 项前端测试和 36 项宿主测试。此前失败的普通分支与异常存储处理均已通过。仍需 Windows 实际安装与受限服务验收。
+- 25.03　[Linux 正式窗口与 CLI](https://github.com/ousc/TriAI/actions/runs/52086033780) 同提交通过。Intel Mac 读取器退出码 90，说明已通过初始管道、资源上限和地址空间核查，在沙箱阶段被拒。mac146 在服务器通过 Intel Mac 目标类型检查。
+- [d609a61 读取器诊断](https://github.com/ousc/TriAI/actions/runs/52087174746) 细分沙箱和 Windows 启动错误，不改变访问判断。工作流路径调整触发的重复桌面与原生矩阵已请求取消，沿用 1452a32 的运行记录，不将取消任务计为通过。
+
+### 2026-12-27 · Intel Mac 桌面与安装目录
+
+- 25.05　[1452a32 Intel Mac](https://github.com/ousc/TriAI/actions/runs/52086033787/job/161053591939) 通过生产编译、lipo 架构检查、48 项桥接与动效检查、446 项前端测试、62 项宿主测试。磁盘镜像和 ARM 单独验收。
+- 25.03　[d609a61 Windows](https://github.com/ousc/TriAI/actions/runs/52087174746/job/161057215945) 定位到 CreateProcessW 返回错误 2。尚未进入挂起后的身份复查。
+- 25.03　noexec147 在服务器私有挂载空间调用 Linux 安装入口，禁止执行的临时文件系统在创建安装树前被拒绝。
