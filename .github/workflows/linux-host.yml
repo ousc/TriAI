@@ -23,12 +23,17 @@ on:
       - '.cargo/**'
       - '!apps/desktop/src-tauri/src/**/windows.rs'
       - '!apps/desktop/src-tauri/src/**/windows_*.rs'
+      - '!apps/desktop/src-tauri/src/setup/bootstrap/windows/**'
       - '.github/workflows/desktop-linux.yml'
       - 'tools/ci/*desktop*'
       - 'tools/release/linux/**'
 
 permissions:
   contents: read
+
+concurrency:
+  group: verification-linux-host-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   desktop-linux:
