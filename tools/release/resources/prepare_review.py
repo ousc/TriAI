@@ -118,6 +118,33 @@ def frontend_files(folder, inputs, files, native, gaps, *, verified=False):
         gaps.append(f"前端清单有 {len(report['gaps'])} 项待查，见 frontend.json 的 gaps。")
 
 
+def link_appindicator_notices(report):
+    """Link the locked sys subcrate to its same-commit root for manual review."""
+    # Neither manifest names a repository. Require both exact archive pins,
+    # paths and the clean VCS revision, not a guessed upstream repository.
+    pins = {
+        "libappindicator": "03589b9607c868cc7ae54c0b2a22c8dc03dd41692d48f2d7df73615c6a95dc0a",
+        "libappindicator-sys": "6e9ec52138abedcc58dc17a7c6c0c00a2bdb4f3427c7f63fa97fd0d859155caf",
+    }
+    rows = {p["name"]: p for p in report["packages"]
+            if p["name"] in pins and p["checksum"] == pins[p["name"]]
+            and p["version"] == "0.9.0" and not p["errors"]
+            and p.get("git_sha1") == "eafd1e3682a1247f595410266091e9684021cb6f"
+            and "apps/desktop/src-tauri/Cargo.lock" in p["locks"]}
+    if len(rows) != 2:
+        return
+    root, child = rows["libappindicator"], rows["libappindicator-sys"]
+    if (root["path_in_vcs"] != "" or child["path_in_vcs"] != "sys"
+            or root["gaps"] or child["gaps"] != ["missing_root_license"]
+            or root["declared_license"] != child["declared_license"]
+            or set(root["notices"]) != {"LICENSE-MIT", "LICENSE-APACHE"}):
+        return
+    child["parent_archive_review"] = {
+        "name": root["name"], "version": root["version"], "checksum": root["checksum"],
+        "git_sha1": root["git_sha1"], "notices": root["notices"], "status": "pending",
+    }
+
+
 def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, gaps):
     from cargo_notices import scan
 
@@ -178,6 +205,9 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
     for name, raw in used.items():
         files["upstream/" + name] = raw
     report["summary"]["upstream_review"] = matched
+    link_appindicator_notices(report)
+    report["summary"]["parent_archive_review"] = sum(
+        "parent_archive_review" in row for row in report["packages"])
     files["cargo.json"] = encode(report)
     counts = report["summary"]
     if counts["with_errors"] or counts["with_gaps"]:
