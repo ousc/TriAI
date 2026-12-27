@@ -97,7 +97,7 @@ def inspect_tree(volume, target, hashes):
         path = volume / relative
         info = path.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-                and not info.st_mode & 0o6022 and bool(info.st_mode & 0o111) == (relative == PROGRAM)
+                and stat.S_IMODE(info.st_mode) == (0o755 if relative == PROGRAM else 0o644)
                 and digest(path) == checksum, "resource or executable changed: " + str(relative))
     report = inspect_app(volume / APP, target, hashes[PROGRAM])
     require(set(report["images"]) == {"MacOS/triai-desktop"}, "unexpected native component")
