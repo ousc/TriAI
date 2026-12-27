@@ -80,6 +80,12 @@
     } catch (code) {
       if (code === 'FORBIDDEN') retired = true
       if (code === 'STALE') savedPair = false
+      if (code === 'REOPEN_REQUIRED' && (building || action === 'open')) {
+        const active = !retired && window.top === window && !window.triAI && !window.triAIRepositories
+        retired = true
+        savedPair = false
+        throw new Error(active ? 'REOPEN_REQUIRED' : 'FORBIDDEN')
+      }
       const allowed = building || action === 'open' ? buildErrors : errors
       throw new Error(retired ? 'FORBIDDEN' : allowed.has(code) ? code : 'UNAVAILABLE')
     } finally {

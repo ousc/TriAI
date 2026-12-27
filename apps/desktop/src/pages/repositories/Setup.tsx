@@ -80,6 +80,7 @@ export function Setup({picker}:{picker:SetupPicker}){
   const canBuild=!!(saved&&picker.build&&!picker.open&&!built&&!resetRequired&&!reselect)
   const canBindApi=canBuild&&saved?.restored===false&&saved.repositories.length===2&&typeof picker.buildApi==='function'
   const pending=useRef<symbol|null>(null)
+  const handoffTimer=useRef<number|undefined>(undefined)
   const rows=useRef<HTMLDivElement>(null)
   const focusChoice=useRef(false)
   const add=useRef<HTMLButtonElement>(null)
@@ -102,6 +103,7 @@ export function Setup({picker}:{picker:SetupPicker}){
     setResetRequired(false)
     if(persistent)void run('restore')
     const retire=()=>{
+      window.clearTimeout(handoffTimer.current)
       pending.current=null
       setRepos([])
       setSaved(undefined)
@@ -112,6 +114,7 @@ export function Setup({picker}:{picker:SetupPicker}){
     window.addEventListener('pagehide',retire)
     return ()=>{
       window.removeEventListener('pagehide',retire)
+      window.clearTimeout(handoffTimer.current)
       pending.current=null
       focusAfterClear.current=false
       focusAfterSave.current=false
@@ -201,9 +204,16 @@ export function Setup({picker}:{picker:SetupPicker}){
       }else if(action==='open'){
         if(!picker.open)return
         await picker.open()
-        // The host promotes this window through reader-ready. A completed
-        // request alone cannot grant a context or enable further writes.
+        if(pending.current!==ticket)return
+        // A successful open retires the setup bridge. Only DesktopApp can
+        // validate the new reader and unmount this screen, even if it is late.
         handingOff=true
+        handoffTimer.current=window.setTimeout(()=>{
+          if(pending.current!==ticket)return
+          setBusy(undefined)
+          setReadFailed('reopen')
+          setFailure('知识库连接超时，请重启 triAI')
+        },10_000)
       }else if(action==='build'){
         if(!picker.build)return
         // A requested binding must never fall back to an unbound build.
@@ -236,6 +246,16 @@ export function Setup({picker}:{picker:SetupPicker}){
         return
       }
       if(action==='build'||action==='open'){
+        if(error instanceof Error&&error.message==='REOPEN_REQUIRED'){
+          // The host has retired this setup session. Keep its ticket locked
+          // until the window closes or a different picker takes over.
+          handingOff=true
+          setBusy(undefined)
+          setApiSlot(false)
+          setReadFailed('reopen')
+          setFailure('请退出并重新打开 triAI')
+          return
+        }
         const stale=error instanceof Error&&error.message==='STALE'
         if(stale)setApiSlot(false)
         focusRetry.current=!stale

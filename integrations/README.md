@@ -25,6 +25,17 @@ python3 -B "$PREFIX/share/triai/clients/render.py" codex "$PREFIX/bin/triai" --d
 
 生成的 `command` 是 CLI 的绝对路径，`args` 是 `["mcp", "--desktop", "local-<64小写hex>"]`。桌面模式复用已打开的知识库，配置不注入 `TRIAI_STORE`。`--desktop` 与 `--store` 互斥。
 
+### Linux AppImage
+
+将 `$IMAGE` 设为已安装且可执行的 triAI AppImage 的固定绝对路径。临时挂载目录会随进程退出失效。使用随包的 `usr/share/triai/clients/render.py` 或从仓库根目录运行以下预览，客户端可选 `codex`、`claude-code` 和 `cursor`。
+
+```sh
+python3 -B integrations/clients/render.py codex "$IMAGE" --appimage --desktop "$WORKSPACE"
+python3 -B integrations/clients/render.py cursor "$IMAGE" --appimage --store "$TRIAI_STORE"
+```
+
+`--appimage` 让预览工具在 `mcp` 前加上 `--cli`，以便 AppImage 启动代理。桌面工作区使用 `["--cli", "mcp", "--desktop", "local-<64小写hex>"]`，独立服务使用 `["--cli", "mcp"]`。Python 调用可传 `appimage=True`。直接调用已安装的 `triai` 时省略此选项。
+
 ## 目录与接口
 
 [v1/tools](v1/tools) 每份 JSON 是一项 MCP Tool 定义，含相互独立的 Draft 2020-12 inputSchema 和成功 outputSchema。目录 v1 标识 Agent 传输格式，与 MCP 协议修订、知识 release、规则版本分开。CLI 使用去掉 `triai_` 的动词和同一份参数 JSON。服务器通过 rmcp stdio 暴露 tools/list 和 tools/call，按双方支持的 MCP 版本协商。日志只写 stderr。
