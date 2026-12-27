@@ -742,3 +742,15 @@
 - 25.06　服务器 nsis141，NSIS 3.08 编译实际安装后宏。确认 FileSeek 长度比较中包含传入的宿主长度，零长度触发编译错误。五个程序各取暂存文件长度。未执行 Windows 安装。
 - 25.03　1ae0730 的 [Windows x64](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434517) 与 [macOS Intel](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434361) 已过读取器静态检查。受限启动流程通过服务器 actionlint，待独立运行。
 - 24.57　9a74004 的 [Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282751) 已过生产资源与动效检查，进入宿主构建。
+
+### 2026-12-27 · Windows 仓库读取失败
+
+- 25.06　9a74004 的 [Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282437) 通过 x64 PE、前端检查，Rust 宿主 34 项通过，2 项失败。普通仓库和移除硬链接后的正常仓库均在 inspect 返回错误。首启分支读取待修，保留路径、重解析点及文件身份校验。96b82ca 的[独立诊断](https://github.com/ousc/TriAI/actions/runs/52084851464)仅在测试中记录失败位置和错误码。
+- 25.03　[独立读取器启动检查](https://github.com/ousc/TriAI/actions/runs/52084851510)开始运行。Linux 桌面 9a74004 已通过离线 WebView 启动，正式窗口与 CLI 核对中。
+- 04.04　[macOS ARM 原生任务](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434400)未获得托管运行器，GitHub 报告容量不足。当前矩阵仍运行，单项重排暂被拒绝。
+
+### 2026-12-27 · 托管 Linux 桌面与原生启动
+
+- 25.02、25.03　9a74004 [Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282751) 在 Ubuntu 24.04 通过生产资源、独立断网 WebView、正式窗口与离线 CLI 检查，未生成安装器。
+- 25.05　[macOS Intel](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282195) 已完成 release 编译，lipo 将文件路径视为架构名。调整为文件在前。ARM 未取得运行器。
+- 25.03　[读取器](https://github.com/ousc/TriAI/actions/runs/52084851510) 双架构 macOS 未发 READY，Windows 配对成功但受限启动失败。保留全部隔离条件。新增诊断退出阶段，Windows 工作目录改为系统目录。服务器 win143、mac143 分别通过 Windows x64 与 Apple ARM 目标类型检查，尚待原生重验。
