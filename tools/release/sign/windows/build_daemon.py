@@ -25,6 +25,7 @@ except ModuleNotFoundError:
 RELEASE = Path(__file__).resolve().parents[2]
 ROOT = RELEASE.parents[1]
 sys.path[:0] = [str(RELEASE), str(ROOT / "tools/ci")]
+from resources.inventory import check_native_ssl
 from native_deps import check_isolated_archive, check_source, isolation_toolchain
 from sign.platform_common import fields, require, text
 from sign.windows.checks import TARGET
@@ -165,11 +166,13 @@ def build(reader, pin, pin_sha256, publisher, commit, version, output):
             base = Path(tmp)
             target = base / "build"
             env["CARGO_TARGET_DIR"] = str(target)
+            check_native_ssl(TARGET, Path(env["OPENSSL_DIR"]).resolve(strict=True))
             tree = capture("cargo.exe", "tree", *options, "-e", "features", "-i", "lbug")
             check_source(TARGET, (ROOT / "Cargo.lock").read_text(encoding="utf-8"), tree, env)
             subprocess.run(["cargo.exe", "build", *options, "--release", "--bin", "triai-daemon",
                             "--target-dir", target], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                            stdout=sys.stderr, check=True, timeout=7200)
+            check_native_ssl(TARGET, Path(env["OPENSSL_DIR"]).resolve(strict=True))
             program = target / TARGET / "release" / DAEMON
             check_isolated_archive(program.parent, TARGET)
             win.validate(program)
