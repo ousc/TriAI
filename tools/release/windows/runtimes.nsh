@@ -65,6 +65,62 @@ Function TriAIHasVC
     Pop $R2
 FunctionEnd
 
+; Check existing ancestors before extracting or running prerequisites.
+; The installed host still pins handles and checks each resource itself.
+Function TriAIInstallPath
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $R1 "$(TriAIPathError)"
+  StrLen $0 $INSTDIR
+  IntOp $0 $0 + ${TRIAI_MAX_INSTALLED_SUFFIX}
+  IntCmp $0 ${NSIS_MAX_STRLEN} triai_check_done 0 triai_check_done
+  StrCpy $R1 "$(TriAILocalPath)"
+  StrCpy $0 $INSTDIR 2 1
+  StrCmp $0 ":\" 0 triai_check_done
+  StrCpy $0 $INSTDIR
+  System::Call 'kernel32::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r2, p 0)i.r1'
+  IntCmp $1 3 triai_check_done triai_check_done 0
+  IntCmp $1 ${NSIS_MAX_STRLEN} triai_check_done 0 triai_check_done
+  StrCmp $2 $INSTDIR 0 triai_check_done
+  StrCpy $0 $INSTDIR 3
+  System::Call 'kernel32::GetDriveTypeW(w r0)i.r1'
+  StrCmp $1 3 0 triai_check_done
+  StrCpy $0 $INSTDIR 2
+  System::Call 'kernel32::QueryDosDeviceW(w r0, w .r2, i ${NSIS_MAX_STRLEN})i.r1'
+  StrCmp $1 0 triai_check_done
+  StrLen $1 "\Device\HarddiskVolume"
+  StrCpy $0 $2 $1
+  StrCmp $0 "\Device\HarddiskVolume" 0 triai_check_done
+  StrCpy $3 3
+  triai_next_component:
+    IntOp $3 $3 + 1
+    StrCpy $0 $INSTDIR 1 $3
+    StrCmp $0 "" triai_component
+    StrCmp $0 "\" 0 triai_next_component
+  triai_component:
+    StrCpy $0 $INSTDIR $3
+    System::Call 'kernel32::GetFileAttributesW(w r0)i.r1 ?e'
+    Pop $2
+    StrCmp $1 -1 0 triai_existing
+    ; Only a missing file or path is safe to create.
+    StrCmp $2 2 triai_check_ok
+    StrCmp $2 3 triai_check_ok triai_check_done
+  triai_existing:
+    IntOp $1 $1 & 0x410
+    IntCmp $1 16 0 triai_check_done triai_check_done
+    StrCpy $0 $INSTDIR 1 $3
+    StrCmp $0 "" 0 triai_next_component
+  triai_check_ok:
+    StrCpy $R1 ""
+  triai_check_done:
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
   Push $R0
   Push $R1
@@ -76,6 +132,12 @@ FunctionEnd
   FileSeek $R0 0 END
   FileWriteUTF16LE /BOM $R0 "Starting x64 prerequisites$\r$\n"
   IfErrors triai_log_fail
+  Call TriAIInstallPath
+  StrCmp $R1 "" triai_path_ready
+  FileWriteUTF16LE $R0 "Installation path rejected before prerequisites.$\r$\n"
+  Goto triai_install_close
+  triai_path_ready:
+  ClearErrors
   InitPluginsDir
   StrCmp $PLUGINSDIR "" triai_temp_fail
   ClearErrors

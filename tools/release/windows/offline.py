@@ -23,6 +23,7 @@ from verify_artifacts import digest, snapshot
 from windows.artwork import sidebar
 
 TARGET = "x86_64-pc-windows-msvc"
+HOST_EXE = "triai-desktop.exe"
 SIDECARS = COMPLETE_PROGRAMS
 RUNTIMES = {"MicrosoftEdgeWebView2RuntimeInstallerX64.exe", "VC_redist.x64.exe"}
 
@@ -59,10 +60,14 @@ def _installed_checks(staged: Path, output: Path, licenses: set[str], vc_version
     before = _stage_snapshot(staged / "assets", assets)
     verify_resources(staged / "assets", resources)
     checks = []
+    # POSTINSTALL checks the host separately, then each TriAIPrograms entry.
+    # Count the literal separator in "$INSTDIR\$R2", excluding the NUL.
+    installed_names = [HOST_EXE]
 
     def check_file(source: Path, installed: str) -> None:
         size = snapshot(source)[2]
         require(0 < size <= 0x7fffffff, "file outside NSIS FileSeek size range")
+        installed_names.append(installed)
         checks.append(f'  !insertmacro TriAICheckFile "{installed}" {size}')
 
     for name in SIDECARS:
@@ -71,8 +76,13 @@ def _installed_checks(staged: Path, output: Path, licenses: set[str], vc_version
         for rel in ["resources.json", *sorted("assets/" + name for name in names)]:
             check_file(root / rel, _literal(prefix + "/" + rel))
     require(before == _stage_snapshot(staged / "assets", assets), "resource tree changed")
+    longest = max(1 + len(name.encode("utf-16-le")) // 2 for name in installed_names)
+    # Standard Unicode NSIS has 1024 WCHARs. Reserve at least a drive root
+    # and the terminator. The hook checks the actual directory at install time.
+    require(0 < longest <= 1024 - 3 - 1, "installed path exceeds the NSIS string buffer")
     (output / "installed.nsh").write_text(
-        "\n".join([*_vc_defines(vc_version), "!macro TriAIPrograms", *checks, "!macroend", ""]),
+        "\n".join([*_vc_defines(vc_version), f"!define TRIAI_MAX_INSTALLED_SUFFIX {longest}",
+                   "!macro TriAIPrograms", *checks, "!macroend", ""]),
         encoding="utf-8-sig")
 
 
@@ -206,7 +216,7 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
     app = HERE.parents[2] / "apps/desktop/src-tauri"
     host, stage, merge = (Path(p).absolute() for p in (host, stage, merge))
     release = app / "target" / TARGET / "release"
-    require(host == release / "triai-desktop.exe" and stage == app / "staged"
+    require(host == release / HOST_EXE and stage == app / "staged"
             and merge == stage / "offline/merge.json", "unexpected Windows package inputs")
     for path in (host, stage, merge):
         require(path.resolve(strict=True) == path, "redirected Windows package input")
@@ -220,6 +230,7 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
     icon = app / "generated/icon.ico"
     base = load(config)
     require(base["version"] == info["version"] and base["identifier"] == "com.ousc.triai"
+            and base.get("mainBinaryName", HOST_EXE[:-4]) == HOST_EXE[:-4]
             and not base["build"].get("beforeBundleCommand")
             and not base["bundle"].get("windows") and not base["bundle"].get("createUpdaterArtifacts")
             and not any(app.glob("tauri.windows.conf.*")) and not (app / "Tauri.windows.toml").exists(),
