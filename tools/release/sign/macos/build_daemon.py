@@ -19,6 +19,7 @@ ROOT = RELEASE.parents[1]
 sys.path[:0] = [str(RELEASE), str(ROOT / "tools/ci")]
 from macos.assemble import _native
 from macos.host_preflight import inspect_image
+from resources.inventory import check_native_ssl
 from native_deps import check_isolated_archive, check_source, isolation_toolchain, mac_static_ssl
 from sign.macos.inspect_bundle import trusted
 from sign.macos.reader_pin import TARGETS, reader_pin
@@ -78,6 +79,8 @@ def build(reader, pin, pin_sha256, team, target, commit, output):
         base = Path(tmp)
         prefix = "/opt/homebrew" if target == "aarch64-apple-darwin" else "/usr/local"
         ssl_root = mac_static_ssl(Path(prefix) / "opt/openssl@3", base / "openssl")
+        origin = (Path(prefix) / "opt/openssl@3").resolve(strict=True)
+        check_native_ssl(target, origin, Path(ssl_root))
         env.update(OPENSSL_DIR=ssl_root, OPENSSL_ROOT_DIR=ssl_root)
         env["CARGO_TARGET_DIR"] = str(base / "build")
         options = ["--locked", "--offline", "--target", target, "-p", "triai-daemon",
@@ -89,6 +92,7 @@ def build(reader, pin, pin_sha256, team, target, commit, output):
         subprocess.run(["cargo", "build", *options, "--release", "--bin", "triai-daemon"],
                        cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
                        check=True, timeout=7200)
+        check_native_ssl(target, origin, Path(ssl_root))
         program = base / "build" / target / "release/triai-daemon"
         check_isolated_archive(program.parent, target)
         canonical(program)

@@ -15,7 +15,7 @@ DIST = ROOT / "crates/analysis/tests/grammar_distribution"
 sys.path[:0] = [str(ROOT / "tools/release"), str(DIST)]
 from locks import PINS, RUNTIME, TARGETS, digest, load, regular, require, sources
 from verify_artifacts import snapshot
-from resources import AGENT_FILES
+from resources import AGENT_FILES, static_ssl
 
 COMPONENTS = ROOT / "apps/desktop/src/components/kokonutui"
 LOCKS = ("Cargo.lock", "apps/desktop/src-tauri/Cargo.lock", "pnpm-lock.yaml",
@@ -27,7 +27,7 @@ def encode(data):
     return (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
 
 
-def inventory(target):
+def inventory(target, ssl_record=None):
     require(target in TARGETS, "unknown target")
     config = load(ROOT / "crates/store/native-deps.json")
     native = config["lbug"]
@@ -39,7 +39,7 @@ def inventory(target):
             "lbug lock mismatch")
     paths = sorted(p.name for p in COMPONENTS.glob("*.tsx") if not p.name.endswith(".test.tsx"))
     require(paths, "missing desktop components")
-    return dict(schema="triai-resource-inputs/1", target=target,
+    inputs = dict(schema="triai-resource-inputs/1", target=target,
                 version=load(ROOT / "apps/desktop/package.json")["version"],
                 locks={name: digest(regular(ROOT, name)) for name in LOCKS},
                 integrations={name: digest(regular(ROOT, "integrations/" + name)) for name in AGENT_FILES},
@@ -55,6 +55,23 @@ def inventory(target):
                                 origins_sha256=digest(regular(COMPONENTS, "README.md")),
                                 adapted={name:digest(regular(COMPONENTS, name)) for name in paths}),
                 model="INDEX_NOT_READY")
+    if ssl_record is not None:
+        static_ssl.validate(target, ssl_record)
+        inputs["static_openssl"] = ssl_record
+    return inputs
+
+
+def reviewed_inputs(folder, target, notices):
+    if target not in static_ssl.TARGETS:
+        return inventory(target)
+    record = load(regular(folder, "static-openssl.json"))
+    static_ssl.validate(target, record)
+    license_file = regular(folder, "openssl.LICENSE")
+    require(0 < snapshot(license_file)[2] <= 1024 * 1024, "invalid OpenSSL license size")
+    raw = license_file.read_bytes()
+    require(raw.strip() and hashlib.sha256(raw).hexdigest() == record["license_sha256"]
+            and raw in notices, "missing or altered OpenSSL notice")
+    return inventory(target, record)
 
 
 def approved(folder, target):
@@ -69,12 +86,27 @@ def approved(folder, target):
                               "upstream_sha256"}
             and data["schema"] == "triai-resource-approval/2" and data["target"] == target
             and data["redistribute"] is True, "resource review missing or mismatched")
-    require(hashlib.sha256(encode(inventory(target))).hexdigest() == data["inputs_sha256"],
+    inputs = reviewed_inputs(folder, target, regular(folder, "third-party.txt").read_bytes())
+    require(hashlib.sha256(encode(inputs)).hexdigest() == data["inputs_sha256"],
             "resource inventory changed")
     for key, name in [("runner_lock_sha256","runner.lock"), ("grammar_approval_sha256","grammar-approval.json"),
                       ("third_party_sha256","third-party.txt"), ("upstream_sha256","upstream.json")]:
         require(digest(regular(folder, name)) == data[key], "changed approval input: " + name)
     return data
+
+
+def check_native_ssl(target, prefix, staged=None):
+    folder = ROOT / "tools/release/resources/approved" / target
+    approval = approved(folder, target)
+    inputs = reviewed_inputs(folder, target, regular(folder, "third-party.txt").read_bytes())
+    require(hashlib.sha256(encode(inputs)).hexdigest() == approval["inputs_sha256"], "inputs changed")
+    record = inputs["static_openssl"]
+    static_ssl.check_libraries(target, prefix, record)
+    if staged is not None:
+        require((staged / "include/openssl").resolve(strict=True) == prefix / "include/openssl",
+                "unexpected OpenSSL headers")
+        for name, pin in record["libraries"].items():
+            require(digest(regular(staged, "lib/" + name)) == pin, "unexpected staged OpenSSL archive")
 
 
 def existing_notices():

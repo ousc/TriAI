@@ -122,3 +122,12 @@ Cargo 清点覆盖工作区、桌面宿主、向量检索库、[可选 Linux 向
 把待核的原件和 [sources/npm/sources.json](sources/npm/sources.json) 放在一起。索引为数组，每项填写 `name`、`version`、`integrity`、GitHub 仓库 `repo`（所有者/仓库）、40 位提交 `ref`、原始路径 `path`、Git blob 标识 `sha`、原件 `sha256`、同目录文件名 `file` 和版本标签 `tag`（未知填 null）。重新汇编时逐项匹配真实归档和锁，核对原件摘要和 Git blob。包内提供仓库地址或 `gitHead` 时还会复核这两项。缺失时需人工核实仓库、提交和发布版本之间的对应关系。
 
 匹配的原件保存在待审目录 `upstream/npm-<sha256>.LICENSE`，并附入 `third-party.txt`。`frontend.json` 的 `upstream_review` 记录关联，原有缺口保留。正式生成时复核受审批摘要绑定的前端清单、内嵌包路径以及原件和汇编的一致性。
+
+### OpenSSL 静态链接
+
+macOS 按架构使用对应 Homebrew 的 openssl@3，Windows 使用 vcpkg 的 x64-windows-static-md。
+在目标机执行 prepare_review.py 时同时传入 `--openssl-root`（含 include 和 lib 的安装目录）与
+`--openssl-license`（同版本许可原文）。核对供应商补丁、来源、架构与实际链接范围。
+审查目录保留 static-openssl.json 和 openssl.LICENSE，第三方声明包含许可全文。
+原生签署流程的 build_daemon.py 读取该目标已核准的 TRIAI_RESOURCES_SHA256，
+在编译前后比对版本和两个归档的摘要。Linux 继续使用系统动态库，省略这两个选项。

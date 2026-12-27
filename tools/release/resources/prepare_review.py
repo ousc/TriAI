@@ -8,6 +8,7 @@ import tempfile
 from inventory import (COMPONENTS, ROOT, TARGETS, digest, encode, inventory, regular,
                        require, snapshot, tomllib)
 from cached_notices import check_texts, collect
+from resources import static_ssl
 from locks import check_runner
 from upstream import verify as verify_upstream
 from verify_artifacts import unique_object
@@ -248,12 +249,18 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
 
 
 def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None, npm_cache=None,
-            tauri_cli=None, tauri_version=None, tauri_sha256=None):
+            tauri_cli=None, tauri_version=None, tauri_sha256=None,
+            openssl_root=None, openssl_license=None):
     require(not destination.exists() and not destination.is_symlink(), "destination exists")
     require(npm_cache is None or frontend is not None, "--npm-cache requires --frontend")
     supplied = [v is not None for v in (tauri_cli, tauri_version, tauri_sha256)]
     require(all(supplied) or not any(supplied), "supply Tauri CLI archive, version and SHA-256 together")
-    inputs = inventory(target)
+    require((openssl_root is None) == (openssl_license is None), "supply OpenSSL root and license together")
+    ssl_record = None
+    if openssl_root is not None:
+        openssl_root = openssl_root.resolve(strict=True)
+        ssl_record, ssl_text = static_ssl.collect(target, openssl_root, openssl_license)
+    inputs = inventory(target, ssl_record)
     archives, fragments = collect(inputs)
     files, native, grammar = base_files(inputs, archives, fragments)
     gaps = [
@@ -261,6 +268,12 @@ def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None,
         "对照该平台实际打包文件和链接结果，核实 Cargo、前端及解析器依赖的分发范围。",
         "核对解析程序的封存清单、二进制、依赖锁和许可汇编，再分别审查语法制品与整包。",
     ]
+    if ssl_record is not None:
+        files["static-openssl.json"] = encode(ssl_record)
+        files["openssl.LICENSE"] = ssl_text
+        native.append(("OpenSSL " + ssl_record["version"], ssl_text))
+    elif target in static_ssl.TARGETS:
+        gaps.append("补齐目标平台 OpenSSL 3 静态库、版本头文件和许可原文。")
     if tauri_cli is not None:
         from tauri_archive import collect_cli
         record, text, provenance = collect_cli(tauri_cli, tauri_version, tauri_sha256)
@@ -315,7 +328,9 @@ def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None,
             check_runner(out / "runner.lock")
         verify_upstream(out, hashes["upstream.json"], archives,
                         files["third-party.txt"], files["grammar-notice.txt"])
-        require(inventory(target) == inputs, "inventory changed during collection")
+        if ssl_record is not None:
+            static_ssl.check_libraries(target, openssl_root, ssl_record)
+        require(inventory(target, ssl_record) == inputs, "inventory changed during collection")
         report = dict(schema="triai-resource-review/1", target=target, status="pending",
                       gaps=gaps, files=hashes, vendor_directories=archives["lbug"]["vendor_directories"])
         (out / "review.json").write_bytes(encode(report))
@@ -328,6 +343,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", choices=TARGETS)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--openssl-root", type=Path)
+    parser.add_argument("--openssl-license", type=Path)
     parser.add_argument("--frontend", type=Path)
     parser.add_argument("--npm-cache", type=Path, help="verify all locked frontend archives offline")
     parser.add_argument("--cargo", type=Path, action="append", help="Cargo home for the wider lock scan; repeat as needed")
