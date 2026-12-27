@@ -929,3 +929,9 @@
 
 - 25.05　[831d9b6 Intel Mac](https://github.com/ousc/TriAI/actions/runs/52094808766/job/161081796304) 已完成 62 项宿主测试。创建临时 DMG 后只读挂载，比对 triAI.app、安装链接、图标、背景和六份集成文件，再确认解挂。镜像摘要 0b3a84777bdb5903ad21e8e50631f7cb88a86284909b1d00d8a24512cb8b964b。该镜像仅含宿主，已随任务清理，没有分发或启动完整客户端。
 - 25.04　[8ef79e8 Windows](https://github.com/ousc/TriAI/actions/runs/52099748011/job/161097646425) 已采集 libcrypto.lib 与 libssl.lib 的独立摘要。vcpkg 的 share/openssl/copyright 与服务器核对的 [OpenSSL 3.5.10 原件](https://github.com/openssl/openssl/blob/openssl-3.5.10/LICENSE.txt) SHA-256 均为 7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a。该任务后续仍在旧版 COFF 解析阶段失败。
+
+### 2026-12-27 · Linux 重开保护与离线卸载
+
+- 25.02　pack175b 使用既有 app136 制作离线包。在 Ubuntu 24.04 普通用户断网环境，拒绝将程序安装到知识库位置。中文路径安装后移除客户端子目录写权限，卸载在删除前停止，程序与菜单仍在。恢复权限卸载后，保留预置的配置文件和库目录。只验证文件保留，未执行旧库迁移。
+- 25.02　ui175 仓库设置组件 20 项通过。重开时隐藏清空操作，未建库仍可重新选择。安装版 Linux 宿主在配置独占锁内检查发布目录。host175d 开启 custom-protocol，设置模块 41 项通过，包含并发写入与重开握手前后核对。尚未用新安装包走原生重开流程。
+- 原生构建工作流　按目标分别执行 OpenSSL 清点，服务器 actionlint、PR 策略检查及其 8 项用例通过。
