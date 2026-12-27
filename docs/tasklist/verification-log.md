@@ -924,3 +924,8 @@
 
 - 27.03　411a05f 在签前规划与签后核验中同时核对独立批准的 request-v1 候选记录、真实文件摘要、架构、提交与动态依赖。后台构建前后核对独立批准的签后比对记录及签署身份。应用检查和配对诊断均要求包含比对摘要的构建记录。
 - 服务器通过五个命令行入口加载检查，静态核对比对记录的 14 个字段与后台构建记录的 9 个字段在写入端和读取端一致。未使用证书，未执行签名、公证、装订或授权查询。
+
+### 2026-12-27 · Intel Mac 临时镜像回检
+
+- 25.05　[831d9b6 Intel Mac](https://github.com/ousc/TriAI/actions/runs/52094808766/job/161081796304) 已完成 62 项宿主测试。创建临时 DMG 后只读挂载，比对 triAI.app、安装链接、图标、背景和六份集成文件，再确认解挂。镜像摘要 0b3a84777bdb5903ad21e8e50631f7cb88a86284909b1d00d8a24512cb8b964b。该镜像仅含宿主，已随任务清理，没有分发或启动完整客户端。
+- 25.04　[8ef79e8 Windows](https://github.com/ousc/TriAI/actions/runs/52099748011/job/161097646425) 已采集 libcrypto.lib 与 libssl.lib 的独立摘要。vcpkg 的 share/openssl/copyright 与服务器核对的 [OpenSSL 3.5.10 原件](https://github.com/openssl/openssl/blob/openssl-3.5.10/LICENSE.txt) SHA-256 均为 7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a。该任务后续仍在旧版 COFF 解析阶段失败。
