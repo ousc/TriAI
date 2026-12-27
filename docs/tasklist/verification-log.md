@@ -845,3 +845,7 @@
 
 - 04.04　[64a498c Windows](https://github.com/ousc/TriAI/actions/runs/52088888766/job/161062690787) 完成 LadybugDB 静态链接，连接超时与首参数唯一键检查通过。中文路径事务重开用例未返回结果，进程以 0xc0000409 退出。保留中文路径，给原生进程嵌入 [UTF-8 清单](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)，核对实际代码页并记录关闭、重开阶段。根因待[四目标运行](https://github.com/ousc/TriAI/actions/runs/52094808805)核实。
 - 25.05　[831d9b6 Mac 宿主](https://github.com/ousc/TriAI/actions/runs/52094808766) 将从当前架构产物制作临时镜像，只读挂载并比对宿主、图标、背景与六份集成资源。未包含完整后台和安装布局。服务器已核对此命令入口。另在[读取器启动](https://github.com/ousc/TriAI/actions/runs/52094808713)检查空输入和单字节拒绝。
+
+### 2026-12-27 · 归档来源与安装依赖
+
+- 25.04　licenses160 校验 937 个锁定归档，0 项读取错误。归档摘要、原始清单和库入口的 Git 对象标识均匹配后，关联 [deepsize_derive](https://github.com/Aeledfyr/deepsize/blob/1383a60f86a0ee0a67c76eead74af442eb8a3c9b/LICENSE) 与 [Lance Namespace](https://github.com/lance-format/lance-namespace/blob/48ebf8e83da7e48f131af6f6f5be141f6fe636d6/LICENSE) 的上游许可。85 项缺根许可记录全部保留，未关联补件从 4 项减至 2 项。standard160 核对 Linux 后台、CLI 与分析器的构建依赖，含 htmlescape 0.3.1。random_word 0.5.3 仅见于 Lance 路线的两份锁文件。两项均保留待审。
