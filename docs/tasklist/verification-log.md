@@ -883,3 +883,9 @@
 
 - 04.04　[4f1c297 Apple Silicon](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034411) 全任务成功，四组分别通过 3、2、2、2 项。后台和首建程序均已链接，导入表仍引用 Homebrew 的 libssl.3.dylib 与 libcrypto.3.dylib。静态链接改动的原生构建仍在排队。
 - 25.03　服务器 mac167 对两个 Darwin 目标完成原生功能库类型检查。签名配对要求读取器以 65 退出后响应管道确实关闭，拒绝残余数据和未关闭的写端。未执行签署或快照读取。
+
+### 2026-12-27 · Windows 启动与原生输入
+
+- 04.04　[4f1c297 Windows](https://github.com/ousc/TriAI/actions/runs/52093643171/job/161078034287) 原生测试两项成功后退出 0xc0000409。该提交早于 UTF-8 清单调整。外部断电用例仍未执行。
+- 25.03　8ef79e8 [读取器任务](https://github.com/ousc/TriAI/actions/runs/52099747826) 增加诊断宿主目录变量对照，保留原始失败。Mac 受限配对仍需签名环境实测。[Mac 桌面](https://github.com/ousc/TriAI/actions/runs/52099747830) 包含先前待运行的挂载检查。
+- 25.04　[原生构建](https://github.com/ousc/TriAI/actions/runs/52099748011) 新增 OpenSSL 库和许可摘要采集。服务器通过 actionlint、工作流权限检查和入口加载。原生记录待回传。
