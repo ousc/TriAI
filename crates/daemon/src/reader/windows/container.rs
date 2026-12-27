@@ -52,6 +52,24 @@ impl Container {
         if unsafe { BCryptGenRandom(null_mut(), id.as_mut_ptr(), 16, 2) } != 0 {
             return Err(denied());
         }
+        // Only the hosted empty-input diagnostic reuses an identity between
+        // its two launches. No runtime override or profile API in the reader.
+        #[cfg(not(feature = "native"))]
+        if option_env!("TRIAI_READER_PROBE") == Some("1")
+            && option_env!("TRIAI_WINDOWS_ENV_PROBE") == Some("1")
+        {
+            if option_env!("GITHUB_ACTIONS") != Some("true")
+                || option_env!("RUNNER_ENVIRONMENT") != Some("github-hosted")
+                || option_env!("GITHUB_WORKFLOW") != Some("Restricted reader startup")
+            {
+                return Err(denied());
+            }
+            let hex = option_env!("TRIAI_WINDOWS_PROBE_ID").ok_or_else(denied)?;
+            if hex.len() != 32 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+                return Err(denied());
+            }
+            id = u128::from_str_radix(hex, 16).map_err(|_| denied())?.to_le_bytes();
+        }
         let name: Vec<u16> = format!("triAI.reader.{:032x}", u128::from_le_bytes(id))
             .encode_utf16().chain([0]).collect();
         let mut sid = null_mut();
