@@ -86,13 +86,24 @@ fn staged_tool(req: &Request) -> Result<Tool, &'static str> {
     // Keep the installed asset root disjoint from both the destination
     // and the checked-out sources, even on direct bootstrap invocations.
     let root = &req.grammar;
-    if root.canonicalize().map_err(|_| "GRAMMAR")?.as_os_str() != root.as_os_str()
+    let canonical = root.canonicalize().map_err(|_| "GRAMMAR")?;
+    #[cfg(windows)]
+    let exact = {
+        // windows_grants pins the local drive paths and checks overlap across
+        // both spellings. Allow only the verbatim prefix added by canonicalize.
+        let actual = canonical.to_str().ok_or("GRAMMAR")?;
+        let supplied = root.to_str().ok_or("GRAMMAR")?;
+        supplied == actual || actual.strip_prefix(r"\\?\") == Some(supplied)
+    };
+    #[cfg(not(windows))]
+    let exact = canonical.as_os_str() == root.as_os_str();
+    if !exact
         || root.starts_with(&req.store) || req.store.starts_with(root)
         || req.allowed.iter().any(|repo| repo.starts_with(root) || root.starts_with(repo))
     {
         return Err("GRAMMAR");
     }
-    Tool::staged(root, &req.digest).map_err(|_| "GRAMMAR")
+    Tool::staged(&canonical, &req.digest).map_err(|_| "GRAMMAR")
 }
 
 #[cfg(windows)]

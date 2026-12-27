@@ -7,11 +7,13 @@ use std::{fs::File, io, ops::Range, path::Path, str::FromStr};
 use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 
 use bytes::Bytes;
-use object_store::{
-    ObjectStore, ObjectStoreExt, PutMode, local::LocalFileSystem, path::Path as Key,
-};
+#[cfg(not(windows))]
+use object_store::ObjectStoreExt;
+use object_store::{ObjectStore, PutMode, local::LocalFileSystem, path::Path as Key};
 use sha2::{Digest, Sha256, Sha512_256};
 use thiserror::Error;
+#[cfg(windows)]
+mod windows_read;
 
 #[derive(Debug, Error)]
 pub enum ArchiveError {
@@ -288,7 +290,7 @@ impl Archive {
             };
             #[cfg(target_os = "macos")]
             self.check_entry(&location, false)?;
-            let actual = self.store.get(&location).await?.bytes().await?;
+            let actual = self.load_object(&location, None).await?;
             if actual != original {
                 // Only a genuine primary collision gets a second key. Corruption
                 // must block publication even if we still have the original input.
@@ -309,7 +311,7 @@ impl Archive {
                 }
                 // A failed prior write may have left a visible entry. The
                 // pre-sync read cannot attest to the bytes after recovery.
-                if self.store.get(&location).await?.bytes().await? != original {
+                if self.load_object(&location, None).await? != original {
                     return Err(ArchiveError::Integrity);
                 }
             }
@@ -322,16 +324,31 @@ impl Archive {
         }
     }
 
+    #[cfg(not(windows))]
+    async fn load_object(&self, location: &Key, size: Option<u64>) -> Result<Bytes> {
+        let data = self.store.get(location).await?;
+        if size.is_some_and(|expected| data.meta.size != expected) {
+            return Err(ArchiveError::Integrity);
+        }
+        Ok(data.bytes().await?)
+    }
+
+    #[cfg(windows)]
+    async fn load_object(&self, location: &Key, size: Option<u64>) -> Result<Bytes> {
+        let path = self.store.path_to_filesystem(location)?;
+        let load = move || windows_read::read(&path, size);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => rt.spawn_blocking(load).await?,
+            Err(_) => load(),
+        }
+    }
+
     /// Verify the whole object even when the caller will read only a fragment.
     pub async fn read(&self, object: &ObjectRef) -> Result<Bytes> {
         let location = Key::from(object.key.as_str());
         #[cfg(target_os = "macos")]
         self.check_entry(&location, true)?;
-        let data = self.store.get(&location).await?;
-        if data.meta.size != object.size {
-            return Err(ArchiveError::Integrity);
-        }
-        let bytes = data.bytes().await?;
+        let bytes = self.load_object(&location, Some(object.size)).await?;
         #[cfg(target_os = "macos")]
         self.check_entry(&location, false)?;
         let primary = self.primary_key(&bytes);
@@ -380,16 +397,46 @@ fn darwin_directory(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(windows)]
+fn extended_archive_path(path: &Path) -> io::Result<Vec<u16>> {
+    // LocalFileSystem round-trips its canonical prefix through a file URL,
+    // losing the extended-length prefix. The destination does not yet exist.
+    // Validate the raw spelling: Path::components would hide "." and duplicate
+    // separators, whose interpretation changes under verbatim Win32 syntax.
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let raw = path.to_str().ok_or_else(invalid)?;
+    let dos = raw.strip_prefix(r"\\?\").unwrap_or(raw);
+    let bytes = dos.as_bytes();
+    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != br":\" {
+        return Err(invalid());
+    }
+    for part in dos[3..].split('\\') {
+        if part.is_empty() || part.ends_with([' ', '.']) || part.encode_utf16().count() > 255
+            || part.chars().any(|c| c.is_control() || r#"/:"*?<>|"#.contains(c))
+        {
+            return Err(invalid());
+        }
+        let stem = part.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+        if matches!(stem.as_str(), "CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$" | "CLOCK$")
+            || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
+                .is_some_and(|n| matches!(n, "¹" | "²" | "³") || (n.len() == 1 && n.as_bytes()[0].is_ascii_digit()))
+        {
+            return Err(invalid());
+        }
+    }
+    let wide: Vec<_> = r"\\?\".encode_utf16().chain(dos.encode_utf16()).chain([0]).collect();
+    if wide.len() > 32_767 { return Err(invalid()); }
+    Ok(wide)
+}
+
+#[cfg(windows)]
 fn move_new_write_through(stage: &Path, target: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
     }
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
-    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    let from = wide(stage);
-    let to = wide(target);
+    let from = extended_archive_path(stage)?;
+    let to = extended_archive_path(target)?;
     // SAFETY: both file paths come from the same existing archive directory,
     // have generated ASCII names, and remain NUL terminated throughout the call.
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
@@ -402,7 +449,10 @@ fn sync_existing(path: &Path, mut sync: impl FnMut(&File) -> io::Result<()>) -> 
     if !std::fs::symlink_metadata(path)?.file_type().is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let file = File::options().read(true).write(cfg!(windows)).open(path)?;
+    #[cfg(windows)]
+    let file = windows_read::checked_file(path, true)?;
+    #[cfg(not(windows))]
+    let file = File::options().read(true).open(path)?;
     sync(&file)?;
     #[cfg(unix)]
     sync(&File::open(
