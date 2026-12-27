@@ -137,3 +137,9 @@ Lance 路线的 `lance-datagen` 启用了 `random_word` 英文词表。汇编时
 在编译前后比对版本和两个归档的摘要。Linux 继续使用系统动态库，省略这两个选项。
 
 `selectors 0.36.1` 的归档声明位于 `lib.rs` 前三行。汇编按归档摘要、提交和声明关联 [Mozilla 发布的 MPL 2.0 全文](https://www.mozilla.org/media/MPL/2.0/index.f75d2927d3c1.txt)，在 `license_text_review` 保留来源和摘要。包内 `LICENSES` 和 `LICENCES` 目录下的许可文本也按原路径收集，子目录材料与归档根许可分别核对。
+
+### 桌面 JavaScript 交付范围
+
+在隔离的受信构建环境中完成桌面生产构建后，从仓库根目录运行 `node tools/release/resources/frontend_scope.mjs`。工具调用当前安装的 Vite 与项目插件，在内存中重建生产入口，并按文件名与 SHA-256 逐项对比现有 `apps/desktop/dist`。文件有增减、摘要不符或依赖无法定位时停止。
+
+输出按块列出实际贡献 JavaScript 的 pnpm 锁条目和虚拟模块数量。用锁摘要与 `frontend.json` 对齐，单独核对虚拟模块、插件生成的内容、样式与其他资产。构建工具和可选依赖继续保留在完整清单中。内嵌的 `@tybys/wasm-util` 还需核对父包完整性、子包声明与上游原件。
