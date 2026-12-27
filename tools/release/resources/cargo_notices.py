@@ -19,9 +19,24 @@ NOTICE = re.compile(r"(?:licen[cs]es?|unlicense|notices?|copying|copyright|paten
 MAX_TEXT = 8 * 1024 * 1024
 MAX_CRATE_TEXT = 32 * 1024 * 1024
 
+# Only the leading declaration goes into the notice bundle. Each range is
+# bound to an inspected archive, including its exact line endings.
+SOURCE_HEADERS = {
+    ("datafusion-physical-expr-adapter", "50.3.0", "815acced725d30601b397e39958e0e55630e0a10d66ef7769c14ae6597298bb0"): 16,
+    ("datafusion-pruning", "50.3.0", "cd1e59e2ca14fe3c30f141600b10ad8815e2856caa59ebbd0e3e07cd3d127a65"): 16,
+    ("unic-char-property", "0.9.0", "a8c57a407d9b6fa02b4795eb81c5b6652060a15a7903ea981f3d723e6c0be221"): 9,
+    ("unic-char-range", "0.9.0", "0398022d5f700414f6b899e10b8348231abf9173fa93144cbc1a43b9793c1fbc"): 9,
+    ("unic-common", "0.9.0", "80d7ff825a6a654ee85a63e80f92f054f904f21e7d12da4e22f9834a4aaa35bc"): 9,
+    ("unic-ucd-ident", "0.9.0", "e230a37c0381caa9219d67cf063aa3a375ffed5bf541a452db16e744bdab6987"): 9,
+    ("unic-ucd-version", "0.9.0", "96bd2f2237fe450fcd0a1d2f5f4e91711124f7857ba2e964247776ebeeb7b0c4"): 9,
+    ("winapi-i686-pc-windows-gnu", "0.4.0", "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"): 6,
+    ("winapi-x86_64-pc-windows-gnu", "0.4.0", "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"): 6,
+}
+
 # The root Cargo.lock pins both crates.io archives. Each contains licensing
 # terms in AUTHORS. Never classify arbitrary author lists as license files.
 REVIEW_MEMBERS = {
+    **dict.fromkeys(SOURCE_HEADERS, "src/lib.rs"),
     ("r-efi", "5.3.0", "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"): "AUTHORS",
     ("r-efi", "7.2.0", "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"): "AUTHORS",
     # apps/desktop/src-tauri/Cargo.lock. The MPL declaration is a reference
@@ -148,6 +163,12 @@ def inspect_archive(stream, name, version, checksum):
         if not material.startswith(b"LICENSE:") or not all(
                 label in material for label in (b"AUTHORS-MIT:", b"AUTHORS-ASL:", b"AUTHORS-LGPL:")):
             raise ValueError("missing pinned AUTHORS license statements")
+    elif supplement == "src/lib.rs":
+        count = SOURCE_HEADERS[name, version, checksum]
+        lines = contents.get(supplement, b"").splitlines()
+        if (len(lines) < count or any(not line.startswith(b"//") for line in lines[:count])
+                or b"Apache License" not in b"\n".join(lines[:count])):
+            raise ValueError("missing pinned source declaration")
     elif supplement == "lib.rs":
         header = b"".join(contents.get(supplement, b"").splitlines(keepends=True)[:3])
         if (len(header) > 1024 or b"Mozilla Public" not in header
@@ -220,10 +241,11 @@ def examine(key, paths, row, texts, notice=None):
         if supplemental:
             row["archive_review"] = dict(member=path, member_sha256=hashlib.sha256(raw).hexdigest(),
                                          archive_sha256=checksum, status="pending")
-            if path == "lib.rs":
-                raw = b"".join(raw.splitlines(keepends=True)[:3])
-                path += "#L1-L3"
-                row["archive_review"].update(lines=[1, 3], declaration_only=True)
+            if path in ("lib.rs", "src/lib.rs"):
+                count = 3 if path == "lib.rs" else SOURCE_HEADERS[name, version, checksum]
+                raw = b"".join(raw.splitlines(keepends=True)[:count])
+                path += f"#L1-L{count}"
+                row["archive_review"].update(lines=[1, count], declaration_only=True)
         digest = hashlib.sha256(raw).hexdigest()
         row["notices"][path] = digest
         try:
