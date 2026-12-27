@@ -61,7 +61,7 @@ impl Image {
     pub(super) fn open(path: &Path) -> io::Result<Self> {
         let identity = super::identity::Identity::open(path)
             .inspect_err(|e| startup_error("image pin", e))?;
-        let full = identity.path();
+        let full = identity.launch_path().inspect_err(|e| startup_error("launch path", e))?;
         full.parent().ok_or_else(denied)?;
         Ok(Self {
             executable: full.as_os_str().encode_wide().chain([0]).collect(),

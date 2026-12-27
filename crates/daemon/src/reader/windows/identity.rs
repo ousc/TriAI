@@ -209,8 +209,20 @@ impl Identity {
         Ok(Self { path, file, id, _directories: directories })
     }
 
-    pub(super) fn path(&self) -> &Path {
-        &self.path
+    pub(super) fn launch_path(&self) -> io::Result<PathBuf> {
+        // local_path always emits a verbatim drive path. Use the DOS form
+        // for short CreateProcessW names only if it names the locked file.
+        let wide: Vec<_> = self.path.as_os_str().encode_wide().skip(4).collect();
+        if wide.len() >= 260 {
+            return Ok(self.path.clone());
+        }
+        let dos = PathBuf::from(OsString::from_wide(&wide));
+        if local_path(&dos)?.as_os_str() != self.path.as_os_str()
+            || file_id(&open_image(&dos)?)? != self.id
+        {
+            return Err(denied());
+        }
+        Ok(dos)
     }
 
     pub(super) fn verify_process(&self, process: BorrowedHandle<'_>) -> io::Result<()> {
