@@ -1,5 +1,6 @@
 name: Restricted reader startup
 on:
+  workflow_dispatch:
   push:
     branches: ['verification/triai-*']
     paths:
@@ -21,6 +22,7 @@ on:
       - 'crates/daemon/src/bin/triai-reader.rs'
       - 'crates/daemon/src/bin/triai-daemon.rs'
       - 'tools/release/windows_candidate.py'
+      - 'tools/release/macos_candidate.py'
       - 'tools/release/internal_build.py'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -29,19 +31,71 @@ permissions:
   contents: read
 
 jobs:
+  platforms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      include: ${{ steps.select.outputs.include }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        name: Restrict only unambiguous platform changes
+        shell: python3 -I -B {0}
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          mac = [
+              {"os": "macos-15", "target": "aarch64-apple-darwin"},
+              {"os": "macos-15-intel", "target": "x86_64-apple-darwin"},
+          ]
+          win = [{"os": "windows-2022", "target": "x86_64-pc-windows-msvc"}]
+
+          def platform(path):
+              for name in (b"macos", b"windows"):
+                  base = b"crates/daemon/src/reader/" + name
+                  if (path == base + b".rs" or path.startswith(base + b"/")
+                          or path == b"tools/release/" + name + b"_candidate.py"):
+                      return name
+              return None
+
+          # Manual, new branch, missing base and mixed changes run every host.
+          # Treat renames as delete + add, including both sides of a move.
+          selected = mac + win
+          before, after = os.environ.get("BEFORE", ""), os.environ["GITHUB_SHA"]
+          if os.environ["GITHUB_EVENT_NAME"] == "push" and all(
+              re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", sha) and sha.strip("0")
+              for sha in (before, after)
+          ):
+              diff = subprocess.run(
+                  ["git", "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                   "--no-textconv", before, after, "--"], stdout=subprocess.PIPE,
+              )
+              if diff.returncode == 0 and diff.stdout.endswith(b"\0"):
+                  changed = {platform(path) for path in diff.stdout[:-1].split(b"\0")}
+                  if changed == {b"macos"}:
+                      selected = mac
+                  elif changed == {b"windows"}:
+                      selected = win
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("include=" + json.dumps(selected), file=output)
+
   startup:
+    needs: platforms
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
     env:
       TARGET: ${{ matrix.target }}
       CARGO_BUILD_JOBS: '2'
