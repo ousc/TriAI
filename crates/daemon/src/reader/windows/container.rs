@@ -2,6 +2,8 @@
 //! only the SID. Never create a profile, grant a directory ACL or add a
 //! network capability to make a failing launch succeed.
 use super::{Attributes, denied};
+#[cfg(not(feature = "native"))]
+mod access_probe;
 use std::{
     io::{self, Error},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -132,7 +134,19 @@ pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Resul
         Ok(written as usize)
     };
     for class in [TokenIsAppContainer, TokenCapabilities, TokenIsLessPrivilegedAppContainer] {
-        let len = query(class, &mut words)?;
+        let result = query(class, &mut words);
+        #[cfg(not(feature = "native"))]
+        if diagnostic && class == TokenIsLessPrivilegedAppContainer
+            && option_env!("TRIAI_WINDOWS_PROBE_ID").is_some()
+            && result.as_ref().is_err_and(|e| e.raw_os_error() == Some(87))
+        {
+            // Observe the suspended control token, then propagate the original
+            // error. No result of the observation authorizes resumption.
+            if let Some(container) = expected {
+                access_probe::observe(process, container);
+            }
+        }
+        let len = result?;
         // In TOKEN_GROUPS the first DWORD is GroupCount.
         let value = words[0] as u32;
         if (class == TokenCapabilities && value != 0)
