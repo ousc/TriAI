@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: verify-desktop-${{ github.ref }}-${{ inputs.windows }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   desktop:
@@ -67,7 +67,7 @@ jobs:
           binary="target/$TARGET/release/triai-desktop"
           if [[ "$RUNNER_OS" == macOS ]]; then
             test -s "$binary"
-            lipo -verify_arch "$ARCH" "$binary"
+            lipo "$binary" -verify_arch "$ARCH"
             otool -L "$binary"
           else
             test -s "$binary.exe"
@@ -85,9 +85,3 @@ jobs:
           pnpm run test
           cargo test --frozen --release --manifest-path "$HOST_DIR/Cargo.toml" --target "$TARGET" --features custom-protocol
           git diff --exit-code
-  desktop-linux:
-    if: ${{ !inputs.windows }}
-    uses: ./.github/workflows/desktop-linux.yml
-    with:
-      package: false
-      appimage: false

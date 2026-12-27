@@ -1,0 +1,34 @@
+name: Verify Linux desktop
+on:
+  push:
+    branches: ['verification/triai-*']
+    paths:
+      - 'apps/**'
+      - 'assets/**'
+      - 'crates/**'
+      - '!crates/daemon/src/reader/windows*'
+      - '!crates/daemon/src/reader/windows/**'
+      - '!crates/daemon/src/reader/macos*'
+      - '!crates/daemon/src/reader/macos/**'
+      - '!crates/daemon/build_reader.py'
+      - 'integrations/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - '.cargo/**'
+      - '!apps/desktop/src-tauri/src/**/windows.rs'
+      - '!apps/desktop/src-tauri/src/**/windows_*.rs'
+      - '.github/workflows/desktop-linux.yml'
+      - 'tools/ci/*desktop*'
+      - 'tools/release/linux/**'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-linux:
+    uses: ./.github/workflows/desktop-linux.yml
+    with:
+      package: false
+      appimage: false

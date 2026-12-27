@@ -172,7 +172,7 @@ jobs:
           cargo build --locked -p triai-daemon --features native,repository-sync,search-text \
             --bin triai-daemon --bin triai-bootstrap
           for binary in triai-daemon triai-bootstrap; do
-            lipo -verify_arch "$(uname -m)" "target/debug/$binary"
+            lipo "target/debug/$binary" -verify_arch "$(uname -m)"
             otool -L "target/debug/$binary"
           done
       - name: Exercise the native daemon with a separately built pure Rust reader

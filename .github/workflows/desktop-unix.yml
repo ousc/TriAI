@@ -1,4 +1,4 @@
-name: Verify macOS and Linux desktop
+name: Verify macOS desktop
 on:
   push:
     branches: ['verification/triai-*']
@@ -14,9 +14,11 @@ on:
       - '.cargo/**'
       - '!apps/desktop/src-tauri/src/**/windows.rs'
       - '!apps/desktop/src-tauri/src/**/windows_*.rs'
-      - '.github/workflows/desktop-linux.yml'
-      - 'tools/ci/*desktop*'
-      - 'tools/release/linux/**'
+      - '.github/workflows/verify-desktop.yml'
+      - '.github/workflows/desktop-unix.yml'
+      - '!crates/daemon/src/reader/windows*'
+      - '!crates/daemon/src/reader/windows/**'
+      - '!crates/daemon/build_reader.py'
 
 permissions:
   contents: read
