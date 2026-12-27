@@ -37,7 +37,7 @@ python3 -B tools/release/resources/cached_notices.py "$TARGET" --texts runtime >
 
 ## 按目标审查
 
-受审目录为 `tools/release/resources/approved/$TARGET`。审查人核对以下输入。
+受审目录使用仓库外独立的绝对路径 `$REVIEW_ROOT/$TARGET`，以保持构建工作树干净。审查人核对以下输入。
 
 | 文件 | 内容 |
 |---|---|
@@ -60,7 +60,7 @@ python3 -B tools/release/resources/cached_notices.py "$TARGET" --texts runtime >
 第一次待审构建在 seal.py 命令后追加 `--review-lock "$RUNNER_LOCK_SHA256"`，由受信渠道提供解析器依赖锁摘要。该命令从只读裸仓导出锁定的文件，按锁准备依赖，离线编译，封存并运行语法范围检查。仅生成待审二进制，独立审批后才能使用 generate.py。
 
 ```sh
-approved="tools/release/resources/approved/$TARGET"
+approved="$REVIEW_ROOT/$TARGET"
 python3 -B tools/release/resources/seal.py "$TARGET" "$CJ_BARE" "$ARK_BARE" "$approved" "$SEALED"
 python3 -B tools/release/resources/generate.py "$TARGET" "$SEALED" "$approved" "$OUTPUT"
 ```
@@ -129,5 +129,5 @@ macOS 按架构使用对应 Homebrew 的 openssl@3，Windows 使用 vcpkg 的 x6
 在目标机执行 prepare_review.py 时同时传入 `--openssl-root`（含 include 和 lib 的安装目录）与
 `--openssl-license`（同版本许可原文）。核对供应商补丁、来源、架构与实际链接范围。
 审查目录保留 static-openssl.json 和 openssl.LICENSE，第三方声明包含许可全文。
-原生签署流程的 build_daemon.py 读取该目标已核准的 TRIAI_RESOURCES_SHA256，
+原生签署流程的 build_daemon.py 通过 `--review` 指向同一受审目录，读取该目标已核准的 TRIAI_RESOURCES_SHA256，
 在编译前后比对版本和两个归档的摘要。Linux 继续使用系统动态库，省略这两个选项。

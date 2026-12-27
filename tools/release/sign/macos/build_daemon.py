@@ -54,8 +54,10 @@ def checkout(commit, env):
     return digest(ROOT / "Cargo.lock")
 
 
-def build(reader, pin, pin_sha256, team, target, commit, output):
+def build(reader, pin, pin_sha256, team, target, commit, output, review):
     _native(target)
+    canonical(review)
+    require(ROOT not in review.parents and review != ROOT, "keep approval outside checkout")
     canonical(output.parent)
     parent = output.parent.stat()
     require(output.name == "triai-daemon" and ROOT not in output.parents
@@ -80,7 +82,7 @@ def build(reader, pin, pin_sha256, team, target, commit, output):
         prefix = "/opt/homebrew" if target == "aarch64-apple-darwin" else "/usr/local"
         ssl_root = mac_static_ssl(Path(prefix) / "opt/openssl@3", base / "openssl")
         origin = (Path(prefix) / "opt/openssl@3").resolve(strict=True)
-        check_native_ssl(target, origin, Path(ssl_root))
+        check_native_ssl(review, target, origin, Path(ssl_root))
         env.update(OPENSSL_DIR=ssl_root, OPENSSL_ROOT_DIR=ssl_root)
         env["CARGO_TARGET_DIR"] = str(base / "build")
         options = ["--locked", "--offline", "--target", target, "-p", "triai-daemon",
@@ -92,7 +94,7 @@ def build(reader, pin, pin_sha256, team, target, commit, output):
         subprocess.run(["cargo", "build", *options, "--release", "--bin", "triai-daemon"],
                        cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
                        check=True, timeout=7200)
-        check_native_ssl(target, origin, Path(ssl_root))
+        check_native_ssl(review, target, origin, Path(ssl_root))
         program = base / "build" / target / "release/triai-daemon"
         check_isolated_archive(program.parent, target)
         canonical(program)
@@ -122,6 +124,7 @@ def build(reader, pin, pin_sha256, team, target, commit, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reader", type=Path)
+    parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--pin", required=True, type=Path)
     parser.add_argument("--pin-sha256", required=True)
     parser.add_argument("--team", required=True)

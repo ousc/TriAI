@@ -130,7 +130,7 @@ python -IB tools/release/sign/windows/review.py $handoff $handoffSha256 --reader
 在隔离的 Windows x64 MSVC 环境使用 Python 3.11+、已配置的原生工具链和离线依赖。将输出放在工作树外的新路径，保留标准输出的 UTF-8 JSON 作为 daemon-build 记录。
 
 ```powershell
-python -IB tools/release/sign/windows/build_daemon.py $reader --pin $pin --pin-sha256 $pinSha256 --publisher $publisher --commit $commit --version $version --output $output
+python -IB tools/release/sign/windows/build_daemon.py $reader --review $review --pin $pin --pin-sha256 $pinSha256 --publisher $publisher --commit $commit --version $version --output $output
 ```
 
 读取器记录包含 schema（`triai-windows-reader-pin/1`）、target、commit、version、lock_sha256，以及独立平台报告中读取器的完整回执字段 path、sha256、publisher、signature、chain、timestamp、timestamp_chain。时间戳使用 UTC，末尾为 Z。path 固定为 `triai-reader.exe`。审批摘要和发布者从受保护渠道取得。

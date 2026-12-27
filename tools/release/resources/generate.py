@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from inventory import (COMPONENTS, ROOT, TARGETS, approved, digest, encode, reviewed_inputs,
+from inventory import (COMPONENTS, ROOT, TARGETS, approved_inputs, digest, encode,
                        load, regular, require)
 from stage_grammar import stage
 from resources import verify_agent_assets, verify_resources
@@ -58,14 +58,10 @@ def tool_notices(review, tools):
 
 def generate(target, sealed, review, destination):
     require(not destination.exists() and not destination.is_symlink(), "destination exists")
-    record = approved(review, target)
-    dependencies = regular(review, "third-party.txt").read_bytes()
-    inputs = reviewed_inputs(review, target, dependencies)
-    require(hashlib.sha256(encode(inputs)).hexdigest() == record["inputs_sha256"], "inputs changed")
+    record, inputs, dependencies = approved_inputs(review, target)
     notices = tool_notices(review, record["tools"])
     archive_inventory, archived = collect(inputs)
-    require(hashlib.sha256(dependencies).hexdigest() == record["third_party_sha256"]
-            and "lbug" in dependencies.decode("utf-8").lower(), "missing native dependency notice")
+    require("lbug" in dependencies.decode("utf-8").lower(), "missing native dependency notice")
     check_texts(archived["native"], dependencies)
     check_inclusion(review, dependencies)
     project = regular(ROOT, "LICENSE").read_bytes()
