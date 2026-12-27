@@ -860,3 +860,9 @@
 
 - 25.02　pack162 使用 app136 的真实客户端程序，在 Ubuntu 24.04 断网普通用户环境以 umask 0002 安装到含中文和空格的目录。重复安装保持桌面程序 inode 和变更时间不变，--no-menu 未创建菜单，默认重装补回菜单，含额外文件时拒绝且保留该文件，卸载后重新安装成功。私用安装包 private162/triAI.pyz 的 SHA-256 为 fbf4ee0d7eac38b9da7cb8ebdc00e821af2cf5ed2e0795e63139316e84318031。
 - 25.03　[63b1b57 Windows](https://github.com/ousc/TriAI/actions/runs/52095848320/job/161085200302) 无临时配置的系统目录对照仍在创建进程时报错 2。服务器 mac162lib 核对两种 Mac 架构的原生功能库 Rust 类型。含仓库同步的交叉检查缺 tree-sitter 生成文件，未计入。非阻塞传输仍受读取门禁限制，未传入实际数据。
+
+### 2026-12-27 · Intel Mac 原生存储与运行库
+
+- 04.04　[1452a32 Intel Mac](https://github.com/ousc/TriAI/actions/runs/52086033719/job/161053591652) 通过事务、取消、实际库加载、提交中断恢复等 9 项，后台与首建程序均完成链接和架构检查。两者仍引用 Homebrew 下的 libssl.3.dylib 与 libcrypto.3.dylib。
+- 25.03　[164d455 四目标任务](https://github.com/ousc/TriAI/actions/runs/52097244522) 对 Mac 使用仅含 OpenSSL 3 静态库的链接目录，Windows 改用静态库和动态 MSVC 运行库，核对实际导入。服务器 ssl163 仅验证归档暂存逻辑，mac163 两个 Mac 目标的传输与子进程回收通过 Rust 类型检查。未启用 Mac 快照读取。
+- 25.05　f70e64f 的排队任务被包含相同桌面修改的 [164d455 Mac 宿主](https://github.com/ousc/TriAI/actions/runs/52097244588) 取代，尚无挂载结果。
