@@ -849,3 +849,9 @@
 ### 2026-12-27 · 归档来源与安装依赖
 
 - 25.04　licenses160 校验 937 个锁定归档，0 项读取错误。归档摘要、原始清单和库入口的 Git 对象标识均匹配后，关联 [deepsize_derive](https://github.com/Aeledfyr/deepsize/blob/1383a60f86a0ee0a67c76eead74af442eb8a3c9b/LICENSE) 与 [Lance Namespace](https://github.com/lance-format/lance-namespace/blob/48ebf8e83da7e48f131af6f6f5be141f6fe636d6/LICENSE) 的上游许可。85 项缺根许可记录全部保留，未关联补件从 4 项减至 2 项。standard160 核对 Linux 后台、CLI 与分析器的构建依赖，含 htmlescape 0.3.1。random_word 0.5.3 仅见于 Lance 路线的两份锁文件。两项均保留待审。
+
+### 2026-12-27 · 首次配置与重开
+
+- 25.06　62683c3 区分「配置已保存」和「上次保存的配置」。保存冲突且重读仍冲突时，保留草稿并提示重新打开窗口。服务器 ui161 通过 20 项组件检查和 TypeScript 类型检查，尚未实测 Windows 窗口。[Windows 宿主](https://github.com/ousc/TriAI/actions/runs/52095977435) 与 [Linux 宿主](https://github.com/ousc/TriAI/actions/runs/52095977443) 已启动。
+- 25.05　f70e64f 对[临时 Mac 镜像](https://github.com/ousc/TriAI/actions/runs/52095977514)中的宿主和静态资源分别核对 0755 与 0644 权限。
+- 25.03　win161 完成 Windows MSVC 类型检查。[63b1b57](https://github.com/ousc/TriAI/actions/runs/52095848320) 移除临时应用容器配置与复用身份，托管诊断使用随机身份及系统目录，不继承用户目录，不发送数据。
