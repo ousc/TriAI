@@ -7,6 +7,9 @@ mod unix;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
 
+#[cfg(all(installed_bootstrap, target_os = "linux"))]
+pub(super) use unix::installed_build_available;
+
 #[cfg(any(installed_bootstrap, all(windows, target_arch = "x86_64")))]
 fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'static str> {
     use sha2::{Digest, Sha256};

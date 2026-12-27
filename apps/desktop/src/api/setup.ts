@@ -3,7 +3,9 @@ import {validBranch} from '../pages/repositories/sync'
 export type SetupRepository={name:string;branches:readonly {name:string;commit:string}[]}
 export type SetupSelection={branch:string;commit:string}
 export type SavedSetup={repositories:readonly (SetupSelection & {name:string})[]}
+type SetupIssue='installation'|'selection'
 export type SetupPicker={
+  readonly issue?:SetupIssue
   readonly requiresFreshSelection?:boolean
   pick:()=>Promise<SetupRepository|null>
   clear:()=>Promise<void>
@@ -14,6 +16,7 @@ export type SetupPicker={
   open?:()=>Promise<void>
 }
 type Bridge={
+  readonly issue?:never
   readonly requiresFreshSelection?:boolean
   pick:()=>Promise<unknown>
   clear:()=>Promise<unknown>
@@ -96,12 +99,20 @@ function selected(value:unknown,picked:readonly SetupRepository[]):SetupSelectio
 // gets this capability. A disconnected reader is never a setup grant.
 function current(){
   if(typeof window==='undefined'||window.top!==window||'triAI' in window||'triAIRepositories' in window)return
-  return (window as Window & {triAISetup?:Bridge}).triAISetup
+  return (window as Window & {triAISetup?:Bridge|{readonly issue:SetupIssue}}).triAISetup
 }
 
 export function setupPicker():SetupPicker|undefined {
   const bridge=current()
-  if(!bridge||typeof bridge.pick!=='function'||typeof bridge.clear!=='function')return
+  if(!bridge||typeof bridge!=='object')return
+  if('issue' in bridge){
+    const {issue}=bridge
+    if(!exact(bridge,['issue'])||(issue!=='installation'&&issue!=='selection'))return
+    // The host granted no commands. Never delegate a call from this picker.
+    const deny=async():Promise<never>=>{throw new Error('FORBIDDEN')}
+    return Object.freeze<SetupPicker>({issue,pick:deny,clear:deny})
+  }
+  if(typeof bridge.pick!=='function'||typeof bridge.clear!=='function')return
   const existing=pickers.get(bridge)
   if(existing)return existing
   const {pick,clear,save,saved,build,buildApi,open,requiresFreshSelection}=bridge
@@ -117,7 +128,7 @@ export function setupPicker():SetupPicker|undefined {
   let retired=false
   // Only a launch rejection can mark this receipt as consumed by publication.
   const reopenRequired=new Error('REOPEN_REQUIRED')
-  const authorized=()=>!retired&&current()===bridge&&bridge.pick===pick&&bridge.clear===clear&&
+  const authorized=()=>!retired&&current()===bridge&&!('issue' in bridge)&&bridge.pick===pick&&bridge.clear===clear&&
     bridge.save===save&&bridge.saved===saved&&bridge.build===build&&bridge.buildApi===buildApi&&bridge.open===open&&
     bridge.requiresFreshSelection===requiresFreshSelection
   async function call<T>(method:()=>Promise<unknown>,args:unknown[],decode:(value:unknown)=>T):Promise<T>{

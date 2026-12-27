@@ -28,6 +28,9 @@ const LOCAL_GRAMMAR: bool = cfg!(all(target_os = "linux", feature = "local-gramm
 #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
 mod installed;
 
+#[cfg(all(installed_bootstrap, target_os = "linux"))]
+pub(crate) use installed::installed_build_available;
+
 #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
 pub(super) fn install_roots(resources: PathBuf, data: PathBuf) {
     if std::env::var_os("TRIAI_INITIAL_HOST").is_none() {
@@ -234,7 +237,7 @@ fn parse_host(raw: &str) -> Reply<Host> {
 pub(super) fn enabled() -> bool {
     #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
     if std::env::var_os("TRIAI_INITIAL_HOST").is_none() {
-        return installed::enabled();
+        return installed::installed_build_available().unwrap_or(false);
     }
     host_settings(None, None).and_then(|host| host.validate()).is_ok()
 }

@@ -193,8 +193,9 @@ fn private_parent(path: &Path) -> Reply<()> {
     Ok(())
 }
 
-pub(super) fn enabled() -> bool {
-    locate().is_ok_and(|install| matches!(install.store.symlink_metadata(),
+pub(crate) fn installed_build_available() -> Reply<bool> {
+    let install = locate()?;
+    Ok(matches!(install.store.symlink_metadata(),
         Err(error) if error.kind() == ErrorKind::NotFound))
 }
 

@@ -56,6 +56,12 @@ function SetupSteps({stage,finish}:{stage:number;finish:'index'|'open'|'save'|un
 }
 
 export function Setup({picker}:{picker:SetupPicker}){
+  if(picker.issue)return <Notice tone="error">{picker.issue==='installation'?
+    '安装文件校验失败，请重新安装 triAI':'仓库配置与知识库不匹配，请核对原配置'}</Notice>
+  return <RepositorySetup picker={picker}/>
+}
+
+function RepositorySetup({picker}:{picker:SetupPicker}){
   const [repos,setRepos]=useState<SetupRepository[]>([])
   const [choices,setChoices]=useState<number[]>([])
   const [saved,setSaved]=useState<SavedSetup & {restored:boolean}>()
