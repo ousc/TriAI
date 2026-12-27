@@ -223,5 +223,43 @@
     "file": "gloo-74e5ff6cb5.LICENSE",
     "sha": "1ae4a6988028e2122acb3a755fdd00759b893426",
     "sha256": "5a6f5443ea473f130adbdcf84254761d1292bc79759b5253915d4b5e7afbef66"
+  },
+  {
+    "repo": "Aeledfyr/deepsize",
+    "ref": "1383a60f86a0ee0a67c76eead74af442eb8a3c9b",
+    "path": "LICENSE",
+    "sha": "0e80da9760e69a1dc69925ef68ba90216de81223",
+    "sha256": "fe8b540ab44320970451d14804e4389d0467e93a58617ef458fc60ab0962a443",
+    "file": "deepsize_derive.LICENSE",
+    "origin": "https://github.com/Aeledfyr/deepsize/",
+    "archive": {
+      "name": "deepsize_derive",
+      "version": "0.1.2",
+      "checksum": "990101d41f3bc8c1a45641024377ee284ecc338e5ecf3ea0f0e236d897c72796",
+      "subdir": "deepsize_derive",
+      "blobs": {
+        "Cargo.toml.orig": "34f46e120cc6c247b60be8df6eb1d80aa34fca3e",
+        "src/lib.rs": "441329be3a7552daa281e2f22e17a5e621df6548"
+      }
+    }
+  },
+  {
+    "repo": "lance-format/lance-namespace",
+    "ref": "48ebf8e83da7e48f131af6f6f5be141f6fe636d6",
+    "path": "LICENSE",
+    "sha": "ebf2963ef20c471eef931106ce9612a9b265e2dd",
+    "sha256": "03c4e02af8cbe96dd3a9bfaac9ee27ec6a8e9a3ee38ed7b290d50495c11eea48",
+    "file": "lance-namespace-reqwest-client.LICENSE",
+    "origin": null,
+    "archive": {
+      "name": "lance-namespace-reqwest-client",
+      "version": "0.0.18",
+      "checksum": "3ea349999bcda4eea53fc05d334b3775ec314761e6a706555c777d7a29b18d19",
+      "subdir": "rust/lance-namespace-reqwest-client",
+      "blobs": {
+        "Cargo.toml.orig": "ab5b02eee2fa2c5c3178d5d0da76a9fa9d210040",
+        "src/lib.rs": "e1520628d7625c70cca8374544e01439a6acade6"
+      }
+    }
   }
 ]

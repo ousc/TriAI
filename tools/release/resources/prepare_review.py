@@ -179,15 +179,29 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
     # In particular objc2's LICENSE.md describes multiple licensing regimes.
     sources = SOURCES / "cargo"
     pins = json.loads(read(sources, "sources.json"), object_pairs_hook=unique_object)
-    indexed = {(p["origin"], p["ref"]): p for p in pins}
-    require(len(indexed) == len(pins), "duplicate upstream revision")
+    indexed = {(p["origin"], p["ref"]): p for p in pins if "archive" not in p}
+    by_archive = {p["archive"]["checksum"]: p for p in pins if "archive" in p}
+    require(len(indexed) + len(by_archive) == len(pins), "duplicate upstream revision")
     used = {}
     attached = set()
     matched = 0
     for row in report["packages"]:
         if row["errors"] or "missing_root_license" not in row["gaps"]:
             continue
-        pin = indexed.get((row.get("repository"), row.get("git_sha1")))
+        pin = by_archive.get(row["checksum"])
+        if pin:
+            # Some published crates omit either the repository or the VCS
+            # revision. Never use a missing field as a general lookup key.
+            identity = pin["archive"]
+            require(all(identity[k] == row[k] for k in ("name", "version"))
+                    and row.get("repository") == pin["origin"]
+                    and row.get("git_sha1") in (None, pin["ref"])
+                    and row.get("path_in_vcs") in (None, identity["subdir"])
+                    and set(identity["blobs"]) == {"Cargo.toml.orig", "src/lib.rs"}
+                    and row.get("source_blobs") == identity["blobs"],
+                    "archive provenance mismatch: " + row["name"])
+        else:
+            pin = indexed.get((row.get("repository"), row.get("git_sha1")))
         if not pin:
             continue
         raw = read(sources, pin["file"], pin["sha256"], MIB)

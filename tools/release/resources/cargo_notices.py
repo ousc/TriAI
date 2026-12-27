@@ -132,6 +132,8 @@ def inspect_archive(stream, name, version, checksum):
     manifest = None
     location = None
     supplement = REVIEW_MEMBERS.get((name, version, checksum))
+    # Only retain Git object identifiers, never source bytes in the notices.
+    source_blobs = {}
     remaining = MAX_CRATE_TEXT
     with tarfile.open(fileobj=stream, mode="r|gz") as bundle:
         for member in bundle:
@@ -149,6 +151,14 @@ def inspect_archive(stream, name, version, checksum):
                 continue
             if relative == ".cargo_vcs_info.json":
                 location = vcs_location(bundle, member) if location is None else (None, None)
+                continue
+            if (name in {"deepsize_derive", "lance-namespace-reqwest-client"}
+                    and relative in {"Cargo.toml.orig", "src/lib.rs"}):
+                if relative in source_blobs:
+                    raise ValueError("duplicate provenance member")
+                raw = member_text(bundle, member)
+                source_blobs[relative] = hashlib.sha1(
+                    b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
                 continue
             if relative != supplement and (not NOTICE.fullmatch(parts[-1]) or parts[-1].lower().endswith(
                     (".rs", ".c", ".cpp", ".h", ".py", ".js", ".ts", ".go"))):
@@ -189,7 +199,7 @@ def inspect_archive(stream, name, version, checksum):
                         if declared in contents or member.size > remaining:
                             raise ValueError("duplicate or oversized license-file")
                         contents[declared] = member_text(bundle, member)
-    return manifest, declared, contents, location or (None, None)
+    return manifest, declared, contents, location or (None, None), source_blobs
 
 
 def collect_copy(path, key, read):
@@ -229,7 +239,9 @@ def examine(key, paths, row, texts, notice=None):
     # A conflicting cache must not silently borrow a correct copy's status.
     if row["errors"]:
         return
-    package, declared, files, (sha, path_in_vcs) = verified
+    package, declared, files, (sha, path_in_vcs), source_blobs = verified
+    if source_blobs:
+        row["source_blobs"] = source_blobs
     row.update(repository=package.get("repository"), declared_license=package.get("license"),
                license_file=declared, notices={}, git_sha1=sha, path_in_vcs=path_in_vcs)
     if declared and declared not in files:
