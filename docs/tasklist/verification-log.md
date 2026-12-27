@@ -956,3 +956,4 @@
 - 25.06　hooks177 用四段版本生成器和 NSIS 3.08 编译双语安装前后钩子，拒绝超界、非规范数字和换行注入。编译使用占位运行库，未执行 Windows 安装器。待受信安装包与干净系统核对。
 - 25.03、25.05　Mac 增加签后读取器、签前后台及三份独立记录的只读配对核验入口。服务器仅检查入口加载，未执行 Mac 程序或授予运行权限。
 - 05.05　常规 Checks 预检新增四目标矩阵校验。服务器 actionlint、隔离模式策略检查及相关 8 项策略、3 项门禁用例通过。独立验证分支的原生工作流不运行完整 Checks。
+- 25.03　[Windows Server 2022 同身份对照](https://github.com/ousc/TriAI/actions/runs/52106130373/job/161118244292) 确认未注册时 CreateProcessW 返回 2，Job 创建进程数为零。保持可执行文件、SID、工作目录与环境不变，仅注册临时配置后已创建挂起进程，查询 [TokenIsLessPrivilegedAppContainer](https://learn.microsoft.com/windows/win32/api/winnt/ne-winnt-token_information_class) 返回 87、长度 0。进程未获准运行，临时配置清理 HRESULT 0。后续需要满足无配置约束的受限启动和可验证的 LPAC 身份，不再重试宿主目录或短路径。
