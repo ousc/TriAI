@@ -840,3 +840,8 @@
 ### 2026-12-27 · Windows 受限进程访问检查
 
 - 25.03　[4f1c297 Windows](https://github.com/ousc/TriAI/actions/runs/52093643146/job/161078101176) 默认启动报错 2。临时配置下，挂起进程的令牌通过指定包的内存访问检查，按所有应用包组授权的检查返回拒绝。两份访问描述符仅在内存中比较。类别 46 查询仍报错 87，未恢复进程或传入数据，临时配置已清理。此项仍未通过。
+
+### 2026-12-27 · Windows 原生链接与 Mac 宿主镜像
+
+- 04.04　[64a498c Windows](https://github.com/ousc/TriAI/actions/runs/52088888766/job/161062690787) 完成 LadybugDB 静态链接，连接超时与首参数唯一键检查通过。中文路径事务重开用例未返回结果，进程以 0xc0000409 退出。保留中文路径，给原生进程嵌入 [UTF-8 清单](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)，核对实际代码页并记录关闭、重开阶段。根因待[四目标运行](https://github.com/ousc/TriAI/actions/runs/52094808805)核实。
+- 25.05　[831d9b6 Mac 宿主](https://github.com/ousc/TriAI/actions/runs/52094808766) 将从当前架构产物制作临时镜像，只读挂载并比对宿主、图标、背景与六份集成资源。未包含完整后台和安装布局。服务器已核对此命令入口。另在[读取器启动](https://github.com/ousc/TriAI/actions/runs/52094808713)检查空输入和单字节拒绝。
