@@ -15,10 +15,24 @@ static ROOTS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
 #[cfg(installed_bootstrap)]
 pub(super) fn install_roots(resources: PathBuf, data: PathBuf) {
     if !cfg!(debug_assertions) && resources.is_absolute() && data.is_absolute()
-        && record::unpublished(&data).is_ok() && assets::pin(&resources).is_ok()
+        && assets::pin(&resources).is_ok()
     {
         let _ = ROOTS.set((resources, data));
     }
+}
+
+#[cfg(installed_bootstrap)]
+pub(crate) fn installed_build_available() -> Result<bool, &'static str> {
+    let (_, data) = ROOTS.get().ok_or(DENY)?;
+    crate::setup::initial_available(data)
+}
+
+// Called under the selection lock, before the final publication check.
+#[cfg(installed_bootstrap)]
+pub(crate) fn verify_edit_assets(data: &Path) -> Result<(), &'static str> {
+    let (resources, original) = ROOTS.get().ok_or(DENY)?;
+    if data.as_os_str() != original.as_os_str() { return Err(DENY); }
+    assets::pin(resources).map(|_| ())
 }
 
 pub(super) fn enabled() -> bool {

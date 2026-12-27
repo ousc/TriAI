@@ -141,7 +141,16 @@ pub(super) fn initial_target(data: &Path, create: bool) -> Reply<Option<PathBuf>
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .share_mode(FILE_SHARE_READ).open(&target)
     {
-        Ok(_) => Err("STALE"),
+        Ok(file) => {
+            // Only an ordinary local directory can signal a previous publication.
+            // Other occupants still block edits, without exposing a saved summary.
+            let meta = file.metadata().map_err(|_| IO)?;
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                || volume(&file)? != dir.volume
+            { return Err(IO); }
+            exact_name(&file, &target)?;
+            Err("STALE")
+        }
         Err(error) => match code(error) {
             ERROR_FILE_NOT_FOUND => Ok(Some(target)),
             other => Err(unavailable(other)),
