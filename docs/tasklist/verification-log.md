@@ -937,6 +937,7 @@
 - 原生构建工作流　按目标分别执行 OpenSSL 清点，服务器 actionlint、PR 策略检查及其 8 项用例通过。
 
 ### 2026-12-27 · 断网安装、重开与交付依赖
+进展　Linux 私用包在移走双仓后重启，桌面、CLI 和 MCP 查询一致。Windows 原生数据库十项检查通过。
 
 - 25.02　desk176 在隔离 Ubuntu 24.04 构建真实桌面程序，SHA-256 为 a7b715edeb7ae2f98ceb8b828ea03efedf0ebba16a62aacf3067e3e683e58747。私用安装文件 private176/triAI.pyz 的 SHA-256 为 eb4f6d9d9cba0c07e52e9f2573947982aad9948e689f61002f6b2a6e63b0f099。run176 用普通用户安装至中文目录，经原生窗口选两个临时 Git 仓库，启用 api-slot 首建，移开两仓，关闭并重新启动程序。重开页未出现清空，选择打开后未重建。两次窗口的调用方 264、目标 263、位置 266、蜜 44f7509e… 与 CLI 一致，MCP 调用和词法搜索与 CLI 一致。调用覆盖标为 unknown。安装包未含下述 AppImage 参数变更。
 - 23.02、25.02　AppImage 启动器要求首参 --cli。routes176 核对普通程序和 AppImage 的三端配置预览及桌面绑定共 12 种参数。尚缺实际 AppImage、Deb 和三款客户端进程的记录。run176 通过配置启动代理，未计入客户端验收。
@@ -951,9 +952,17 @@
 - 25.03　win176 在服务器通过 Windows 目标类型检查。[2e9f83a 受限启动](https://github.com/ousc/TriAI/actions/runs/52106130373) 固定可执行文件、临时身份、宿主和子进程目录，仅改变临时配置注册状态。对照不放行原始失败。
 
 ### 2026-12-27 · 许可补件与安装前置检查
+进展　前端四项缺失许可均已找到上游原件，适用范围待审。Windows 双语安装钩子已编译，断网安装待验。
 
 - 25.04　licenses177 在服务器复核 178 项前端锁定依赖和 937 个 Rust 归档。npm 发布记录将 @tybys/wasm-util 0.10.3 指向 efb17cc，[下一提交只新增许可文件](https://github.com/toyobayashi/wasm-util/compare/efb17cc128a30fb16b58127738f09c8871a3f7d1...a16b188d44ae43cc91edb71996ba2b43ff0996d9)。[许可原件](https://github.com/toyobayashi/wasm-util/blob/a16b188d44ae43cc91edb71996ba2b43ff0996d9/LICENSE) 的 Git 对象标识和内容摘要均匹配。前端四项现均有候选原件，保留原归档缺口与适用性审查。
 - 25.06　hooks177 用四段版本生成器和 NSIS 3.08 编译双语安装前后钩子，拒绝超界、非规范数字和换行注入。编译使用占位运行库，未执行 Windows 安装器。待受信安装包与干净系统核对。
 - 25.03、25.05　Mac 增加签后读取器、签前后台及三份独立记录的只读配对核验入口。服务器仅检查入口加载，未执行 Mac 程序或授予运行权限。
 - 05.05　常规 Checks 预检新增四目标矩阵校验。服务器 actionlint、隔离模式策略检查及相关 8 项策略、3 项门禁用例通过。独立验证分支的原生工作流不运行完整 Checks。
 - 25.03　[Windows Server 2022 同身份对照](https://github.com/ousc/TriAI/actions/runs/52106130373/job/161118244292) 确认未注册时 CreateProcessW 返回 2，Job 创建进程数为零。保持可执行文件、SID、工作目录与环境不变，仅注册临时配置后已创建挂起进程，查询 [TokenIsLessPrivilegedAppContainer](https://learn.microsoft.com/windows/win32/api/winnt/ne-winnt-token_information_class) 返回 87、长度 0。进程未获准运行，临时配置清理 HRESULT 0。后续需要满足无配置约束的受限启动和可验证的 LPAC 身份，不再重试宿主目录或短路径。
+
+### 2026-12-27 · 桌面启动与仓库身份
+进展　Linux 正式窗口与离线 CLI 检查通过。Windows 仓库身份校验已通过类型检查，首建和受限读取仍待完成。
+
+- 25.02　[Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52106223911/job/161118502443) 在独立网络环境中通过生产窗口和离线 CLI 检查，未制作正式安装包。
+- 25.03　Windows 仓库入口拒绝重解析点和重定向盘符，首建分析持有目录链句柄并复核卷与 128 位文件标识。an178linux 通过 Linux 检查，an178c 使用锁定的 Tree-sitter 原始符号表做 Windows Rust 类型检查。仍缺原生运行与 Windows 首建发布。
+- 25.03　[独立启动任务](https://github.com/ousc/TriAI/actions/runs/52107189368) 已启动 Windows 和双 Mac 的 CLI 与分析器构建，按目标检查独立目录内的版本和动态依赖。
