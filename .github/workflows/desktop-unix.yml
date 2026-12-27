@@ -1,0 +1,28 @@
+name: Verify macOS and Linux desktop
+on:
+  push:
+    branches: ['verification/triai-*']
+    paths:
+      - 'apps/**'
+      - 'assets/**'
+      - 'crates/**'
+      - 'integrations/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - '.cargo/**'
+      - '!apps/desktop/src-tauri/src/**/windows.rs'
+      - '!apps/desktop/src-tauri/src/**/windows_*.rs'
+      - '.github/workflows/desktop-linux.yml'
+      - 'tools/ci/*desktop*'
+      - 'tools/release/linux/**'
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    uses: ./.github/workflows/verify-desktop.yml
+    with:
+      windows: false

@@ -8,7 +8,7 @@ on:
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'crates/**'
-      - 'tools/**'
+      - 'tools/ci/**'
       - 'tests/**'
       - 'fixtures/**'
       - 'spec/**'
