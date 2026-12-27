@@ -29,7 +29,7 @@ pub mod retention;
 pub mod retrieval;
 pub mod coverage;
 #[cfg(all(feature = "native", windows, target_arch = "x86_64"))]
-mod windows_policy;
+pub mod windows_policy;
 #[cfg(all(feature = "native", any(
     all(windows, target_arch = "x86_64"),
     all(target_os = "linux", target_arch = "x86_64"),

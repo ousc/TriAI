@@ -17,9 +17,11 @@ struct Policy<'a> {
     workspace: &'a str,
     replay: bool,
     approved: BTreeMap<&'a str, String>,
+    #[cfg(unix)]
     text_search: Vec<Selection<'a>>,
 }
 
+#[cfg(unix)]
 #[derive(Serialize)]
 struct Selection<'a> {
     release: &'a str,
@@ -43,6 +45,10 @@ impl std::ops::Deref for PreparedPolicy {
 }
 
 fn model_pin() -> Result<Option<String>, &'static str> {
+    #[cfg(windows)]
+    if std::env::var_os("TRIAI_LOCAL_MODEL_SHA256").is_some() {
+        return Err("STORE_MODEL");
+    }
     #[cfg(target_os = "linux")]
     if let Some(value) = std::env::var_os("TRIAI_LOCAL_MODEL_SHA256") {
         let pin = value.into_string().map_err(|_| "STORE_MODEL")?;
@@ -161,13 +167,16 @@ fn selected(workspace: &str, initial: &Initial, api_slot: bool) -> Option<Vec<Sp
 pub(super) fn policy(workspace: &str, initial: &Initial, api_slot: bool) -> Result<(PreparedPolicy, usize), &'static str> {
     let spans = selected(workspace, initial, api_slot).ok_or(INVALID)?;
     let model = model_pin()?;
-    let count = spans.len();
+    // Validate the inventory on every host. Count only spans actually granted
+    // by the policy, since the Windows reader rejects the text_search field.
+    let count = if cfg!(unix) { spans.len() } else { 0 };
     let mut digest = Sha256::new();
     serde_json::to_writer(&mut digest, &initial.package).map_err(|_| INVALID)?;
     let release = initial.package.release.as_str();
     let policy = Policy {
         workspace, replay:false,
         approved: BTreeMap::from([(release, format!("{:x}", digest.finalize()))]),
+        #[cfg(unix)]
         text_search: if spans.is_empty() { vec![] } else {
             vec![Selection {release, build:&initial.publication.target.fingerprint, spans,
                 vector_manifest:model.as_deref()}]
@@ -258,16 +267,25 @@ mod tests {
         let input = fixture();
         let (bytes, count) = policy("w", &input, false).unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(count, 2);
         assert_eq!(wire["replay"], false);
         let digest = Sha256::digest(serde_json::to_vec(&input.package).unwrap());
         assert_eq!(wire["approved"]["first"], format!("{digest:x}"));
-        let selection = &wire["text_search"][0];
-        assert_eq!(selection["build"], input.publication.target.fingerprint);
-        assert_eq!(selection["spans"], serde_json::json!([
-            {"kind":"symbol","entity":262,"object":259,"lo":0,"hi":7},
-            {"kind":"symbol","entity":263,"object":259,"lo":8,"hi":14}
-        ]));
+        #[cfg(unix)]
+        {
+            assert_eq!(count, 2);
+            let selection = &wire["text_search"][0];
+            assert_eq!(selection["build"], input.publication.target.fingerprint);
+            assert_eq!(selection["spans"], serde_json::json!([
+                {"kind":"symbol","entity":262,"object":259,"lo":0,"hi":7},
+                {"kind":"symbol","entity":263,"object":259,"lo":8,"hi":14}
+            ]));
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(count, 0);
+            assert!(wire.get("text_search").is_none());
+            assert!(bytes.model.is_none());
+        }
     }
 
     #[test]
@@ -295,7 +313,10 @@ mod tests {
         let (bytes, count) = policy("w", &input, false).unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(count, 0);
+        #[cfg(unix)]
         assert_eq!(wire["text_search"], serde_json::json!([]));
+        #[cfg(windows)]
+        assert!(wire.get("text_search").is_none());
         assert_eq!(wire["replay"], false);
         assert!(identifier("_名称2", false));
         assert!(identifier("$resolve", true));

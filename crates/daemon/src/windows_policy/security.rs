@@ -15,7 +15,7 @@ use windows_sys::Win32::{
             SDDL_REVISION_1, SE_FILE_OBJECT,
         },
         DACL_SECURITY_INFORMATION, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-        TOKEN_QUERY, TOKEN_USER, TokenUser,
+        SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
@@ -30,7 +30,7 @@ impl Drop for Allocation {
     }
 }
 
-fn current_sid() -> Result<String> {
+pub fn current_sid() -> Result<String> {
     let mut handle = null_mut();
     // SAFETY: the pseudo-handle is live and handle is writable.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) } == 0 {
@@ -74,12 +74,13 @@ fn canonical(descriptor: &Allocation) -> Result<Vec<u16>> {
     Ok(unsafe { std::slice::from_raw_parts(output, len as usize) }.to_vec())
 }
 
-pub(super) struct Private {
+pub struct Private {
+    descriptor: Allocation,
     expected: Vec<u16>,
 }
 
 impl Private {
-    pub(super) fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let sid = current_sid()?;
         let sddl: Vec<u16> = format!("O:{sid}D:P(A;;FA;;;{sid})").encode_utf16().chain([0]).collect();
         let mut raw = null_mut();
@@ -88,10 +89,19 @@ impl Private {
             sddl.as_ptr(), SDDL_REVISION_1, &mut raw, null_mut(),
         ) } == 0 { return Err(Forbidden); }
         let descriptor = Allocation(raw);
-        Ok(Self { expected: canonical(&descriptor)? })
+        Ok(Self { expected: canonical(&descriptor)?, descriptor })
     }
 
-    pub(super) fn check(&self, file: &File) -> Result<()> {
+    /// The raw descriptor is valid only while this owner is alive.
+    pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.descriptor.0,
+            bInheritHandle: 0,
+        }
+    }
+
+    pub fn check(&self, file: &File) -> Result<()> {
         let mut raw = null_mut();
         // SAFETY: GetSecurityInfo returns the entire descriptor for the open handle.
         let status = unsafe { GetSecurityInfo(file.as_raw_handle(), SE_FILE_OBJECT, INFO,

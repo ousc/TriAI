@@ -191,6 +191,8 @@ jobs:
         shell: bash
         run: |
           python -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import check_isolated_archive; print(check_isolated_archive("target/debug",sys.argv[1]))' "$TARGET"
+          cargo build --locked -p triai-daemon --features native,repository-sync,search-text --bin triai-bootstrap
+          python -IB tools/release/windows/imports.py target/debug/triai-bootstrap.exe
       - name: Link macOS read service and initial catalogue builder
         if: runner.os == 'macOS'
         shell: bash

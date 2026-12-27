@@ -30,7 +30,7 @@ use windows_sys::{
     },
 };
 
-mod security;
+pub mod security;
 type Result<T> = std::result::Result<T, Error>;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -100,7 +100,7 @@ fn device(drive: u8) -> Result<String> {
     Ok(format!(r"{target}\"))
 }
 
-fn valid(part: &str) -> bool {
+pub fn valid(part: &str) -> bool {
     if part.is_empty() || part.ends_with([' ', '.']) || part.encode_utf16().count() > 255
         || part.chars().any(|v| v.is_control() || r#"/\:"*?<>|"#.contains(v))
     {
@@ -181,9 +181,69 @@ fn pin_chain(target: &str, directories: &[&str]) -> Result<(u64, Vec<File>)> {
     Ok((volume, pins))
 }
 
+// An NT relative open can accept a short alias or different casing.
+// Compare the name of the open file, without traversing the input again.
+fn exact(file: &File, drive: u8, parts: &[&str]) -> Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let expected = format!(r"\\?\{}:\{}", char::from(drive), parts.join("\\"));
+    let mut buf = vec![0u16; expected.encode_utf16().count() + 1];
+    // SAFETY: live handle, buffer length is in WCHARs. Flags 0 request
+    // a normalized DOS spelling of the opened object.
+    let len = unsafe {
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buf.as_mut_ptr(), buf.len() as u32, 0)
+    } as usize;
+    if len + 1 != buf.len() || !buf[..len].iter().copied().eq(expected.encode_utf16()) {
+        return Err(Forbidden);
+    }
+    Ok(())
+}
+
+/// Hold a local directory and its ancestors against removal and redirection.
+pub fn pin_directory(path: &Path) -> Result<Vec<File>> {
+    let (drive, parts) = local_path(path)?;
+    let target = device(drive)?;
+    let (_, pins) = pin_chain(&target, &parts)?;
+    exact(pins.last().ok_or(Forbidden)?, drive, &parts)?;
+    if device(drive)? != target { return Err(Forbidden); }
+    Ok(pins)
+}
+
+pub fn pin_parent(path: &Path) -> Result<Vec<File>> {
+    let pins = pin_directory(path)?;
+    security::Private::new()?.check(pins.last().ok_or(Forbidden)?)?;
+    Ok(pins)
+}
+
+/// Pin an installed grammar input without requiring a per-user DACL.
+/// Content authentication remains the grammar loader's responsibility.
+pub fn pin_resource(path: &Path) -> Result<Vec<File>> {
+    let (drive, parts) = local_path(path)?;
+    let (name, directories) = parts.split_last().ok_or(Forbidden)?;
+    let target = device(drive)?;
+    let (volume, mut pins) = pin_chain(&target, directories)?;
+    let file = open(pins.last(), name, false, false)?;
+    exact(&file, drive, &parts)?;
+    if stamp(&file, false)?.volume != volume || device(drive)? != target {
+        return Err(Forbidden);
+    }
+    pins.push(file);
+    Ok(pins)
+}
+
 /// Require a protected, owner-only DACL on the containing directory and file.
 /// Keep every ancestor open without delete/write sharing until the final check.
 pub fn private_stamped(path: &Path) -> Result<(Vec<u8>, Stamp)> {
+    private_guard(path).map(|(bytes, stamp, _)| (bytes, stamp))
+}
+
+/// Prevent selection replacement or deletion until the publisher commits.
+#[must_use]
+pub struct InputGuard {
+    _file: File,
+    _chain: Vec<File>,
+}
+
+pub fn private_guard(path: &Path) -> Result<(Vec<u8>, Stamp, InputGuard)> {
     let (drive, parts) = local_path(path)?;
     let (name, directories) = parts.split_last().ok_or(Forbidden)?;
     let target = device(drive)?;
@@ -192,6 +252,7 @@ pub fn private_stamped(path: &Path) -> Result<(Vec<u8>, Stamp)> {
     let acl = security::Private::new()?;
     acl.check(parent)?;
     let file = open(Some(parent), name, false, true)?;
+    exact(&file, drive, &parts)?;
     let before = stamp(&file, false)?;
     if before.volume != volume || before.length > MAX_BYTES { return Err(Forbidden); }
     acl.check(&file)?;
@@ -210,7 +271,7 @@ pub fn private_stamped(path: &Path) -> Result<(Vec<u8>, Stamp)> {
     for dir in &pins {
         if stamp(dir, true)?.volume != volume { return Err(Forbidden); }
     }
-    Ok((bytes, before))
+    Ok((bytes, before, InputGuard { _file: file, _chain: pins }))
 }
 
 /// Keep alive through the last read-only database and archive access.
