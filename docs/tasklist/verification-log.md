@@ -736,3 +736,9 @@
 
 - 24.57　[Linux 托管桌面](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434391) 的 motion.test.cjs 未匹配限定 screen 的媒体查询。调整断言以同时要求 screen、系统允许动效、应用未减弱动效。保留生产 CSS。服务器 frontend140 运行 pnpm run test，Node 48 项和 Vitest 446 项通过。离线资源检查 13 项通过，未据此认定窗口启动成功。
 - 25.03　修正 Windows 内嵌资源测试的入口预期。WebView2 只允许 http://tauri.localhost，仍拒绝直接导航至资源、调试参数和探测路径。待原生运行。
+
+### 2026-12-27 · 安装文件完整性与读取器
+
+- 25.06　服务器 nsis141，NSIS 3.08 编译实际安装后宏。确认 FileSeek 长度比较中包含传入的宿主长度，零长度触发编译错误。五个程序各取暂存文件长度。未执行 Windows 安装。
+- 25.03　1ae0730 的 [Windows x64](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434517) 与 [macOS Intel](https://github.com/ousc/TriAI/actions/runs/52083165634/job/161044434361) 已过读取器静态检查。受限启动流程通过服务器 actionlint，待独立运行。
+- 24.57　9a74004 的 [Linux 桌面](https://github.com/ousc/TriAI/actions/runs/52083705645/job/161046282751) 已过生产资源与动效检查，进入宿主构建。

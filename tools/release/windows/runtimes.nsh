@@ -81,11 +81,12 @@
   IfErrors triai_layout_fail
   FileReadByte $R0 $R1
   IfErrors triai_layout_empty
-  !if ${SIZE} > 0
-    FileSeek $R0 0 END $R1
-    IfErrors triai_layout_empty
-    StrCmp $R1 "${SIZE}" 0 triai_layout_empty
+  !if ${SIZE} <= 0
+    !error "Missing installed file length"
   !endif
+  FileSeek $R0 0 END $R1
+  IfErrors triai_layout_empty
+  StrCmp $R1 "${SIZE}" 0 triai_layout_empty
   FileClose $R0
 !macroend
 
@@ -95,7 +96,7 @@
   Push $R2
   Push $R3
   DetailPrint "$(TriAIChecking)"
-  !insertmacro TriAICheckFile "${MAINBINARYNAME}.exe" 0
+  !insertmacro TriAICheckFile "${MAINBINARYNAME}.exe" "$%TRIAI_HOST_BYTES%"
   !insertmacro TriAIPrograms
   Goto triai_layout_ready
   triai_layout_empty:

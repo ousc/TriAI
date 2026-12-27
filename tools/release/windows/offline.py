@@ -48,13 +48,18 @@ def _installed_checks(staged: Path, output: Path, licenses: set[str]) -> None:
         _literal(name)
     before = _stage_snapshot(staged / "assets", assets)
     verify_resources(staged / "assets", resources)
-    checks = [f'  !insertmacro TriAICheckFile "{name}.exe" 0' for name in SIDECARS]
+    checks = []
+
+    def check_file(source: Path, installed: str) -> None:
+        size = snapshot(source)[2]
+        require(0 < size <= 0x7fffffff, "file outside NSIS FileSeek size range")
+        checks.append(f'  !insertmacro TriAICheckFile "{installed}" {size}')
+
+    for name in SIDECARS:
+        check_file(staged / "bin" / f"{name}-{TARGET}.exe", f"{name}.exe")
     for root, prefix, names in ((staged, "staged", assets), (output, "staged/offline", licenses)):
         for rel in ["resources.json", *sorted("assets/" + name for name in names)]:
-            installed = _literal(prefix + "/" + rel)
-            size = snapshot(root / rel)[2]
-            require(0 < size <= 0x7fffffff, "file outside NSIS FileSeek size range")
-            checks.append(f'  !insertmacro TriAICheckFile "{installed}" {size}')
+            check_file(root / rel, _literal(prefix + "/" + rel))
     require(before == _stage_snapshot(staged / "assets", assets), "resource tree changed")
     (output / "installed.nsh").write_text(
         "\n".join(["!macro TriAIPrograms", *checks, "!macroend", ""]), encoding="utf-8-sig")
@@ -208,6 +213,7 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
             and not any(app.glob("tauri.windows.conf.*")) and not (app / "Tauri.windows.toml").exists(),
             "unexpected desktop or signing configuration")
     host_before = snapshot(host)
+    require(0 < host_before[2] <= 0x7fffffff, "desktop outside NSIS FileSeek size range")
     binary(host, TARGET)
     require(digest(host) == host_hash, "unapproved desktop executable")
     programs, files = _reference(stage, info, metadata, resources, runtime, runtime_sha)
@@ -229,7 +235,9 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
     # Bundle only. Refuse tools lacking the switches to leave the executable
     # and signature state intact. The isolated job provisions NSIS in advance.
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("TAURI_")}
-    env.update(CARGO_NET_OFFLINE="true", CARGO_TARGET_DIR=str(app / "target"))
+    # Only the final host is compiled after the sidecar inventory is sealed.
+    env.update(CARGO_NET_OFFLINE="true", CARGO_TARGET_DIR=str(app / "target"),
+               TRIAI_HOST_BYTES=str(host_before[2]))
     subprocess.run(["cargo", "tauri", "bundle", "--ci", "--no-sign", "--no-binary-patching",
                     "--target", TARGET, "--bundles", "nsis", "--config", str(merge)],
                    cwd=app.parent, check=True, timeout=1800, env=env)
