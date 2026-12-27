@@ -23,9 +23,106 @@ pub struct Registry {
     roots: BTreeMap<String, PathBuf>,
 }
 
+#[cfg(windows)]
+fn windows_name(name: &std::ffi::OsStr) -> Result<(), Error> {
+    let name = name.to_str().ok_or(Error::UnsafePath)?;
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "CONIN$" | "CONOUT$" | "CLOCK$" | "NUL")
+        || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|suffix| matches!(suffix, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
+    if name.is_empty() || name.ends_with([' ', '.']) || device || name.encode_utf16().count() > 255
+        || name.contains([':', '/', '\\', '<', '>', '"', '|', '?', '*'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(Error::UnsafePath);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn local_drive(letter: u8) -> Result<(), Error> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryDosDeviceW(name: *const u16, buffer: *mut u16, size: u32) -> u32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    // Match the desktop picker. A drive letter may itself be a network
+    // redirector or SUBST alias, even without a UNC prefix in the input.
+    let drive = [u16::from(letter), 58, 0];
+    let mut device = [0_u16; 1024];
+    // SAFETY: drive is NUL-terminated and size counts writable UTF-16 units.
+    let size = unsafe { QueryDosDeviceW(drive.as_ptr(), device.as_mut_ptr(), device.len() as u32) };
+    let end = device[..size as usize].iter().position(|&ch| ch == 0).ok_or(Error::UnsafePath)?;
+    let target = String::from_utf16(&device[..end]).map_err(|_| Error::UnsafePath)?;
+    let number = target.strip_prefix(r"\Device\HarddiskVolume").ok_or(Error::UnsafePath)?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::UnsafePath);
+    }
+    let root = [u16::from(letter), 58, 92, 0];
+    // SAFETY: root is a NUL-terminated drive root. Require DRIVE_FIXED.
+    if unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
+        return Err(Error::UnsafePath);
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_root(root: &Path) -> Result<PathBuf, Error> {
+    use std::path::{Component, Prefix};
+    let mut parts = root.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else { return Err(Error::UnsafePath) };
+    let drive = match prefix.kind() {
+        Prefix::Disk(d) | Prefix::VerbatimDisk(d) => d,
+        _ => return Err(Error::UnsafePath),
+    };
+    if parts.next() != Some(Component::RootDir) {
+        return Err(Error::UnsafePath);
+    }
+    // Compare raw spellings before filesystem access. Path equality alone
+    // discards repeated separators, interior dots and trailing separators.
+    let mut plain = PathBuf::from(format!(r"{}:\", char::from(drive)));
+    let mut exact = PathBuf::from(format!(r"\\?\{}:\", char::from(drive)));
+    for part in parts {
+        let Component::Normal(name) = part else { return Err(Error::UnsafePath) };
+        windows_name(name)?;
+        plain.push(name);
+        exact.push(name);
+    }
+    if exact.file_name().is_none()
+        || (root.as_os_str() != plain.as_os_str() && root.as_os_str() != exact.as_os_str())
+    {
+        return Err(Error::UnsafePath);
+    }
+    // Check each parent before looking below it. Canonicalizing the selected
+    // root first would silently turn a junction into a grant for its target.
+    local_drive(drive)?;
+    let mut current = PathBuf::from(format!(r"\\?\{}:\", char::from(drive)));
+    for name in exact.iter().skip(2) {
+        current.push(name);
+        if !safe(&current)? {
+            return Err(Error::UnsafePath);
+        }
+    }
+    Ok(exact)
+}
+
 fn safe(path: &Path) -> Result<bool, Error> {
+    #[cfg(windows)]
+    windows_name(path.file_name().ok_or(Error::UnsafePath)?)?;
     match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => Err(Error::UnsafePath),
+        #[cfg(windows)]
+        Ok(m) => {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                || path.canonicalize().map_err(|_| Error::UnsafePath)?.as_os_str() != path.as_os_str()
+            {
+                return Err(Error::UnsafePath);
+            }
+            Ok(true)
+        }
+        #[cfg(not(windows))]
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(_) => Err(Error::UnsafePath),
@@ -33,6 +130,8 @@ fn safe(path: &Path) -> Result<bool, Error> {
 }
 
 pub(crate) fn git_dir(root: &Path) -> Result<PathBuf, Error> {
+    #[cfg(windows)]
+    let root: &Path = &windows_root(root)?;
     if root.canonicalize().map_err(|_| Error::UnsafePath)? != root {
         return Err(Error::UnsafePath);
     }
@@ -51,7 +150,7 @@ pub(crate) fn git_dir(root: &Path) -> Result<PathBuf, Error> {
         "refs/heads",
         "packed-refs",
     ] {
-        safe(&dir.join(part))?;
+        safe(&part.split('/').fold(dir.clone(), |path, name| path.join(name)))?;
     }
     for part in [
         "commondir",
@@ -59,11 +158,11 @@ pub(crate) fn git_dir(root: &Path) -> Result<PathBuf, Error> {
         "objects/info/http-alternates",
         "refs/replace",
     ] {
-        if safe(&dir.join(part))? {
+        if safe(&part.split('/').fold(dir.clone(), |path, name| path.join(name)))? {
             return Err(Error::UnsafePath);
         }
     }
-    let pack = dir.join("objects/pack");
+    let pack = dir.join("objects").join("pack");
     if pack.is_dir() {
         for entry in fs::read_dir(pack).map_err(|_| Error::UnsafePath)? {
             safe(&entry.map_err(|_| Error::UnsafePath)?.path())?;
@@ -89,6 +188,9 @@ impl Registry {
         }
         .validate()
         .map_err(|_| Error::Unauthorized)?;
+        #[cfg(windows)]
+        let canonical = windows_root(root)?;
+        #[cfg(not(windows))]
         let canonical = root.canonicalize().map_err(|_| Error::UnsafePath)?;
         git_dir(&canonical)?;
         if self.roots.get(id).is_some_and(|old| *old != canonical) {
@@ -130,7 +232,7 @@ impl Registry {
                 gix::ObjectId::from_hex(value.as_bytes()).map_err(|_| Error::InvalidSelector)?
             }
             Selection::Branch(name) => {
-                let mut path = dir.join("refs/heads");
+                let mut path = dir.join("refs").join("heads");
                 for part in name.split('/') {
                     path.push(part);
                     safe(&path)?;
