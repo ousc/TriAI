@@ -235,24 +235,34 @@ fn confine() -> Result<(), Error> {
     if !message.is_null() {
         // SAFETY: the string was allocated by sandbox_init.
         unsafe { sandbox_free_error(message) };
-        return Err(DENY);
+        return stage(101, Err(DENY));
     }
-    if status != 0 { return Err(DENY); }
-    for operation in [
-        c"file-read-data", c"file-write-data", c"network-outbound", c"network-inbound",
-        c"mach-lookup", c"mach-register", c"process-exec", c"process-fork",
+    if status != 0 { return stage(100, Err(DENY)); }
+    for (operation, allowed, failed) in [
+        (c"file-read-data", 102, 110),
+        (c"file-write-data", 103, 111),
+        (c"network-outbound", 104, 112),
+        (c"network-inbound", 105, 113),
+        (c"mach-lookup", 106, 114),
+        (c"mach-register", 107, 115),
+        (c"process-exec", 108, 116),
+        (c"process-fork", 109, 117),
     ] {
         // SAFETY: NUL-terminated operation, no filter and no filter arguments.
         // Only an explicit denial is accepted. An API error is not a denial.
-        if unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) } != 1 {
-            return Err(DENY);
+        match unsafe { sandbox_check(libc::getpid(), operation.as_ptr(), 0) } {
+            1 => {}
+            0 => return stage(allowed, Err(DENY)),
+            _ => return stage(failed, Err(DENY)),
         }
     }
     // Probe before reducing NOFILE so exhaustion cannot mimic confinement.
-    for write in [false, true] {
+    for (write, allowed, failed) in [(false, 118, 119), (true, 120, 121)] {
         let opened = std::fs::OpenOptions::new().read(!write).write(write).open("/dev/null");
-        if !matches!(opened, Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES))) {
-            return Err(DENY);
+        match opened {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) => {}
+            Ok(_) => return stage(allowed, Err(DENY)),
+            Err(_) => return stage(failed, Err(DENY)),
         }
     }
     Ok(())
