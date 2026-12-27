@@ -7,20 +7,22 @@
 !macro NSIS_HOOK_PREINSTALL
   Push $R0
   Push $R1
+  StrCpy $R1 "$(TriAILogError)"
   ClearErrors
   CreateDirectory "$LOCALAPPDATA\triAI"
   FileOpen $R0 "$LOCALAPPDATA\triAI\offline-install.log" a
-  IfErrors triai_no_log
+  IfErrors triai_install_stop
   FileSeek $R0 0 END
   FileWriteUTF16LE /BOM $R0 "Starting x64 prerequisites$\r$\n"
-  IfErrors triai_runtime_fail
+  IfErrors triai_log_fail
   InitPluginsDir
+  StrCmp $PLUGINSDIR "" triai_temp_fail
   ClearErrors
   SetOutPath "$PLUGINSDIR"
-  IfErrors triai_runtime_fail
+  IfErrors triai_temp_fail
   File /oname=$PLUGINSDIR\VC_redist.x64.exe "${TRIAI_RUNTIME_DIR}\VC_redist.x64.exe"
   File /oname=$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe "${TRIAI_RUNTIME_DIR}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
-  IfErrors triai_runtime_fail
+  IfErrors triai_temp_fail
 
   DetailPrint "$(TriAIVC)"
   FileWriteUTF16LE $R0 "Installing Visual C++ x64$\r$\n"
@@ -28,16 +30,18 @@
   IfErrors triai_runtime_fail
   FileWriteUTF16LE $R0 "Visual C++ exit=$R1$\r$\n"
   StrCmp $R1 3010 triai_reboot
+  IfErrors triai_log_fail
   StrCmp $R1 0 0 triai_runtime_fail
 
   Call TriAIHasWebView
   StrCmp $R1 1 triai_runtime_ready
   DetailPrint "$(TriAIWeb)"
   FileWriteUTF16LE $R0 "Installing WebView2 x64$\r$\n"
-  ClearErrors
+  IfErrors triai_log_fail
   ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install' $R1
   IfErrors triai_runtime_fail
   FileWriteUTF16LE $R0 "WebView2 exit=$R1$\r$\n"
+  IfErrors triai_log_fail
   StrCmp $R1 0 0 triai_runtime_fail
   Call TriAIHasWebView
   StrCmp $R1 1 triai_runtime_ready triai_runtime_fail
@@ -49,18 +53,33 @@
     MessageBox MB_OK|MB_ICONINFORMATION "$(TriAIRestart)" /SD IDOK
     SetErrorLevel 3010
     Quit
+  triai_log_fail:
+    StrCpy $R1 "$(TriAILogError)"
+    Goto triai_install_close
+  triai_temp_fail:
+    StrCpy $R1 "$(TriAITempError)"
+    FileWriteUTF16LE $R0 "Cannot prepare runtime files in the temporary folder.$\r$\n"
+    Goto triai_install_close
+  triai_dir_fail:
+    StrCpy $R1 "$(TriAIInstallDirError)"
+    FileWriteUTF16LE $R0 "Cannot access the installation folder.$\r$\n"
+    Goto triai_install_close
   triai_runtime_fail:
+    StrCpy $R1 "$(TriAIRuntimeError)"
     FileWriteUTF16LE $R0 "Offline prerequisite failed; application installation stopped.$\r$\n"
+  triai_install_close:
     FileClose $R0
-  triai_no_log:
+  triai_install_stop:
     StrCmp $PassiveMode 1 +2
-    MessageBox MB_OK|MB_ICONSTOP "$(TriAIRuntimeError)" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$R1" /SD IDOK
     SetErrorLevel 1
     Quit
   triai_runtime_ready:
+    ClearErrors
     SetOutPath "$INSTDIR"
-    IfErrors triai_runtime_fail
+    IfErrors triai_dir_fail
     FileWriteUTF16LE $R0 "WebView2 registered; prerequisites complete.$\r$\n"
+    IfErrors triai_log_fail
     FileClose $R0
     ClearErrors
     Pop $R1
@@ -75,7 +94,7 @@
   StrLen $R1 $R2
   IntOp $R3 $R3 + $R1
   IntOp $R3 $R3 + 1
-  IntCmp $R3 ${NSIS_MAX_STRLEN} triai_layout_fail 0 triai_layout_fail
+  IntCmp $R3 ${NSIS_MAX_STRLEN} triai_path_fail 0 triai_path_fail
   ClearErrors
   FileOpen $R0 "$INSTDIR\$R2" r
   IfErrors triai_layout_fail
@@ -99,18 +118,25 @@
   !insertmacro TriAICheckFile "${MAINBINARYNAME}.exe" "$%TRIAI_HOST_BYTES%"
   !insertmacro TriAIPrograms
   Goto triai_layout_ready
+  triai_path_fail:
+    StrCpy $R3 "$(TriAIPathError)"
+    StrCpy $R1 "Installation path too long: $R2"
+    Goto triai_layout_log
   triai_layout_empty:
     FileClose $R0
   triai_layout_fail:
+    StrCpy $R3 "$(TriAILayoutError)"
+    StrCpy $R1 "Installed file missing, unreadable or wrong size: $R2"
+  triai_layout_log:
     ClearErrors
     FileOpen $R0 "$LOCALAPPDATA\triAI\offline-install.log" a
     IfErrors triai_layout_stop
     FileSeek $R0 0 END
-    FileWriteUTF16LE /BOM $R0 "Installed file missing, unreadable or wrong size: $R2$\r$\n"
+    FileWriteUTF16LE /BOM $R0 "$R1$\r$\n"
     FileClose $R0
   triai_layout_stop:
     StrCmp $PassiveMode 1 +2
-    MessageBox MB_OK|MB_ICONSTOP "$(TriAILayoutError)" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$R3" /SD IDOK
     SetErrorLevel 1
     Quit
   triai_layout_ready:
