@@ -22,10 +22,10 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from macos.assemble import _native
 from macos.host_preflight import clean_suffix, inspect_image
-from sign.macos.inspect_bundle import READER_ID, trusted
+from sign.macos.inspect_bundle import trusted
 from sign.macos.reader_pin import TARGETS, reader_pin
-from sign.macos.sign_reader import canonical
-from sign.platform_common import fields, require, sha, text
+from sign.macos.sign_reader import authorize, canonical, check_candidate
+from sign.platform_common import require, sha
 from verify_artifacts import check_commit, digest, snapshot
 
 
@@ -151,24 +151,18 @@ def payload(path, previous_vm=None):
         return result.digest(), vm
 
 
-def verify(reader, signed, approval, approval_sha256, team, developer_id_sha256, target, commit, version):
+def verify(reader, signed, candidate, approval, approval_sha256, team, developer_id_sha256, target, commit, version):
     _native(target)
     check_commit(commit)
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "bad version")
-    paths = (reader, signed, approval)
+    paths = (reader, signed, candidate, approval)
     for path in paths:
         canonical(path)
     before = tuple(snapshot(p) for p in paths)
     require(reader != signed and signed.name == "triai-reader", "separate signed copy required")
-    record = trusted(approval, sha(approval_sha256))
-    fields(record, ["schema", "approval_id", "commit", "version", "target", "identifier",
-                    "team", "developer_id_sha256", "reader_sha256"])
-    require(record["schema"] == "triai-reader-signing/1" and record["identifier"] == READER_ID
-            and record["target"] == target and record["team"] == team
-            and record["developer_id_sha256"] == sha(developer_id_sha256)
-            and record["commit"] == commit and record["version"] == version,
+    record = authorize(approval, approval_sha256, team, developer_id_sha256, target)
+    require(record["commit"] == commit and record["version"] == version,
             "authorization does not match independent inputs")
-    text(record["approval_id"])
     meta = reader.stat()
     require(meta.st_nlink == 1 and meta.st_mode & 0o100 and not meta.st_mode & 0o6022,
             "unsafe pre-sign program")
@@ -178,6 +172,7 @@ def verify(reader, signed, approval, approval_sha256, team, developer_id_sha256,
             and all(name.startswith(("/usr/lib/", "/System/Library/Frameworks/"))
                     and clean_suffix(name[1:]) and not re.search(r"lib(?:stdc\+\+|c\+\+|lbug|ladybug)", name, re.I)
                     for name in original["loads"]), "unapproved pre-sign image")
+    report = check_candidate(candidate, record, original)
     observed = reader_pin(signed, team, target)
     before_payload, before_vm = payload(reader)
     after_payload, _ = payload(signed, before_vm)
@@ -186,10 +181,13 @@ def verify(reader, signed, approval, approval_sha256, team, developer_id_sha256,
     timestamp = signing_info(signed, developer_id_sha256)
     for path in paths:
         canonical(path)
-    require(digest(reader) == original["sha256"] and digest(signed) == observed["sha256"]
+    require(check_candidate(candidate, record, original) == report
+            and digest(reader) == original["sha256"] and digest(signed) == observed["sha256"]
             and trusted(approval, approval_sha256) == record and before == tuple(snapshot(p) for p in paths),
             "input changed during comparison")
     return dict(scope="reader-signature-comparison", target=target, commit=commit, version=version,
+                protocol=report["protocol"], team=team, cargo_lock=report["cargo_lock"],
+                candidate_sha256=record["candidate_sha256"],
                 approval_sha256=approval_sha256, before_sha256=original["sha256"],
                 after_sha256=observed["sha256"], developer_id_sha256=developer_id_sha256,
                 timestamp_unix=timestamp, hardened_runtime=True)
@@ -199,6 +197,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("reader", type=Path)
     parser.add_argument("signed", type=Path)
+    parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--approval", required=True, type=Path)
     for key in ("approval-sha256", "team", "developer-id-sha256", "commit", "version"):
         parser.add_argument("--" + key, required=True)

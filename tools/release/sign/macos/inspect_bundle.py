@@ -77,9 +77,11 @@ def preserved_reader(app, expected, pin, daemon_build, mounted):
     approved = trusted(pin, binding["pin_sha256"])
     build = trusted(daemon_build, binding["daemon_build_sha256"])
     fields(build, ["schema", "target", "commit", "lock_sha256", "daemon_sha256",
-                   "reader", "pin_sha256"])
+                   "reader", "pin_sha256", "comparison_sha256", "protocol"])
     sha(build["lock_sha256"])
-    require(build["schema"] == "triai-daemon-build/1" and build["reader"] == approved
+    sha(build["comparison_sha256"])
+    require(build["schema"] == "triai-daemon-build/2" and build["protocol"] == "request-v1"
+            and build["reader"] == approved
             and build["pin_sha256"] == binding["pin_sha256"]
             and build["target"] == expected["target"] and build["commit"] == expected["commit"],
             "reader and daemon build do not match")

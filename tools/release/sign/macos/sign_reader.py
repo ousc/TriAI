@@ -3,8 +3,8 @@
 Use a protected host and independently supply the SHA-256 of a read-only
 authorization record, Team ID, SHA-256 of the DER Developer ID Application
 leaf certificate, and target triple. The record has exactly these fields:
-schema (triai-reader-signing/1), approval_id, commit, version, target,
-identifier, team, developer_id_sha256, reader_sha256.
+schema (triai-reader-signing/2), approval_id, commit, version, target,
+identifier, team, developer_id_sha256, reader_sha256, candidate_sha256.
 
 The offline environment cannot obtain a trusted signing timestamp. No file is
 created, no credential is looked up and no signing command is executed. Exit 0
@@ -46,23 +46,51 @@ def destination(output):
     raise ValueError("output already exists")
 
 
-def plan(reader, output, approval, approval_sha256, team, developer_id_sha256, target):
-    require(sys.platform == "darwin" and TARGETS.get(platform.machine()) == target
-            and target in TARGETS.values(), "matching native macOS required")
+def authorize(approval, approval_sha256, team, developer_id_sha256, target):
     require(re.fullmatch(r"[A-Z0-9]{10}", team), "invalid Team ID")
-    canonical(reader)
-    canonical(approval)
-    destination(output)
     record = trusted(approval, sha(approval_sha256))
     fields(record, ["schema", "approval_id", "commit", "version", "target", "identifier",
-                    "team", "developer_id_sha256", "reader_sha256"])
-    require(record["schema"] == "triai-reader-signing/1" and record["identifier"] == READER_ID
+                    "team", "developer_id_sha256", "reader_sha256", "candidate_sha256"])
+    require(record["schema"] == "triai-reader-signing/2" and record["identifier"] == READER_ID
             and record["target"] == target and record["team"] == team
             and record["developer_id_sha256"] == sha(developer_id_sha256),
             "authorization does not match the independent policy")
     check_commit(record["commit"])
     text(record["approval_id"])
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", text(record["version"])), "bad version")
+    sha(record["candidate_sha256"])
+    sha(record["reader_sha256"])
+    return record
+
+
+def check_candidate(path, record, image):
+    """Match the approved build report to the actual, unsigned Mach-O."""
+    canonical(path)
+    candidate = trusted(path, record["candidate_sha256"])
+    fields(candidate, ["schema", "static_only", "isolation_checked", "target", "profile",
+                       "file", "sha256", "cargo_lock", "direct_imports", "protocol", "commit",
+                       "protocol_checked", "release_authorized"])
+    require(candidate["schema"] == "triai-macos-reader-candidate/1"
+            and candidate["protocol"] == "request-v1" and candidate["profile"] == "release"
+            and candidate["static_only"] is True and candidate["isolation_checked"] is False
+            and candidate["protocol_checked"] is False and candidate["release_authorized"] is False,
+            "expected a static request-v1 candidate")
+    sha(candidate["cargo_lock"])
+    require(candidate["target"] == record["target"] and candidate["commit"] == record["commit"]
+            and candidate["file"] == "triai-reader-" + record["target"]
+            and candidate["sha256"] == record["reader_sha256"] == image["sha256"]
+            and candidate["direct_imports"] == sorted(set(image["loads"])),
+            "reader build differs from approved candidate")
+    return candidate
+
+
+def plan(reader, output, candidate, approval, approval_sha256, team, developer_id_sha256, target):
+    require(sys.platform == "darwin" and TARGETS.get(platform.machine()) == target
+            and target in TARGETS.values(), "matching native macOS required")
+    canonical(reader)
+    canonical(approval)
+    destination(output)
+    record = authorize(approval, approval_sha256, team, developer_id_sha256, target)
     before = snapshot(reader)
     meta = reader.lstat()
     require(meta.st_nlink == 1 and meta.st_mode & 0o100 and not meta.st_mode & 0o6022
@@ -74,12 +102,16 @@ def plan(reader, output, approval, approval_sha256, team, developer_id_sha256, t
         name.startswith(("/usr/lib/", "/System/Library/Frameworks/"))
         and clean_suffix(name[1:]) and not re.search(r"lib(?:stdc\+\+|c\+\+|lbug|ladybug)", name, re.I)
         for name in image["loads"]), "unexpected reader dependencies")
+    report = check_candidate(candidate, record, image)
     canonical(reader)
     destination(output)
     require(snapshot(reader) == before and trusted(approval, approval_sha256) == record,
             "inputs changed during planning")
     return {
-        "schema": "triai-reader-signing-plan/1",
+        "schema": "triai-reader-signing-plan/2",
+        "protocol": report["protocol"],
+        "candidate_sha256": record["candidate_sha256"],
+        "cargo_lock": report["cargo_lock"],
         "scope": "review-only",
         "blocked_by": "trusted-signing-timestamp-unavailable-offline",
         "executed": False,
@@ -108,6 +140,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("reader", type=Path)
     parser.add_argument("output", type=Path, help="planned new triai-reader in a private directory")
+    parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--approval", type=Path, required=True)
     parser.add_argument("--approval-sha256", required=True)
     parser.add_argument("--team", required=True)

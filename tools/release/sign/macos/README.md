@@ -72,7 +72,37 @@ SHA-256，并将其填入同阶段的 `sidecar_sha256["triai-reader"]`。
 
 ## 读取器与后台
 
-先签署当前架构的读取器。在受信构建环境中执行
+在同架构的干净工作树中单独构建读取器。将 STAGE 指向仓库外的新目录。
+
+```sh
+python3 -B crates/daemon/build_reader.py --protocol-macos "$TARGET" --stage-dir "$STAGE"
+UNSIGNED="$STAGE/triai-reader-$TARGET"
+CANDIDATE="$STAGE/reader.json"
+```
+
+发布控制方核对源码提交、Cargo.lock 和程序摘要后，独立核准 `triai-reader-signing/2`。
+记录包含 schema、approval_id、commit、version、target、identifier、team、
+developer_id_sha256、reader_sha256 和 candidate_sha256。最后两个字段分别绑定签前原件
+与 reader.json 的完整字节。读取器必须为 request-v1 的 release 构建。
+从受保护渠道取得审批记录摘要，规划签署，保留签前原件。
+
+```sh
+python3 -I -B tools/release/sign/macos/sign_reader.py "$UNSIGNED" "$READER" \
+  --candidate "$CANDIDATE" --approval "$APPROVAL" --approval-sha256 "$APPROVAL_SHA256" \
+  --team "$TEAM" --developer-id-sha256 "$LEAF_SHA256" --target "$TARGET"
+```
+
+签署工具在授权环境完成带可信时间戳的签署后，将签署副本交回隔离核验环境。
+对照原件核对签名之外的内容、证书和时间戳，再提取签后身份。
+
+```sh
+python3 -I -B tools/release/sign/macos/verify_signed_reader.py "$UNSIGNED" "$READER" \
+  --candidate "$CANDIDATE" --approval "$APPROVAL" --approval-sha256 "$APPROVAL_SHA256" \
+  --team "$TEAM" --developer-id-sha256 "$LEAF_SHA256" --target "$TARGET" \
+  --commit "$COMMIT" --version "$VERSION" > "$COMPARISON"
+```
+
+由发布控制方核准 COMPARISON，独立提供 COMPARISON_SHA256。提取身份时执行
 
 ```sh
 python3 -I -B tools/release/sign/macos/reader_pin.py "$READER" --team "$TEAM" --target "$TARGET"
@@ -85,6 +115,7 @@ python3 -I -B tools/release/sign/macos/reader_pin.py "$READER" --team "$TEAM" --
 
 ```sh
 python3 -I -B tools/release/sign/macos/build_daemon.py "$READER" --review "$REVIEW" \
+  --comparison "$COMPARISON" --comparison-sha256 "$COMPARISON_SHA256" \
   --pin "$PIN" --pin-sha256 "$PIN_SHA256" --team "$TEAM" \
   --target "$TARGET" --commit "$COMMIT" --output "$OUT/triai-daemon" \
   > "$OUT/daemon-build.json"
@@ -93,7 +124,7 @@ python3 -I -B tools/release/sign/macos/build_daemon.py "$READER" --review "$REVI
 构建器在编译前后重新验证签名、架构和核准记录，检查源码提交、锁文件及原生依赖，
 在新目录中以 `--locked --offline` 编译后台。编译时只从已核准的记录注入
 `TRIAI_MAC_READER_TEAM`、`TRIAI_MAC_READER_CDHASH` 和 `TRIAI_INSTALLED_READER_SHA256`。
-同名后台文件已存在时停止。仅在退出码为零时使用 `triai-daemon-build/1` 记录，保留
+同名后台文件已存在时停止。仅在退出码为零时使用 `triai-daemon-build/2` 记录，保留
 其中的后台摘要、读取器身份和提交供后续签署核对。此步骤不执行候选程序，不签署或开放服务。
 桌面程序使用同一份读取器 SHA-256。重新签署读取器后须重新核准记录并重建后台与桌面程序。
 
