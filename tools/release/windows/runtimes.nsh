@@ -4,6 +4,67 @@
 !include "${__FILEDIR__}\installed.nsh"
 !include "${__FILEDIR__}\welcome.nsh"
 
+!ifndef TRIAI_VC_MAJOR
+  !error "Missing approved Visual C++ major version"
+!endif
+!ifndef TRIAI_VC_MINOR
+  !error "Missing approved Visual C++ minor version"
+!endif
+!ifndef TRIAI_VC_BUILD
+  !error "Missing approved Visual C++ build number"
+!endif
+!ifndef TRIAI_VC_REVISION
+  !error "Missing approved Visual C++ revision"
+!endif
+!define TRIAI_VC_KEY "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+!define TRIAI_VC_REQUIRED "${TRIAI_VC_MAJOR}.${TRIAI_VC_MINOR}.${TRIAI_VC_BUILD}.${TRIAI_VC_REVISION}"
+
+; $R0 is the open prerequisite log. Return 1 in $R1 only for a complete
+; machine-wide x64 registration at least as new as the approved package.
+; Registry failures mean unavailable. Only a log failure sets the error flag.
+Function TriAIHasVC
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  SetRegView 64
+  ClearErrors
+  ReadRegDWORD $R1 HKLM "${TRIAI_VC_KEY}" "Installed"
+  IfErrors triai_vc_missing
+  StrCmp $R1 1 0 triai_vc_missing
+  ReadRegDWORD $R2 HKLM "${TRIAI_VC_KEY}" "Major"
+  IfErrors triai_vc_missing
+  ReadRegDWORD $R3 HKLM "${TRIAI_VC_KEY}" "Minor"
+  IfErrors triai_vc_missing
+  ReadRegDWORD $R4 HKLM "${TRIAI_VC_KEY}" "Bld"
+  IfErrors triai_vc_missing
+  ReadRegDWORD $R5 HKLM "${TRIAI_VC_KEY}" "Rbld"
+  IfErrors triai_vc_missing
+  IntCmpU $R2 65535 0 0 triai_vc_missing
+  IntCmpU $R3 65535 0 0 triai_vc_missing
+  IntCmpU $R4 65535 0 0 triai_vc_missing
+  IntCmpU $R5 65535 0 0 triai_vc_missing
+  FileWriteUTF16LE $R0 "Visual C++ x64 installed=$R2.$R3.$R4.$R5 required=${TRIAI_VC_REQUIRED}$\r$\n"
+  IntCmpU $R2 ${TRIAI_VC_MAJOR} 0 triai_vc_old triai_vc_ready
+  IntCmpU $R3 ${TRIAI_VC_MINOR} 0 triai_vc_old triai_vc_ready
+  IntCmpU $R4 ${TRIAI_VC_BUILD} 0 triai_vc_old triai_vc_ready
+  IntCmpU $R5 ${TRIAI_VC_REVISION} triai_vc_ready triai_vc_old triai_vc_ready
+  triai_vc_missing:
+    ClearErrors
+    FileWriteUTF16LE $R0 "Visual C++ x64 registration missing or invalid; required=${TRIAI_VC_REQUIRED}$\r$\n"
+  triai_vc_old:
+    StrCpy $R1 0
+    Goto triai_vc_done
+  triai_vc_ready:
+    StrCpy $R1 1
+  triai_vc_done:
+    SetRegView lastused
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
   Push $R0
   Push $R1
@@ -24,15 +85,23 @@
   File /oname=$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe "${TRIAI_RUNTIME_DIR}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
   IfErrors triai_temp_fail
 
+  Call TriAIHasVC
+  IfErrors triai_log_fail
+  StrCmp $R1 1 triai_check_webview
   DetailPrint "$(TriAIVC)"
   FileWriteUTF16LE $R0 "Installing Visual C++ x64$\r$\n"
+  IfErrors triai_log_fail
   ExecWait '"$PLUGINSDIR\VC_redist.x64.exe" /install /quiet /norestart' $R1
   IfErrors triai_runtime_fail
   FileWriteUTF16LE $R0 "Visual C++ exit=$R1$\r$\n"
   StrCmp $R1 3010 triai_reboot
   IfErrors triai_log_fail
   StrCmp $R1 0 0 triai_runtime_fail
+  Call TriAIHasVC
+  IfErrors triai_log_fail
+  StrCmp $R1 1 0 triai_runtime_fail
 
+  triai_check_webview:
   Call TriAIHasWebView
   StrCmp $R1 1 triai_runtime_ready
   DetailPrint "$(TriAIWeb)"

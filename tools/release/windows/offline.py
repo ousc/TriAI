@@ -37,7 +37,17 @@ def _literal(name: str) -> str:
     return name.replace("/", "\\")
 
 
-def _installed_checks(staged: Path, output: Path, licenses: set[str]) -> None:
+def _vc_defines(version: str) -> list[str]:
+    # Emit only canonical decimal integers, never raw manifest text in NSIS.
+    require(isinstance(version, str) and re.fullmatch(r"14(?:\.(?:0|[1-9][0-9]{0,4})){3}", version),
+            "expected VC_redist.x64.exe version 14.x.y.z")
+    parts = [int(part, 10) for part in version.split(".")]
+    require(all(part <= 65535 for part in parts), "VC runtime version component exceeds 65535")
+    return [f"!define TRIAI_VC_{key} {part}"
+            for key, part in zip(("MAJOR", "MINOR", "BUILD", "REVISION"), parts)]
+
+
+def _installed_checks(staged: Path, output: Path, licenses: set[str], vc_version: str) -> None:
     """Check installed data as well as executables. Runtime EXEs are transient."""
     manifest = staged / "resources.json"
     snapshot(manifest)
@@ -62,7 +72,8 @@ def _installed_checks(staged: Path, output: Path, licenses: set[str]) -> None:
             check_file(root / rel, _literal(prefix + "/" + rel))
     require(before == _stage_snapshot(staged / "assets", assets), "resource tree changed")
     (output / "installed.nsh").write_text(
-        "\n".join(["!macro TriAIPrograms", *checks, "!macroend", ""]), encoding="utf-8-sig")
+        "\n".join([*_vc_defines(vc_version), "!macro TriAIPrograms", *checks, "!macroend", ""]),
+        encoding="utf-8-sig")
 
 
 def prepare(config: Path, runtime_root: Path, manifest_sha256: str) -> Path:
@@ -136,7 +147,8 @@ def prepare(config: Path, runtime_root: Path, manifest_sha256: str) -> Path:
         sidebar(output / "welcome.bmp")
         # NSIS strips the target suffix and installs externalBin files beside
         # the host. Derive checks from the same inventory as internal_build.
-        _installed_checks(staged, output, licenses)
+        vc_version = next(row["version"] for row in rows if row["path"] == "VC_redist.x64.exe")
+        _installed_checks(staged, output, licenses, vc_version)
         # Keep installers out of the app resources: NSIS embeds them in the
         # hook. Only the manifest and notices remain in the installed app.
         bundle["resources"].append("staged/offline/resources.json")
