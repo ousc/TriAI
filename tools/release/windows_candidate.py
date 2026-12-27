@@ -109,9 +109,15 @@ def _profile_control(output, probe_id, daemon, pin):
                 and security.EqualSid(actual, expected), "control identity mismatch")
         system = Path(os.environ["SystemRoot"])
         require(system.is_absolute(), "missing system directory")
-        print("Windows reader: temporary profile control, empty input", flush=True)
+        # The host's Windows profile APIs need the user's known folders.
+        # The worker still receives only the OS-derived SystemRoot block.
+        folders = {key: os.environ[key] for key in ("USERPROFILE", "LOCALAPPDATA", "APPDATA")}
+        require(all(Path(path).is_absolute() for path in folders.values()),
+                "invalid hosted profile folders")
+        print("Windows reader: temporary profile with host folders, empty input", flush=True)
         result = subprocess.run([host, "--verify-reader-startup"], cwd=pair,
-                                env={"SystemRoot": str(system), "PATH": str(system / "System32")},
+                                env={"SystemRoot": str(system), "PATH": str(system / "System32"),
+                                     **folders},
                                 stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
         require(before == _stage_snapshot(pair, files) and digest(host) == daemon
                 and digest(reader) == pin, "changed control pair")
