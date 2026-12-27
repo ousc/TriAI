@@ -7,7 +7,7 @@ mod unix;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
 
-#[cfg(all(installed_bootstrap, target_os = "linux"))]
+#[cfg(all(installed_bootstrap, unix))]
 pub(super) use unix::installed_build_available;
 
 #[cfg(any(installed_bootstrap, all(windows, target_arch = "x86_64")))]

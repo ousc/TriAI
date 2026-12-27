@@ -6,6 +6,7 @@ export type SavedSetup={repositories:readonly (SetupSelection & {name:string})[]
 type SetupIssue='installation'|'selection'
 export type SetupPicker={
   readonly issue?:SetupIssue
+  readonly publishedOnly?:true
   readonly requiresFreshSelection?:boolean
   pick:()=>Promise<SetupRepository|null>
   clear:()=>Promise<void>
@@ -17,9 +18,10 @@ export type SetupPicker={
 }
 type Bridge={
   readonly issue?:never
+  readonly publishedOnly?:true
   readonly requiresFreshSelection?:boolean
-  pick:()=>Promise<unknown>
-  clear:()=>Promise<unknown>
+  pick?:()=>Promise<unknown>
+  clear?:()=>Promise<unknown>
   save?:(selections:readonly SetupSelection[])=>Promise<unknown>
   saved?:()=>Promise<unknown>
   build?:()=>Promise<unknown>
@@ -27,6 +29,7 @@ type Bridge={
   open?:()=>Promise<unknown>
 }
 const pickers=new WeakMap<Bridge,SetupPicker>()
+const deny=async():Promise<never>=>{throw new Error('FORBIDDEN')}
 const utf8=new TextEncoder()
 
 function exact(value:unknown,keys:string[]):value is Record<string,unknown>{
@@ -109,13 +112,14 @@ export function setupPicker():SetupPicker|undefined {
     const {issue}=bridge
     if(!exact(bridge,['issue'])||(issue!=='installation'&&issue!=='selection'))return
     // The host granted no commands. Never delegate a call from this picker.
-    const deny=async():Promise<never>=>{throw new Error('FORBIDDEN')}
     return Object.freeze<SetupPicker>({issue,pick:deny,clear:deny})
   }
-  if(typeof bridge.pick!=='function'||typeof bridge.clear!=='function')return
+  const {pick,clear,save,saved,build,buildApi,open,requiresFreshSelection,publishedOnly}=bridge
+  if('publishedOnly' in bridge){
+    if(publishedOnly!==true||!exact(bridge,['publishedOnly','saved'])||typeof saved!=='function')return
+  }else if(typeof pick!=='function'||typeof clear!=='function')return
   const existing=pickers.get(bridge)
   if(existing)return existing
-  const {pick,clear,save,saved,build,buildApi,open,requiresFreshSelection}=bridge
   if(requiresFreshSelection!==undefined&&typeof requiresFreshSelection!=='boolean')return
   const profiles=typeof save==='function'&&typeof saved==='function'
   const picked:SetupRepository[]=[]
@@ -130,7 +134,7 @@ export function setupPicker():SetupPicker|undefined {
   const reopenRequired=new Error('REOPEN_REQUIRED')
   const authorized=()=>!retired&&current()===bridge&&!('issue' in bridge)&&bridge.pick===pick&&bridge.clear===clear&&
     bridge.save===save&&bridge.saved===saved&&bridge.build===build&&bridge.buildApi===buildApi&&bridge.open===open&&
-    bridge.requiresFreshSelection===requiresFreshSelection
+    bridge.requiresFreshSelection===requiresFreshSelection&&bridge.publishedOnly===publishedOnly
   async function call<T>(method:()=>Promise<unknown>,args:unknown[],decode:(value:unknown)=>T):Promise<T>{
     if(!authorized())throw new Error('FORBIDDEN')
     if(args.length)throw new Error('BAD_FRAME')
@@ -161,6 +165,21 @@ export function setupPicker():SetupPicker|undefined {
       pending=false
     }
   }
+  if(publishedOnly&&saved){
+    const published=Object.freeze<SetupPicker>({
+      publishedOnly:true,pick:deny,clear:deny,
+      saved:(...args:unknown[])=>{
+        if(args.length)return Promise.reject(new Error('BAD_FRAME'))
+        reading??=call(()=>saved.call(bridge),args,value=>value===null?null:summary(value))
+          .finally(()=>{reading=undefined})
+        return reading
+      },
+    })
+    window.addEventListener('pagehide',()=>{retired=true},{once:true})
+    pickers.set(bridge,published)
+    return published
+  }
+  if(!pick||!clear)return
   const picker:SetupPicker={
     ...(requiresFreshSelection?{requiresFreshSelection:true}:{}),
     pick:(...args:unknown[])=>call(()=>{

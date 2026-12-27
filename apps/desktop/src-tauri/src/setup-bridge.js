@@ -14,6 +14,7 @@
     return
   }
   const buildEnabled = false/*BUILD_ENABLED*/
+  const publishedOnly = false/*PUBLISHED_ONLY*/
   const freshSelection = false/*FRESH_SELECTION*/
   const openEnabled = false/*OPEN_ENABLED*/
   const apiBinding = false/*API_BINDING*/
@@ -128,6 +129,13 @@
       throw new Error('BAD_FRAME')
     }
     return result
+  }
+  if (publishedOnly) {
+    Object.defineProperty(window, 'triAISetup', {value:Object.freeze({
+      publishedOnly:true,
+      saved: (...args) => invoke('saved', args),
+    })})
+    return
   }
   Object.defineProperty(window, 'triAISetup', {value:Object.freeze({
     pick: (...args) => invoke('pick', args),
