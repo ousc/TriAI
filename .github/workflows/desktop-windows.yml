@@ -11,6 +11,9 @@ on:
       - 'apps/**'
       - 'assets/**'
       - 'crates/**'
+      # Platform confinement is compiled and exercised by verify-reader.yml.
+      - '!crates/daemon/src/reader/windows*'
+      - '!crates/daemon/src/reader/windows/**'
       - '!crates/daemon/src/reader/macos*'
       - '!crates/daemon/src/reader/macos/**'
       - '!crates/daemon/build_reader.py'
