@@ -62,7 +62,6 @@ jobs:
       TARGET: ${{ matrix.target }}
       TRIAI_COMMIT: ${{ github.sha }}
       MACOSX_DEPLOYMENT_TARGET: '14.0'
-      CARGO_BUILD_JOBS: '2'
       LBUG_BUILD_FROM_SOURCE: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -78,6 +77,16 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           rustc -vV | grep -Fx "host: $TARGET"
+          # Leave memory for the linker and the system on smaller hosts.
+          cores=$(sysctl -n hw.activecpu)
+          ram=$(sysctl -n hw.memsize)
+          slots=$(( (ram / 1073741824 - 2) / 2 ))
+          jobs=$(( cores < slots ? cores : slots ))
+          if (( jobs < 1 )); then jobs=1; fi
+          if (( jobs > 6 )); then jobs=6; fi
+          echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=$jobs" >> "$GITHUB_ENV"
+          echo "CPU $cores, RAM $ram bytes, parallel jobs $jobs"
           cargo fetch --locked --target "$TARGET"
           test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
           pnpm install --frozen-lockfile

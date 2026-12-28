@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_identity import load
@@ -23,8 +24,22 @@ from verify_artifacts import digest, snapshot
 REPO = PROJECT.parents[2]
 
 
-def run(*args, env=None):
-    subprocess.run(args, cwd=REPO, stdin=subprocess.DEVNULL, env=env, check=True)
+def elapsed(label, start):
+    seconds = time.monotonic() - start
+    print(f"{label} / {seconds:.1f} s", flush=True)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+            print(f"- {label} · {seconds:.1f} s", file=out)
+
+
+def run(label, *args, env=None):
+    print(f"::group::{label}", flush=True)
+    start = time.monotonic()
+    try:
+        subprocess.run(args, cwd=REPO, stdin=subprocess.DEVNULL, env=env, check=True)
+    finally:
+        print("::endgroup::", flush=True)
+        elapsed(label, start)
 
 
 def signed_copy(source, destination, target):
@@ -44,7 +59,7 @@ def signed_copy(source, destination, target):
 
 def build(root, target, commit, pair, pin):
     inspection = root / "inspection"
-    run(sys.executable, "-B", "crates/daemon/build_reader.py", "--protocol-macos", target,
+    run("Reader", sys.executable, "-B", "crates/daemon/build_reader.py", "--protocol-macos", target,
         "--stage-dir", inspection, "--target-dir", root / "reader")
     record = load(inspection / "reader.json")
     reader = inspection / ("triai-reader-" + target)
@@ -62,10 +77,10 @@ def build(root, target, commit, pair, pin):
                   CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS="false")
     cargo = ("cargo", "build", "--locked", "--target", target, "--release")
     args = (*cargo, "--target-dir", root / "native")
-    run(*args, "-p", "triai-daemon", "--features", "native,repository-sync,search-text",
+    run("Daemon and bootstrap", *args, "-p", "triai-daemon", "--features", "native,repository-sync,search-text",
         "--bin", "triai-daemon", "--bin", "triai-bootstrap", env=daemon)
-    run(*args, "-p", "triai-cli", "--bin", "triai")
-    run(*args, "-p", "triai-analysis", "--bin", "triai-analyzer")
+    run("CLI and analyzer", *args, "-p", "triai-cli", "--bin", "triai",
+        "-p", "triai-analysis", "--bin", "triai-analyzer")
     for name in COMPLETE_PROGRAMS:
         if name != "triai-reader":
             signed_copy(root / "native" / target / "release" / name, pair / name, target)
@@ -76,7 +91,7 @@ def build(root, target, commit, pair, pin):
                     TRIAI_INSTALLED_CLI_SHA256=hashes["triai"])
     for role in ("bootstrap", "daemon", "reader"):
         host_env["TRIAI_INSTALLED_" + role.upper() + "_SHA256"] = hashes["triai-" + role]
-    run(*cargo, "--manifest-path", PROJECT / "Cargo.toml", "--target-dir", root / "host",
+    run("Desktop host", *cargo, "--manifest-path", PROJECT / "Cargo.toml", "--target-dir", root / "host",
         "--features", "custom-protocol", "--bin", PROGRAM.name, env=host_env)
     return root / "host" / target / "release" / PROGRAM.name, hashes
 
@@ -141,6 +156,7 @@ def package(root, target, commit, source, pin):
             _identity(volume / PROGRAM.parent / name, "com.ousc.triai.internal." + name.removeprefix("triai-"))
 
     verify(tree)
+    start = time.monotonic()
     image = root / ("triAI-" + target + ".dmg")
     subprocess.run(["/usr/bin/hdiutil", "create", "-srcfolder", tree, "-volname", "triAI",
                     "-format", "UDZO", "-fs", "HFS+", image], check=True, timeout=1200,
@@ -150,6 +166,7 @@ def package(root, target, commit, source, pin):
     with mounted(image, checksum) as volume:
         verify(volume)
     require(digest(image) == checksum, "image changed while mounted")
+    elapsed("DMG creation and mounted checks", start)
     return image
 
 
