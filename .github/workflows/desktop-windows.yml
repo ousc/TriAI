@@ -3,6 +3,7 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - 'tools/ci/desktop_parallelism.py'
       - 'tools/release/windows/verify_package.py'
       - 'tools/release/resources/validation.py'
       - '.github/workflows/desktop-windows.yml'
@@ -42,7 +43,6 @@ jobs:
     timeout-minutes: 240
     env:
       TARGET: x86_64-pc-windows-msvc
-      CARGO_BUILD_JOBS: '2'
       LBUG_BUILD_FROM_SOURCE: '1'
     steps:
       - name: Preserve source and notice bytes
@@ -51,6 +51,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python -IB tools/ci/desktop_parallelism.py
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24.13.0'

@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      CARGO_BUILD_JOBS: '2'
       HOST_DIR: apps/desktop/src-tauri
     defaults:
       run:
@@ -29,6 +28,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python3 -IB tools/ci/desktop_parallelism.py
       - name: Require the reviewed standalone host lock
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -183,12 +185,14 @@ jobs:
       CC: /usr/bin/gcc-13
       CXX: /usr/bin/g++-13
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: /usr/bin/gcc-13
-      CARGO_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python3 -IB tools/ci/desktop_parallelism.py
       - name: Require the same protected commit and native baseline
         run: |
           test "$GITHUB_REF_PROTECTED" = true

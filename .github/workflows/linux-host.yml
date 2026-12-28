@@ -3,6 +3,7 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - 'tools/ci/desktop_parallelism.py'
       - 'tools/release/linux/verify_package.py'
       - 'tools/release/resources/validation.py'
       - '.github/workflows/linux-host.yml'
@@ -60,7 +61,6 @@ jobs:
         shell: bash
     env:
       TARGET: x86_64-unknown-linux-gnu
-      CARGO_BUILD_JOBS: '2'
       LBUG_BUILD_FROM_SOURCE: '1'
       CC: /usr/bin/gcc-13
       CXX: /usr/bin/g++-13
@@ -71,6 +71,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python3 -IB tools/ci/desktop_parallelism.py
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.13.0'

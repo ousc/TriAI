@@ -30,7 +30,6 @@ jobs:
       TARGET: ${{ matrix.target }}
       ARCH: ${{ matrix.arch }}
       HOST_DIR: apps/desktop/src-tauri
-      CARGO_BUILD_JOBS: '2'
     steps:
       - name: Preserve source bytes on Windows
         if: runner.os == 'Windows'
@@ -42,6 +41,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -IB tools/ci/desktop_parallelism.py
       - name: Verify the commit, native Rust host and standalone lockfile
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
