@@ -57,8 +57,8 @@ fn available(pipe: windows_sys::Win32::Foundation::HANDLE) -> io::Result<usize> 
 /// The diagnostic protocol always rejects stdin, including empty input.
 fn isolate(probe: bool) -> Result<(), crate::protocol::Error> {
     use crate::protocol::Error::Forbidden;
-    // Stderr is deliberately absent. In the empty-input control only, report
-    // a fixed failure phase via process status, never via the response pipe.
+    // Stderr shares the strictly framed diagnostic output. In the empty-input
+    // control report a fixed failure phase via process status only.
     // No phase code is accepted in place of the READY / EOF / 77 sequence.
     let reject = |code: i32| {
         if probe { std::process::exit(code); }

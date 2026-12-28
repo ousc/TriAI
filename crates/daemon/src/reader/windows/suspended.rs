@@ -11,7 +11,7 @@ use std::{
         io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
-    ptr::{null, null_mut},
+    ptr::null,
 };
 use windows_sys::Win32::{
     Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -132,8 +132,11 @@ impl Image {
         if let Some((input, output)) = diagnostic {
             startup.StartupInfo.hStdInput = input.as_raw_handle();
             startup.StartupInfo.hStdOutput = output.as_raw_handle();
+            // STARTF_USESTDHANDLES copies all three fields verbatim. Keep
+            // stderr valid without inheriting a console or a third handle.
+            // Extra bytes still fail the exact greeting / empty EOF check.
+            startup.StartupInfo.hStdError = output.as_raw_handle();
         }
-        startup.StartupInfo.hStdError = null_mut();
         let mut info = PROCESS_INFORMATION::default();
         let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT
             | EXTENDED_STARTUPINFO_PRESENT;
