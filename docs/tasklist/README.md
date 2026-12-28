@@ -4,7 +4,7 @@
 
 在本地浏览器打开本目录的 `index.html`。单独打开可查看内置快照。保留同目录下的 `progress-data.js`，页面默认每 15 秒重读数据，也可选择 30 秒、1 分钟或手动刷新。右上角可立即刷新，关闭页面即停止。
 
-- **规划**　[开发顺序与依赖图](implementation-order.md) · [设计约束](00-design-locks.md) · [规范覆盖](coverage.md) · [产品路径](journeys.md)
+- **规划**　[生产算法](production-map.md) · [开发顺序与依赖图](implementation-order.md) · [设计约束](00-design-locks.md) · [规范覆盖](coverage.md) · [产品路径](journeys.md)
 - **工程**　[系统规范](../../spec/README.md) · [单机引擎](../../spec/engine.md) · [发布协议](../../spec/protocol.md) · [目录对照](layout.md)
 - **验收**　[验证日志](verification-log.md) · [验证缺口](verification-gaps.md) · [CI 矩阵](ci-matrix.md)
 - **边界**　[范围外](out-of-scope.md) · [归档](archive.md)

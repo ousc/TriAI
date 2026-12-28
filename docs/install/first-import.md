@@ -1,16 +1,31 @@
-# Linux 首次索引
+# 桌面首次索引
 
-桌面端从空配置启动，选择本地 Git 主仓和可选的依赖仓，核对分支和提交，保存。首次索引由同一用户的受信主机执行。当前仅支持 Linux x86_64。需要启用 native、repository-sync、search-text 的 triai-bootstrap 和 triai-daemon，以及独立的 triai-reader 和校验过的双语法包。
+桌面端从空配置启动，选择本地 Git 主仓和可选的依赖仓，核对分支和提交，保存。首次索引由同一用户的受信主机执行。安装目标为 Linux x86_64、macOS arm64 和 x86_64、Windows x86_64。需要启用 native、repository-sync、search-text 的 triai-bootstrap 和 triai-daemon，以及独立的 triai-reader 和校验过的双语法包。
 
 ## 安装版首次构建
 
-Linux 安装版从应用目录核对程序和资源摘要。在当前窗口选择主仓库和分支，可再添加一个依赖仓库。保存后点击「构建索引」。从磁盘恢复的配置不授予源码读取权限，未完成构建时需重新选仓。
+安装版从应用目录核对程序和资源摘要。在当前窗口选择主仓库和分支，可再添加一个依赖仓库。保存后点击「构建索引」。从磁盘恢复的配置不授予源码读取权限，未完成构建时需重新选仓。
 
 双仓保存后可选「ArkTS · api → api.ets」。该模式将主仓的裸模块 `api` 绑定到依赖仓根目录的 `api.ets`。当前支持每仓一个语言文件、单个具名导入、顶层无参直接调用，且被调函数返回非负整数字面量。其他项目保留默认语法索引。绑定模式构建失败时可关闭开关后重新构建。
 
 绑定模式的工作区标识包含安装资源摘要和两仓提交。重开时按发布记录校验绑定，离线读取无需重新访问仓库。进入「集成」可复制[当前桌面知识库的 MCP 配置](../../integrations/README.md)。
 
-## 显式主机配置
+## 源码调用
+
+仓颉和 ArkTS 使用随包语法分析器，读取已固定提交的源码。用户无需安装被分析语言的 SDK。知识页、调用页、CLI 和 MCP 使用同一发布版本的 `source_symbols` 查询。
+
+静态分析按依赖槽位和语言分组。顶层函数的导入、参数和返回值能确定时，索引记录调用目标。重载、接收者或作用域无法确定时，保留候选或未解析位置。实际执行由运行记录单独回答。增量发布仅复用输入、符号和分析规则版本一致的分组。
+
+## 安装版分支同步
+
+以下配置由宿主在私有工作区目录中提供。配置来源独立于被分析的仓库。未配置时，桌面保留首次构建与已发布版本读取。
+
+- `repository-install.json` 使用 `triai-repository-install/1`，指定 workspace、repository、grammar_sha256、sources、files、targets 和可选的 initial。grammar_sha256 对应安装资源清单。sources 逐项指定仓库身份和本地检出目录，files 指定依赖槽位和仓内相对路径，targets 指定跟踪标识和分支或提交。
+- `registry.json` 的配方使用 `git-syntax/1`。coverage 绑定上述安装清单原始字节的 SHA-256。首次跟踪需明确给出 initial 的 tracking、selection、profile 和 dependencies。已有检查点或发布历史时保留原跟踪与暂停状态。
+- `repository-control.json` 仅含 workspace 和 repository。它向当前系统用户授予该仓库的分支管理及同步任务操作权限。绑定指定桌面程序摘要的注册表只接受原有的程序身份验证。控制通道按服务会话和顺序号处理请求，超时后先查当前状态。
+- 新发布的读取需独立批准。宿主可写入私有文件 `read-<发布标识>.json`，内容为 workspace、release 和 sha256。仅允许当前分支路由的精确发布标识及包摘要，撤销后未交付的回复也须重新核对权限。读取原文另需原文授权。
+
+## Linux 显式主机配置
 
 启动器可在首次打开桌面时通过 `TRIAI_INITIAL_HOST` 提供一份 JSON 配置。仅在这个进程中设置，保持 `TRIAI_STORE`、`TRIAI_WORKSPACE` 和 `TRIAI_REPOSITORY_SYNC_FD` 未设置。配置由受信启动器生成，禁止从待索引仓库导入。
 

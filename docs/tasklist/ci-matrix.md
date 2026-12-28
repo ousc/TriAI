@@ -8,8 +8,8 @@
 |---|---|---|
 | checks.yml | pull_request、main 推送、workflow_call；启用合并队列时加 merge_group | 检查工作流、链接和规则清单，再并行执行 Rust、前端和 Lean 作业，调用 native.yml，最后汇总 |
 | native.yml | workflow_call、手动复查 | 四个原生目标逐一链接和运行已接入的原生依赖。各自记录工具版本、链接信息和结果 |
-| bundle.yml、internal-nightly.yml | workflow_call、手动指定提交、受保护 main 每日 UTC 18:17（TRIAI_NIGHTLY_INTERNAL=true 启用） | 先通过同一提交的 checks.yml，再并行生成四目标未签名内部包，验证安装。手动和定时运行永不申请签名权限 |
-| release.yml | 受保护的 v* 标签 | 核对版本、main 祖先关系和完整提交。复用 bundle.yml，核验同提交的任务 26 报告及回退演练，受保护环境完成签名、封装和任务 27 验收。最后审批发布 |
+| bundle.yml、internal-nightly.yml | workflow_call、手动指定提交、受保护 main 每日 UTC 18:17（TRIAI_NIGHTLY_INTERNAL=true 启用） | 按目标独立打包上传，安装由用户手动验收。手动和定时运行永不申请签名权限 |
+| release.yml | 受保护的 v* 标签 | 仅演练，不执行签名或发布 |
 
 05 从已有工程开始，04 合入后强制原生验证，14 增加全关系差分，19 加语法包，22 加检索，24 加前端，25 加安装包。工作区或样本缺失必须失败。将 [PR 必需检查](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) 固定为 checks.yml 的汇总作业，禁止在工作流入口按路径跳过。汇总用 `if: always()` 检查所有必需依赖结果和预期目标清单，失败、取消、意外跳过或缺失均阻断。矩阵用 `fail-fast: false` 保留各目标诊断。普通 PR 可取消旧运行，正式标签按版本互斥。
 
@@ -17,7 +17,7 @@
 
 | 平台 | [托管 runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) | Rust target | 制品 | 安装验证 |
 |---|---|---|---|---|
-| macOS Apple Silicon | macos-15 | aarch64-apple-darwin | .dmg | 原生 arm64 环境加载应用、后台与动态库，验证签名、公证与首次启动 |
+| macOS Apple Silicon | macos-15 | aarch64-apple-darwin | .dmg | 核对 arm64 应用、后台与动态库，交付 DMG |
 | macOS Intel | macos-15-intel | x86_64-apple-darwin | .dmg | Intel 环境独立启动，检查动态库架构与最低系统版本 |
 | Windows x64 | windows-2022 | x86_64-pc-windows-msvc | NSIS .exe | 核对 MSVC 运行库、命名管道和中文路径。在缺少 WebView2 的机器断网安装时使用 [offlineInstaller](https://v2.tauri.app/distribute/windows-installer/) |
 | Linux x64 | ubuntu-24.04 | x86_64-unknown-linux-gnu | .deb、.AppImage | 两种包分别验证 WebKitGTK 4.1、glibc、可执行权限、图形启动及无图形会话 CLI |
@@ -36,6 +36,5 @@
 ## 发布权限与回退
 
 - 默认 `contents: read`。不向 PR 提供密钥、写令牌、签名环境或常驻自托管机器。禁止通过 pull_request_target 或高权限 workflow_run 执行 PR 脚本与制品。[Actions 安全使用](https://docs.github.com/en/actions/reference/security/secure-use)
-- 获取完整历史，解析标签至提交，确认其在受保护 main 历史内且各包版本一致。签名前和发布前再次核对标签未移动、该版本未发布。只接收本次受信运行的同提交制品，绑定运行编号、尝试号、目标、制品 ID 和摘要。签名与最终发布分别使用[受保护环境](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)。签名作业只运行审核过的封装与签名步骤，不执行依赖安装或仓库构建钩子。仅最终发布作业获 contents 写权限。
-- [macOS](https://v2.tauri.app/distribute/sign/macos/) 从内到外签原生库、附带程序和应用，封装签名 DMG 后公证装订，使用 codesign、spctl 和 stapler 核对。Windows 先签内部 EXE 和 DLL，再封装签名安装器，核对时间戳。Linux 使用签名清单核验两种文件。安装检查在不含签名凭据的独立环境进行。
-- 清单记录最终文件名、长度、提交、目标和 SHA-256。上传至未公开的发行草稿，下载复核全部五件及清单后再一次公开。禁止重新编译已验收制品，禁止覆盖已有资产。缺件、篡改、重复版本或验签失败均阻断。首发失败时停止分发，保留失败记录，核对数据备份与重新安装结果。
+- 安装包由只读工作流生成。本机核对可信运行与五件文件后使用 GPG 签署 SHA256SUMS，收件人按主密钥指纹验签并验证文件。
+- 当前交付不需要 macOS 公证、Windows 发布者证书或商店上架。公开发布另行授权。
