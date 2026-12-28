@@ -19,7 +19,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent), str(ROOT / "tools/dev")]
 from host_checks import ENV, baseline, cli, runtime_requirements, validate_libs
 from host_package import appimage
 from linux.product_entry import install_entry
-from linux.product_package import tree_inventory
+from linux.product_package import _image, tree_inventory
 from linux_desktop import (AGENT_FILES, COMPLETE_PROGRAMS, GRAMMAR, ICON, TARGET,
                            copy_file, directory, require, static)
 from pair_preflight import preflight
@@ -145,7 +145,7 @@ def deb(tree, target, extracted, version):
 
 
 def accept(tree, expected, scope, image):
-    require(tree_inventory(tree) == expected, "installer payload or modes changed")
+    require(tree_inventory(tree, runtime_extract=image) == expected, "installer payload or modes changed")
     root = tree / "usr/bin"
     cli([tree / "AppRun", "--cli"] if image else [root / "triai"],
         scope, ROOT / "fixtures/packages/minimal.json")
@@ -168,7 +168,7 @@ def accept(tree, expected, scope, image):
                    tree / "AppRun" if image else root / "triai-desktop"]
         env = dict(ENV, HOME=home, GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1")
         subprocess.run(command, check=True, timeout=65, env=env)
-    require(tree_inventory(tree) == expected, "installed client changed its payload")
+    require(tree_inventory(tree, runtime_extract=image) == expected, "installed client changed its payload")
 
 
 def main():
@@ -213,7 +213,14 @@ def main():
             appimage(tree, image, extracted, tree / "usr/share/icons/hicolor/256x256/apps/triai.png",
                      tree / "usr/share/applications/triai.desktop", args.runtime, args.runtime_sha256)
             require(tree_inventory(tree / "usr") == tree_inventory(work / "deb/usr"), "AppDir drift")
-            accept(extracted, tree_inventory(tree), scope, True)
+            # Check actual SquashFS modes separately. The pinned runtime creates
+            # private directories when unpacking via --appimage-extract.
+            archive = work / "archive"
+            _image(image, archive)
+            original = tree_inventory(tree)
+            require(tree_inventory(archive) == original, "SquashFS payload or modes changed")
+            runtime_tree = {k: (0o700, None) if v[1] is None else v for k, v in original.items()}
+            accept(extracted, runtime_tree, scope, True)
             report["runtime_sha256"] = args.runtime_sha256
         report.update(scope, packages={p.name: digest(p) for p in sorted(result.iterdir())})
         write(result / "receipt.json", encode(report))

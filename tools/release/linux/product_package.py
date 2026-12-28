@@ -85,14 +85,15 @@ def debian_dependencies(tree):
     return deps
 
 
-def tree_inventory(tree):
+def tree_inventory(tree, *, runtime_extract=False):
     snapshot(tree, folder=True)
     result = {}
     for path in sorted(tree.rglob("*")):
         folder = path.is_dir()
         snapshot(path, folder=folder)
         mode = stat.S_IMODE(path.stat().st_mode)
-        require(mode == 0o755 if folder else mode in (0o644, 0o755), "invalid product tree mode")
+        directory_mode = 0o700 if runtime_extract else 0o755
+        require(mode == directory_mode if folder else mode in (0o644, 0o755), "invalid product tree mode")
         require(folder or path.stat().st_nlink == 1, "linked product file")
         result[path.relative_to(tree).as_posix()] = (mode, None if folder else digest(path))
     return result
