@@ -5,6 +5,7 @@ import AIFileTree from '@/components/kokonutui/ai-file-tree'
 import {navigate} from '../../navigation/routes'
 import {Notice} from '../../ui/Controls'
 import {SyncPanel} from './SyncPanel'
+import {BindingEditor} from './BindingEditor'
 import {DirectoryBrowser} from './DirectoryBrowser'
 import {rememberTracking,restoreTracking} from './trackingPreference'
 import type {SyncStatus,TrackedBranch} from './sync'
@@ -90,6 +91,7 @@ export function ManagedRepositories({management,workspace,release}:{management?:
 
 function AuthorizedRepositories({management,workspace,release}:{management:Management;workspace:string;release?:string}){
   const [selected,choose]=useState('')
+  const [editing,setEditing]=useState(false)
   const [picks,remember]=useState(()=>new Map<string,string>())
   const focus=useRef<string|undefined>(undefined)
   const repository=management.repositories.includes(selected)?selected:management.repositories[0]
@@ -116,6 +118,9 @@ function AuthorizedRepositories({management,workspace,release}:{management:Manag
         {management.repositories.map(id=><option key={id} value={id}>{id}</option>)}
       </select></label>
     </div>
+    {management.bindings && (editing
+      ? <BindingEditor key={repository} host={management.bindings} workspace={workspace}/>
+      : <button onClick={()=>setEditing(true)}>编辑分支与依赖</button>)}
     {release&&management.directory?.workspace===workspace&&management.directory.repository===repository&&
       <DirectoryBrowser key={JSON.stringify([workspace,repository,release])} host={management.directory} release={release}/>}
     <SyncPanel key={JSON.stringify([workspace,repository])} host={management} scope={{workspace,repository}} watch

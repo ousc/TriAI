@@ -1,5 +1,6 @@
 //! No resolved binding is serialized here. R10 and R15 still check the head
 //! reference, and R17 still solves all equalities together.
+pub(crate) mod checked;
 use crate::{
     compiler::Archive,
     contract::{Language, Report},

@@ -68,6 +68,8 @@ unsafe extern "C" {
     static kSecCodeInfoFlags: Ref;
     static kSecCodeInfoStatus: Ref;
     static kSecCodeInfoEntitlementsDict: Ref;
+    #[cfg(triai_mac_internal_adhoc)]
+    fn SecCodeCopySelf(flags: u32, out: *mut Ref) -> i32;
     fn SecRequirementCreateWithString(text: Ref, flags: u32, out: *mut Ref) -> i32;
     fn SecStaticCodeCreateWithPath(url: Ref, flags: u32, out: *mut Ref) -> i32;
     fn SecStaticCodeCheckValidity(code: Ref, flags: u32, requirement: Ref) -> i32;
@@ -120,21 +122,32 @@ impl Drop for Owned {
     }
 }
 
-fn requirement(team: &str, cdhash: &str) -> Result<Owned, Error> {
+fn requirement(team: Option<&str>, cdhash: &str) -> Result<Owned, Error> {
     // The literal CDHash is the 20-byte CodeDirectory identifier for the
     // signed slice, not the SHA-256 of the Mach-O file. Constrain both
     // interpolations before passing them to Apple's requirement compiler.
-    if team.len() != 10 || !team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-        || cdhash.len() != 40 || !cdhash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    if cdhash.len() != 40 || !cdhash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
         return Err(DENIED);
     }
-    let rule = format!(
-        "anchor apple generic and identifier \"com.ousc.triai.reader\" \
-         and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
-         and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
-         and certificate leaf[subject.OU] = \"{team}\" and cdhash H\"{cdhash}\""
-    );
+    #[cfg(triai_mac_internal_adhoc)]
+    let rule = {
+        if team.is_some() { return Err(DENIED); }
+        format!("identifier \"com.ousc.triai.internal.reader\" and cdhash H\"{cdhash}\"")
+    };
+    #[cfg(not(triai_mac_internal_adhoc))]
+    let rule = {
+        let team = team.ok_or(DENIED)?;
+        if team.len() != 10 || !team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+            return Err(DENIED);
+        }
+        format!(
+            "anchor apple generic and identifier \"com.ousc.triai.reader\" \
+             and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+             and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
+             and certificate leaf[subject.OU] = \"{team}\" and cdhash H\"{cdhash}\""
+        )
+    };
     // SAFETY: CF copies the live UTF-8 input. The requirement compiler
     // borrows that string for the duration of the call only.
     unsafe {
@@ -162,7 +175,8 @@ fn hardening(code: &Owned, dynamic: bool) -> Result<(), Error> {
             }
             Ok(bits as u32)
         };
-        if number(kSecCodeInfoFlags)? & (RUNTIME | AD_HOC | LINKER_SIGNED) != RUNTIME
+        let expected = if cfg!(triai_mac_internal_adhoc) { RUNTIME | AD_HOC } else { RUNTIME };
+        if number(kSecCodeInfoFlags)? & (RUNTIME | AD_HOC | LINKER_SIGNED) != expected
             || (dynamic && number(kSecCodeInfoStatus)? & (VALID | DEBUGGED) != VALID)
         {
             return Err(DENIED);
@@ -179,9 +193,27 @@ fn hardening(code: &Owned, dynamic: bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// A distribution signer must rebuild the daemon with the Developer ID pins.
+/// Re-signing the internal binary must never enable this reader policy.
+#[cfg(triai_mac_internal_adhoc)]
+pub(super) fn verify_internal_daemon() -> Result<(), Error> {
+    if option_env!("TRIAI_MAC_INTERNAL_ADHOC") != Some("1") || cfg!(debug_assertions) {
+        return Err(DENIED);
+    }
+    // SAFETY: the copy returns an owned code handle for this running process.
+    // No caller path or process identifier participates in self-validation.
+    unsafe {
+        let code = Owned::copy(|out| SecCodeCopySelf(0, out))?;
+        if SecCodeCheckValidity(code.0, OFFLINE | STRICT, ptr::null()) != 0 {
+            return Err(DENIED);
+        }
+        hardening(&code, true)
+    }
+}
+
 /// Check the host-selected absolute file before spawn. A valid static
 /// signature alone cannot identify the image subsequently executed.
-pub(crate) fn verify_file(path: &Path, team: &str, cdhash: &str) -> Result<(), Error> {
+pub(crate) fn verify_file(path: &Path, team: Option<&str>, cdhash: &str) -> Result<(), Error> {
     let rule = requirement(team, cdhash)?;
     let stamp = || {
         let meta = path.symlink_metadata().map_err(|_| DENIED)?;
@@ -245,7 +277,7 @@ fn child_stamp(pid: i32, expected: &Path) -> Result<(u64, u64), Error> {
 
 /// The launcher must own the unreaped child throughout verification. Check
 /// while suspended, then again after READY and before sending any snapshot.
-pub(crate) fn verify_pid(pid: u32, path: &Path, team: &str, cdhash: &str) -> Result<(), Error> {
+pub(crate) fn verify_pid(pid: u32, path: &Path, team: Option<&str>, cdhash: &str) -> Result<(), Error> {
     let pid = i32::try_from(pid).map_err(|_| DENIED)?;
     if pid <= 1 { return Err(DENIED); }
     let rule = requirement(team, cdhash)?;

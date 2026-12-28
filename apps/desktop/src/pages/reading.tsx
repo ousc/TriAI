@@ -1,4 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import type {Context} from '../api/contracts'
+import type {Route} from '../navigation/routes'
+import {sidebarRoute} from './index'
 
 type Cache = Map<string,unknown>
 const ReadingCache = createContext<Cache | null>(null)
@@ -20,6 +23,30 @@ export function useReadingFilter<T>(key:string, initial:T) {
   const [value,set] = useState<T>(()=>cache?.has(key) ? cache.get(key) as T : initial)
   useEffect(()=>{cache?.set(key,value)},[cache,key,value])
   return [value,set] as const
+}
+
+// Pin a destination's target before navigation. A previously opened
+// declaration may also exist under a different build target.
+export function usePinTarget(){
+  const cache=useContext(ReadingCache)
+  return (page:'knowledge'|'calls',entity:string,target:string)=>{
+    cache?.set('read.target.'+page+'.'+entity,target)
+  }
+}
+
+// The command palette and the rail share the same release and target rules.
+// Resolve at activation, never while rendering a list of possible commands.
+export function useWorkspaceLink(){
+  const cache=useContext(ReadingCache)
+  return (from:Route,page:Route['page'],verified?:Context)=>{
+    const next=sidebarRoute(from,page,verified)
+    if(verified&&next.selection&&(page==='knowledge'||page==='calls')){
+      const target=cache?.get('read.target.'+from.page+'.'+next.selection)
+      cache?.set('read.target.'+page+'.'+next.selection,
+        typeof target==='string'&&verified.targets.includes(target)?target:'')
+    }
+    return next
+  }
 }
 
 // The handle lives only in this authorized reading scope. Async results may

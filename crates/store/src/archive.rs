@@ -82,6 +82,8 @@ pub struct ObjectRef {
 #[derive(Debug, Clone)]
 pub struct Archive {
     store: LocalFileSystem,
+    #[cfg(feature = "native")]
+    recovery: Option<std::sync::Arc<std::sync::Mutex<Vec<ObjectKey>>>>,
     #[cfg(target_os = "macos")]
     root_handle: Arc<File>,
     #[cfg(unix)]
@@ -95,6 +97,21 @@ pub struct Archive {
 }
 
 impl Archive {
+    /// Track only successful exclusive creates through this private writer.
+    /// Reused bytes and ambiguous I/O failures remain outside the cleanup set.
+    #[cfg(feature = "native")]
+    pub(crate) fn recovery_writer(&self) -> Self {
+        let mut writer = self.clone();
+        writer.recovery = Some(Default::default());
+        writer
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn into_created(self) -> Vec<ObjectKey> {
+        self.recovery.and_then(std::sync::Arc::into_inner)
+            .and_then(|journal| journal.into_inner().ok()).unwrap_or_default()
+    }
+
     pub(crate) fn directory(&self) -> Result<std::path::PathBuf> {
         let mut path = self.store.path_to_filesystem(&Key::from("anchor"))?;
         if !path.pop() {
@@ -111,6 +128,8 @@ impl Archive {
         let store = LocalFileSystem::new_with_prefix(root)?.with_fsync(true);
         let archive = Self {
             store,
+            #[cfg(feature = "native")]
+            recovery: None,
             #[cfg(target_os = "macos")]
             root_handle,
             #[cfg(unix)]
@@ -288,6 +307,10 @@ impl Archive {
                 Err(object_store::Error::AlreadyExists { .. }) => false,
                 Err(e) => return Err(e.into()),
             };
+            #[cfg(feature = "native")]
+            if created && let Some(journal) = &self.recovery {
+                journal.lock().map_err(|_| ArchiveError::Integrity)?.push(key.clone());
+            }
             #[cfg(target_os = "macos")]
             self.check_entry(&location, false)?;
             let actual = self.load_object(&location, None).await?;

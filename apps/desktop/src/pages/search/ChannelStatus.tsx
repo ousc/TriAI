@@ -35,7 +35,8 @@ export function ChannelStatus({channels,onlyExact,retry,busy}:{
       {(['text','vector'] as const).map(key => {
         const index = channels[key]
         return index ? <details key={key}>
-          <summary>{labels[key]} · {index.generation}</summary>
+          <summary title={index.generation}>{labels[key]} · {index.generation.length>20?index.generation.slice(0,12)+'…':index.generation}</summary>
+          {index.generation.length>20&&<div>索引版本 <code>{index.generation}</code></div>}
           分词 {index.tokenizer} · 分段 {index.chunker}
           {key === 'vector' && channels.vector && <div>
             模型 {channels.vector.model} · {channels.vector.dimensions} 维 · {channels.vector.distance}

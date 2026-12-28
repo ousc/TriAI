@@ -6,6 +6,9 @@ compile_error!("Release builds require the embedded custom-protocol assets.");
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod boundary;
+#[cfg(installed_bootstrap)]
+mod integration;
+mod honey_file;
 mod lifecycle;
 #[cfg(all(target_os = "macos", installed_bootstrap))]
 mod macos_install;
@@ -46,17 +49,12 @@ fn setup_capability(build_enabled: bool, open_enabled: bool, published_only: boo
         if published_only {
             return permission == "allow-triai-setup-saved";
         }
-        if cfg!(windows) {
-            if permission == "allow-triai-setup-build" {
-                return build_enabled && !open_enabled;
-            }
-            return matches!(permission.as_str(), Some("allow-triai-setup-pick" |
-                "allow-triai-setup-clear" | "allow-triai-setup-save" | "allow-triai-setup-saved"));
-        }
         match permission.as_str() {
             Some("allow-triai-setup-build") => build_enabled && !open_enabled,
             Some("allow-triai-setup-open") => open_enabled && !build_enabled,
-            _ => true,
+            Some("allow-triai-setup-pick" | "allow-triai-setup-clear" |
+                 "allow-triai-setup-save" | "allow-triai-setup-saved") => true,
+            _ => false,
         }
     });
     Some(capability.to_string())
@@ -91,14 +89,18 @@ fn main() {
         .manage(session.clone())
         .invoke_handler(tauri::generate_handler![
             boundary::triai_read, boundary::triai_cancel, repositories::triai_repository_sync,
+            boundary::triai_revoke,
+            boundary::triai_mcp_check,
             repositories::triai_repository_task,
             repositories::triai_repository_source,
             repositories::triai_repository_directory,
+            repositories::triai_repository_bindings,
             repositories::triai_publication,
             setup::triai_setup_pick, setup::triai_setup_clear,
             setup::triai_setup_save, setup::triai_setup_saved, setup::triai_setup_build,
             setup::triai_setup_open,
             boundary::triai_position_source,
+            honey_file::triai_honey_file,
         ])
         .setup(move |app| {
             // Keep this capability outside Tauri's automatically loaded directory.
@@ -107,6 +109,8 @@ fn main() {
             {
                 repositories.disconnect();
             }
+            #[cfg(installed_bootstrap)]
+            repositories.bind(&bridge, || app.add_capability(include_str!("repositories-capability.json")).is_ok());
             let grant = bridge.grant();
             let repository = repositories.granted(grant);
             let setup_window = setup_allowed && grant.is_none() && repository.is_none();
@@ -119,21 +123,32 @@ fn main() {
             let setup::Startup { build: build_enabled, open: open_enabled, published_only, issue } = if setup_window {
                 setup::startup(|| app.path().app_config_dir().ok())
             } else { setup::Startup::default() };
-            if published_only {
+            if published_only || (open_enabled && cfg!(all(installed_bootstrap, any(target_os = "macos", windows)))) {
                 session.require_publication();
             }
             // A diagnostic window has no picker, selection or producer permissions.
             let setup_enabled = setup_window && issue.is_none() && setup_capability(build_enabled, open_enabled, published_only)
                 .is_some_and(|acl| app.add_capability(acl.as_str()).is_ok());
+            #[cfg(installed_bootstrap)]
+            if setup_enabled && (build_enabled || open_enabled) && integration::enabled() {
+                app.add_capability(include_str!("integration-capability.json"))?;
+            }
             if !setup_enabled {
                 session.close();
             }
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            if boundary::REVOKE_ENABLED && (grant.is_some() || (setup_enabled && (build_enabled || open_enabled))) {
+                app.add_capability(include_str!("revoke-capability.json"))?;
+            }
+            #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
             let position_acl = setup_enabled && open_enabled && setup::source_enabled()
                 && app.add_capability(include_str!("position-capability.json")).is_ok();
-            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
             let position_acl = false;
-            let position_acl = boundary::PositionAcl::new(position_acl, setup::call_enabled());
+            let position_acl = if position_acl && setup::archive_enabled() {
+                boundary::PositionAcl::Archive
+            } else {
+                boundary::PositionAcl::new(position_acl, setup::call_enabled())
+            };
             app.manage(position_acl);
             let source = repositories.source_enabled(grant)
                 && app.add_capability(include_str!("source-capability.json")).is_ok();
@@ -141,7 +156,20 @@ fn main() {
                 && app.add_capability(include_str!("directory-capability.json")).is_ok();
             let publications = repositories.publications_enabled(grant)
                 && app.add_capability(include_str!("publication-capability.json")).is_ok();
-            let bootstrap = boundary::initialization(grant, repository, source, directory, publications);
+            let bindings = repositories.bindings_enabled(grant)
+                && app.add_capability(include_str!("bindings-capability.json")).is_ok();
+            let bootstrap = boundary::initialization(grant, repository, source, directory, publications, bindings);
+            #[cfg(all(target_os="linux",feature="custom-protocol",not(feature="offline-smoke")))]
+            let bootstrap = bootstrap.map(|mut script|{
+                if let Some(files)=honey_file::Files::configured(&bridge) {
+                    let initializer=files.script();
+                    if app.add_capability(include_str!("honey-file-capability.json")).is_ok()
+                        && app.manage(std::sync::Arc::new(files)) {
+                        script.push_str(&initializer);
+                    }
+                }
+                script
+            });
             let window = WebviewWindowBuilder::new(app, origin::MAIN, WebviewUrl::App("index.html".into()))
                 .title("triAI · 代码知识库")
                 .inner_size(1280.0, 820.0)
@@ -152,6 +180,7 @@ fn main() {
                 None if setup_enabled || issue.is_some() => {
                     let loading = session.clone();
                     let reader = bridge.clone();
+                    let management = repositories.clone();
                     let script = include_str!("setup-bridge.js").replace(
                         "'ok'/*SETUP_ISSUE*/", &serde_json::json!(issue.unwrap_or("ok")).to_string(),
                     ).replace(
@@ -176,7 +205,8 @@ fn main() {
                             {
                                 if window.label() == origin::MAIN && window.url().is_ok_and(|url| local(&url)) {
                                     let position = boundary::position_allowed(position_acl, &reader);
-                                    if let Some(script) = boundary::reader_script(reader.grant(), position) {
+                                    let grant = reader.grant();
+                                    if let Some(script) = boundary::reader_script(grant, position, management.granted(grant)) {
                                         let _ = window.eval(&script);
                                     }
                                 }
@@ -258,7 +288,7 @@ mod tests {
                 serde_json::from_str(&setup_capability(build, open, false).unwrap()).unwrap();
             let permissions = acl["permissions"].as_array().unwrap();
             let can_build = build && !open;
-            let can_open = open && !build && !cfg!(windows);
+            let can_open = open && !build;
             assert_eq!(permissions.len(), if can_build || can_open { 5 } else { 4 });
             assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-build"), can_build);
             assert_eq!(permissions.iter().any(|p| p == "allow-triai-setup-open"), can_open);

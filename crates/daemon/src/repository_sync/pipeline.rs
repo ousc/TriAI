@@ -7,12 +7,18 @@ use super::{
 use crate::protocol::Error;
 use std::{collections::{BTreeMap,BTreeSet},sync::Arc,time::{Duration,Instant}};
 use triai_analysis::workspace::{
-    mirror::GitMirror,sync::{Failure,Plan},sync_build::Builder,
+    mirror::GitMirror,sync::{Failure,Mode,Plan},sync_build::Builder,sync_language::SourceIndex,
 };
 use triai_core::{package::{EvidenceVerifier,Package},session::Grant,workspace::Mount};
 use triai_store::catalog::{Catalog,commit::Native};
 
 const RULES:&str="triai/1";
+pub mod language;
+
+pub enum Engine {
+    Capture(Builder),
+    Language(Arc<language::Installation>),
+}
 
 pub struct Destination<V>{
     pub store:Arc<Native<V>>,
@@ -92,7 +98,7 @@ pub fn text_index(
 
 enum Candidate{
     Installed(String),
-    Pending(Box<Staged>),
+    Pending(Box<Staged>, Option<language::Permit>, Option<Arc<SourceIndex>>),
 }
 
 fn route(plan:&Plan)->(String,Mount){
@@ -115,18 +121,18 @@ pub fn start<V:EvidenceVerifier+Send+Sync+'static>(
     manager:Manager,mirror:GitMirror,builder:Builder,
     targets:Targets<V>,authorize:Authorization,
 )->Result<Driver,Error>{
-    start_inner(manager,mirror,builder,targets,authorize,None)
+    start_inner(manager,mirror,Engine::Capture(builder),targets,authorize,None)
 }
 
 pub fn start_indexed<V:EvidenceVerifier+Send+Sync+'static>(
     manager:Manager,mirror:GitMirror,builder:Builder,
     targets:Targets<V>,authorize:Authorization,index:Indexer,
 )->Result<Driver,Error>{
-    start_inner(manager,mirror,builder,targets,authorize,Some(index))
+    start_inner(manager,mirror,Engine::Capture(builder),targets,authorize,Some(index))
 }
 
-fn start_inner<V:EvidenceVerifier+Send+Sync+'static>(
-    manager:Manager,mirror:GitMirror,mut builder:Builder,
+pub(super) fn start_inner<V:EvidenceVerifier+Send+Sync+'static>(
+    manager:Manager,mirror:GitMirror,mut builder:Engine,
     targets:Targets<V>,authorize:Authorization,index:Option<Indexer>,
 )->Result<Driver,Error>{
     authorize()?;
@@ -136,6 +142,9 @@ fn start_inner<V:EvidenceVerifier+Send+Sync+'static>(
     // startup, so an unrelated catalog cannot masquerade as a restored branch.
     for (tracking,branch) in &manager.state().branches{
         if !branch.tracked{continue}
+        if let Engine::Language(host)=&builder {
+            if !host.accepts(&branch.inputs){return Err(Error::Forbidden)}
+        }
         let target=targets.get(&(tracking.clone(),branch.inputs.root.clone())).ok_or(Error::Forbidden)?;
         if let Some(head)=&branch.published{
             let pin=target.store.pin(&target.grant,&head.release,RULES,Instant::now()+Duration::from_secs(60))
@@ -156,16 +165,33 @@ fn start_inner<V:EvidenceVerifier+Send+Sync+'static>(
         }
         let check=authorize.clone();
         let expected=mount.clone();
+        let language=match &builder {
+            Engine::Language(host)=>Some(Arc::clone(host)),
+            Engine::Capture(_)=>None,
+        };
         if index.is_some(){readers.insert((id.clone(),mount.clone()),target.store.clone());}
         let publisher=Publisher::new(target.store,target.grant,status.workspace.clone(),
             status.repository.clone(),id.clone(),RULES.into(),move|plan|{
                 plan.snapshot.inputs().root==expected&&check().is_ok()
+                    && language.as_ref().is_none_or(|host|host.live(plan))
             }).map_err(error)?;
         routes.insert((id,mount),publisher);
     }
     let allowed=routes.keys().cloned().collect();
     let publish=Arc::new(routes);
     let build=Arc::clone(&publish);
+    let syntax=match &builder {
+        Engine::Capture(local)=>{
+            let active=authorize.clone();
+            local.syntax_verifier(move||active().is_ok())
+        }
+        Engine::Language(_)=>None,
+    };
+    // Keep one derived view per authorized route for this driver only.
+    // A failed write or a stale job must not become the next baseline.
+    let committed=Arc::new(std::sync::Mutex::new(
+        BTreeMap::<(String,Mount),Arc<SourceIndex>>::new()));
+    let parents=committed.clone();
     let build_candidate=move|plan:&Plan,mirror:&GitMirror,cancelled:&dyn Fn()->bool|{
         if cancelled(){return Err(Failure::Cancelled)}
         let target=build.get(&route(plan)).ok_or(Failure::Unauthorized)?;
@@ -174,15 +200,40 @@ fn start_inner<V:EvidenceVerifier+Send+Sync+'static>(
         }
         let history=target.history(plan)?;
         let release=target.release(plan)?;
-        let package=builder.build(plan,mirror.registry(),&history,&release,cancelled)?;
+        let (package,permit,view)=match (&mut builder,syntax.as_ref()) {
+            (Engine::Capture(local),Some(verifier))=>{
+                let parent=parents.lock().ok().and_then(|cache|cache.get(&route(plan)).cloned())
+                    .filter(|index|matches!(plan.mode,Mode::FastForward|Mode::InputsChanged)
+                        && plan.previous.as_ref().is_some_and(|base|base.release==index.release
+                            && base.fingerprint==index.snapshot));
+                let update=local.build_with_index(plan,mirror.registry(),&history,&release,
+                    verifier,parent.as_deref(),cancelled)?;
+                // Open calls remain in the derived view. They never manufacture
+                // a binding, require an SDK or block the verified syntax rows.
+                (update.package,None,Some(Arc::new(update.index)))
+            }
+            (Engine::Capture(local),None)=>
+                (local.build(plan,mirror.registry(),&history,&release,cancelled)?,None,None),
+            (Engine::Language(host),_)=>{
+                let (package,permit)=language::build(host,plan,mirror.registry(),&history,&release,cancelled)?;
+                (package,Some(permit),None)
+            }
+        };
         if cancelled(){return Err(Failure::Cancelled)}
-        Ok(Candidate::Pending(Box::new(target.stage(plan,package)?)))
+        Ok(Candidate::Pending(Box::new(target.stage(plan,package)?),permit,view))
     };
     let commit=move|plan:&Plan,candidate:Candidate|{
         let target=publish.get(&route(plan)).ok_or(Failure::Unauthorized)?;
         match candidate{
             Candidate::Installed(id)=>target.installed(plan)?.filter(|saved|*saved==id).ok_or(Failure::Cancelled),
-            Candidate::Pending(staged)=>target.publish_staged(plan,*staged),
+            Candidate::Pending(staged,permit,view)=>{
+                let release=target.publish_staged_if(plan,*staged,
+                    ||permit.as_ref().is_none_or(|p|p.current(plan)))?;
+                if let Some(index)=view.filter(|v|v.release==release && v.snapshot==plan.snapshot.fingerprint()){
+                    if let Ok(mut cache)=committed.lock(){cache.insert(route(plan),index);}
+                }
+                Ok(release)
+            }
         }
     };
     let driver=if let Some(mut index)=index{
@@ -199,7 +250,7 @@ fn start_inner<V:EvidenceVerifier+Send+Sync+'static>(
 
 /// Start the real watcher and background driver from the host registry.
 /// Desktop access remains separate and must be explicitly opened by the host.
-#[cfg(target_os="linux")]
+#[cfg(any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64")))]
 pub fn supervise<V:EvidenceVerifier+Send+Sync+'static>(
     store_root:&std::path::Path,registry_file:&std::path::Path,
     mirror:GitMirror,builder:Builder,targets:Targets<V>,

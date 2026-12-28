@@ -143,7 +143,13 @@ impl<V:EvidenceVerifier+Send+Sync> Publisher<V> {
     }
 
     pub fn publish_staged(&self,plan:&Plan,staged:Staged)->Result<String> {
+        self.publish_staged_if(plan, staged, || true)
+    }
+
+    pub(super) fn publish_staged_if(&self,plan:&Plan,staged:Staged,
+        approved:impl Fn()->bool)->Result<String> {
         let _guard=self.commit.lock().map_err(|_|Failure::Build)?;
+        if !approved(){return Err(Failure::Unauthorized)}
         let data=staged.data;
         if data.package.release!=self.release(plan)? || data.package.parent.as_deref()!=parent(plan)
             || data.rules!=self.rules || data.target.generation!=plan.generation
@@ -154,7 +160,7 @@ impl<V:EvidenceVerifier+Send+Sync> Publisher<V> {
             return if saved==data.package {Ok(saved.release)}else{Err(Failure::Build)}
         }
         self.store.publish_checked(&self.grant,data,||{
-            if (self.authorize)(plan) {Ok(())} else {Err(Error::Denied)}
+            if (self.authorize)(plan) && approved() {Ok(())} else {Err(Error::Denied)}
         }).map_err(failure)
     }
 

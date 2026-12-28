@@ -17,7 +17,7 @@ try:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from .host_package import LAUNCH, copy
-    from .product_package import (ENV, GRAMMAR, PROGRAMS, STAGED, TARGET,
+    from .product_package import (ENV, GRAMMAR, MODEL_WORKER, PROGRAMS, STAGED, TARGET,
                                   _squashfs_offset, debian_dependencies, tree_inventory)
     from .product_entry import DESKTOP as MENU
     from internal_archives import format_header
@@ -35,7 +35,12 @@ def _inventory(usr):
     """No symlinks, hardlinks, special files or unlisted entry points."""
     rows = tree_inventory(usr)
     executables = {name for name, (mode, sha) in rows.items() if sha and mode == 0o755}
-    require(executables == {p.relative_to("usr").as_posix() for p in (*PROGRAMS, GRAMMAR)},
+    expected = {p.relative_to("usr").as_posix() for p in (*PROGRAMS, GRAMMAR)}
+    entries = load(usr / STAGED.relative_to("usr") / "resources.json")
+    if any(row["path"] == "model/triai-embed-worker" and row["kind"] == "model"
+           and row["redistribute"] is True for row in entries):
+        expected.add(MODEL_WORKER.relative_to("usr").as_posix())
+    require(executables == expected,
             "missing or extra product executables")
     require(len({rows[name][1] for name in executables}) == len(executables), "reused product program")
     for name in executables:

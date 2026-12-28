@@ -2,6 +2,8 @@
 //! rebase an already staged package. The catalog transaction is authoritative.
 #[cfg(feature = "native")]
 pub mod endpoints;
+#[cfg(all(feature = "native", feature = "repository-sync"))]
+pub mod production;
 
 use std::{
     collections::{BTreeSet, VecDeque},

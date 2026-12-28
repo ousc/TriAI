@@ -16,6 +16,12 @@ use sha2::{Digest,Sha256};
 use std::{collections::{BTreeMap,BTreeSet},sync::{Arc,Mutex}};
 use triai_core::package::{self,EvidenceVerifier,Nat,ObjectId,Package,identity_key};
 
+pub mod documents;
+mod symbols;
+pub use symbols::{Symbol, SymbolRole};
+mod index;
+pub use index::{SourceIndex, SourceUpdate};
+
 const NAME:&str="triai-syntax";
 const TARGET:&str="git-syntax/1";
 pub(super) fn file_key(path:&str,blob:&str)->publish::Key{
@@ -30,9 +36,38 @@ fn language(file:&File)->Option<Language>{
 pub struct Languages{
     tool:Arc<Tool>,
     files:Vec<File>,
+    empty:Option<EmptyFiles>,
 }
+// Owned by one first-build invocation only. A file without any syntax rows
+// previously needed no second parser process. Preserve that property without
+// treating absence in an externally supplied archive as proof.
+#[derive(Clone,Default)]
+pub(super) struct EmptyFiles(Arc<Mutex<BTreeMap<String,String>>>);
+
+pub(super) struct Registration {
+    tool:Arc<Tool>,
+    files:Vec<File>,
+}
+impl Registration {
+    pub(super) fn verifier(&self,authorized:impl Fn()->bool+Send+Sync+'static)->SyntaxVerifier{
+        SyntaxVerifier::new(self.tool.clone(),self.files.clone(),authorized)
+    }
+    pub(super) fn matches(&self,verifier:&SyntaxVerifier)->bool{
+        Arc::ptr_eq(&self.tool,&verifier.tool) && self.files.len()==verifier.allowed.len()
+            && self.files.iter().all(|file|file_id(file).ok().is_some_and(|name|
+                verifier.allowed.get(&name).copied()==language(file)))
+    }
+}
+
 impl Languages{
-    pub fn new(tool:Arc<Tool>,files:Vec<File>)->Self{Self{tool,files}}
+    pub(super) fn registration(&self)->Registration{
+        Registration{tool:self.tool.clone(),files:self.files.clone()}
+    }
+    pub fn new(tool:Arc<Tool>,files:Vec<File>)->Self{Self{tool,files,empty:None}}
+    pub(super) fn first(tool:Arc<Tool>,files:Vec<File>)->(Self,EmptyFiles){
+        let empty=EmptyFiles::default();
+        (Self{tool,files,empty:Some(empty.clone())},empty)
+    }
 }
 
 // Local 1 is the file. Each occurrence key contains the local file ID,
@@ -75,6 +110,9 @@ impl Producer for Languages{
         let observation=publish::Capture::language(&checked,&src.capture.snapshot().fingerprint(),
             TARGET,src.bytes.to_vec(),&ids).map_err(|_|Failure::Build)?;
         if observation.object!=src.blob{return Err(Failure::Build)}
+        if let Some(empty)=self.empty.as_ref().filter(|_|observation.facts.is_empty()){
+            empty.0.lock().map_err(|_|Failure::Build)?.insert(path.clone(),digest.clone());
+        }
         Ok(observation.facts)
     }
 }
@@ -156,7 +194,7 @@ fn anchored(p:&Package,position:&Nat,file:&Nat,span:Option<(&Nat,&Nat)>)->bool{
 struct Replay{
     digest:String,
     language:Language,
-    records:BTreeSet<Witness>,
+    records:Arc<BTreeSet<Witness>>,
 }
 
 /// The authorization callback must check a live host grant without acquiring
@@ -204,20 +242,22 @@ impl SyntaxVerifier{
             _=>return None,
         };
         let expected=Witness{site,role,lo:lo.clone(),hi:hi.clone()};
+        Some(self.observations(lang,bytes,digest)?.contains(&expected))
+    }
+    fn observations(&self,lang:Language,bytes:&[u8],digest:String)->Option<Arc<BTreeSet<Witness>>>{
         let mut cache=self.cache.lock().ok()?;
         if !(self.authorized)(){return None}
         if let Some(hit)=cache.iter().find(|r|r.digest==digest && r.language==lang){
-            return Some(hit.records.contains(&expected))
+            return Some(hit.records.clone())
         }
         let mut keys=Keys::default();
         let report=self.tool.replay(lang,bytes,1.into(),|k|keys.intern(k),&*self.authorized).ok()?;
-        let records=witnesses(report,&keys)?;
-        let matched=records.contains(&expected);
+        let records=Arc::new(witnesses(report,&keys)?);
         if cache.len()>=8 || cache.iter().map(|entry|entry.records.len()).sum::<usize>()+records.len()>100_000{
             cache.clear();
         }
-        cache.push(Replay{digest,language:lang,records});
-        Some(matched)
+        cache.push(Replay{digest,language:lang,records:records.clone()});
+        Some(records)
     }
 }
 impl EvidenceVerifier for SyntaxVerifier{

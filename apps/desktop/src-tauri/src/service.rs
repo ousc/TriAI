@@ -10,6 +10,7 @@ pub struct Bridge;
 impl Bridge {
     pub fn grant(&self) -> Option<(&str,&str)> { None }
     pub fn disconnect(&self) {}
+    pub(crate) fn disconnect_if_current(&self, _: &str, _: &str) -> Reply<()> { Err("UNAUTHORIZED") }
     pub async fn read(&self, _: Value) -> Reply<Value> { Err("UNAVAILABLE") }
     pub async fn cancel(&self, _: String) -> Reply<()> { Err("UNAVAILABLE") }
 }
@@ -66,12 +67,12 @@ impl Default for Bridge {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(target_os = "linux", installed_bootstrap)))]
 impl Bridge {
     // An explicit route can only attach to an already-running read service.
     // Probe through the same authenticated channel the window will retain.
     // This never starts the bundled reader or activates a saved selection.
-    fn verify_existing_service(&self, workspace: &str) -> Reply<()> {
+    pub(super) fn verify_existing_service(&self, workspace: &str) -> Reply<()> {
         let read = self.prepare_read(serde_json::json!({
             "id": "18446744073709551615", "op": "context",
             "args": { "workspace": workspace }

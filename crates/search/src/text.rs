@@ -1,8 +1,8 @@
-//! One immutable Tantivy directory per generation. The tokenizer input is
+//! One immutable Tantivy index per generation. The tokenizer input is
 //! one ASCII term per Unicode scalar, including spaces and punctuation.
 //! Original spelling and byte offsets stay in the pinned source corpus.
 use crate::{catalog::{Catalog,Key,Lease},chunks::{Corpus,Kind,Span}};
-use std::collections::{BTreeMap,BTreeSet};
+use std::{borrow::Cow,collections::{BTreeMap,BTreeSet}};
 use tantivy::{
     Index,IndexReader,TantivyDocument,Term,
     collector::TopDocs,
@@ -10,7 +10,7 @@ use tantivy::{
     schema::{Field,IndexRecordOption,Schema,STRING,STORED,TextFieldIndexing,TextOptions,Value},
     tokenizer::SimpleTokenizer,
 };
-use triai_core::{package::Nat,search::{Batch,Coverage,Job,Source,TextConfig}};
+use triai_core::{package::Nat,search::{Batch,Coverage,Job,Scope,Source,TextConfig}};
 
 pub const TOKENIZER:&str="triai_scalar_v1";
 pub type Result<T>=std::result::Result<T,Box<dyn std::error::Error+Send+Sync>>;
@@ -32,21 +32,21 @@ fn fields()->(Schema,Fields){
 fn terms(text:&str)->impl Iterator<Item=String>+'_{
     text.chars().map(|c|format!("u{:x}",u32::from(c)))
 }
-struct Document<'a>{
-    span:&'a Span,
+struct Document{
+    span:Span,
     text:String,
-    chunks:Vec<(&'a str,usize,usize)>,
+    chunks:Vec<(String,usize,usize)>,
 }
-fn documents(corpus:&Corpus)->BTreeMap<&str,Document<'_>>{
+fn documents(corpus:&Corpus)->BTreeMap<String,Document>{
     let mut groups=BTreeMap::new();
     for c in corpus.chunks(){
         let doc=groups.entry(&c.span).or_insert_with(||Document{
-            span:&c.span,text:String::new(),chunks:vec![],
+            span:c.span.clone(),text:String::new(),chunks:vec![],
         });
-        doc.chunks.push((c.id.as_str(),c.lo,c.hi));
+        doc.chunks.push((c.id.clone(),c.lo,c.hi));
         doc.text.push_str(&c.text);
     }
-    groups.into_values().map(|d|(d.chunks[0].0,d)).collect()
+    groups.into_values().map(|d|(d.chunks[0].0.clone(),d)).collect()
 }
 
 #[derive(Debug)]
@@ -59,12 +59,12 @@ pub struct Hit{
 }
 
 pub struct Text<'a>{
-    corpus:&'a Corpus,
+    scope:Cow<'a,Scope>,
     config:TextConfig,
-    docs:BTreeMap<&'a str,Document<'a>>,
+    docs:BTreeMap<String,Document>,
     fields:Fields,
     reader:IndexReader,
-    _lease:Lease,
+    _lease:Option<Lease>,
 }
 
 fn key(corpus:&Corpus,config:&TextConfig)->Result<Key>{
@@ -72,6 +72,22 @@ fn key(corpus:&Corpus,config:&TextConfig)->Result<Key>{
         return Err("invalid text generation".into());
     }
     Ok(Key::new(corpus.scope(),&Source::Text(config.clone()))?)
+}
+
+impl Text<'static>{
+    /// Private, process-local generation for hosts that cannot write an index
+    /// directory. Only retain the approved document fragments, never the package.
+    pub fn in_memory_checked(corpus:&Corpus,config:&TextConfig,authorized:impl Fn()->bool)->Result<Self>{
+        if !authorized(){return Err("text access revoked".into())}
+        key(corpus,config)?;
+        let (schema,f)=fields();
+        let index=Index::create_in_ram(schema);
+        Self::populate(&index,f,corpus,&authorized)?;
+        if !authorized(){return Err("text access revoked".into())}
+        let reader=Self::verify(index,None,Cow::Owned(corpus.scope().clone()),corpus,config)?;
+        if !authorized(){return Err("text access revoked".into())}
+        Ok(reader)
+    }
 }
 
 impl<'a> Text<'a>{
@@ -85,26 +101,7 @@ impl<'a> Text<'a>{
         if !authorized(){return Err("text access revoked".into())}
         let stage=catalog.begin(key(corpus,config)?)?;
         let (schema,f)=fields();
-        {
-            let index=Index::create_in_dir(stage.path(),schema)?;
-            index.tokenizers().register(TOKENIZER,SimpleTokenizer::default());
-            let mut writer=index.writer_with_num_threads::<TantivyDocument>(1,20_000_000)?;
-            for (id,d) in documents(corpus){
-                if !authorized(){return Err("text access revoked".into())}
-                let mut doc=TantivyDocument::default();
-                doc.add_text(f.identity,id);
-                doc.add_text(f.body,&d.text);
-                match d.span.kind{
-                    Kind::Symbol=>doc.add_text(f.raw,&d.text),
-                    Kind::Qualified=>doc.add_text(f.qualified,&d.text),
-                    _=>{}
-                }
-                doc.add_text(f.terms,terms(&d.text).collect::<Vec<_>>().join(" "));
-                writer.add_document(doc)?;
-            }
-            writer.commit()?;
-            writer.wait_merging_threads()?;
-        }
+        Self::populate(&Index::create_in_dir(stage.path(),schema)?,f,corpus,&authorized)?;
         let manifest=stage.manifest()?;
         if !authorized(){return Err("text access revoked".into())}
         let lease=stage.commit(&manifest)?;
@@ -112,12 +109,35 @@ impl<'a> Text<'a>{
         if !authorized(){return Err("text access revoked".into())}
         Ok(reader)
     }
+    fn populate(index:&Index,f:Fields,corpus:&Corpus,authorized:&impl Fn()->bool)->Result<()>{
+        index.tokenizers().register(TOKENIZER,SimpleTokenizer::default());
+        let mut writer=index.writer_with_num_threads::<TantivyDocument>(1,20_000_000)?;
+        for (id,d) in documents(corpus){
+            if !authorized(){return Err("text access revoked".into())}
+            let mut doc=TantivyDocument::default();
+            doc.add_text(f.identity,id);
+            doc.add_text(f.body,&d.text);
+            match d.span.kind{
+                Kind::Symbol=>doc.add_text(f.raw,&d.text),
+                Kind::Qualified=>doc.add_text(f.qualified,&d.text),
+                _=>{}
+            }
+            doc.add_text(f.terms,terms(&d.text).collect::<Vec<_>>().join(" "));
+            writer.add_document(doc)?;
+        }
+        writer.commit()?;
+        writer.wait_merging_threads()?;
+        Ok(())
+    }
     pub fn open(catalog:&Catalog,corpus:&'a Corpus,config:&TextConfig)->Result<Self>{
         let lease=catalog.lease(&key(corpus,config)?)?.ok_or("missing text generation")?;
         Self::checked(lease,corpus,config)
     }
     fn checked(lease:Lease,corpus:&'a Corpus,config:&TextConfig)->Result<Self>{
         let index=Index::open_in_dir(lease.path())?;
+        Self::verify(index,Some(lease),Cow::Borrowed(corpus.scope()),corpus,config)
+    }
+    fn verify(index:Index,lease:Option<Lease>,scope:Cow<'a,Scope>,corpus:&Corpus,config:&TextConfig)->Result<Self>{
         let (schema,f)=fields();
         if index.schema()!=schema{return Err("text schema mismatch".into());}
         index.tokenizers().register(TOKENIZER,SimpleTokenizer::default());
@@ -141,14 +161,14 @@ impl<'a> Text<'a>{
             }
         }
         if seen.len()!=docs.len(){return Err("missing text documents".into());}
-        Ok(Self{corpus,config:config.clone(),docs,fields:f,reader,_lease:lease})
+        Ok(Self{scope,config:config.clone(),docs,fields:f,reader,_lease:lease})
     }
     pub fn search(&self,job:&Job,text:&str)->Result<(Batch,Vec<Hit>)>{
         self.search_checked(job,text,||true)
     }
     pub fn search_checked(&self,job:&Job,text:&str,authorized:impl Fn()->bool)->Result<(Batch,Vec<Hit>)>{
         if !authorized(){return Err("text access revoked".into())}
-        if job.scope!=*self.corpus.scope() || job.source!=Source::Text(self.config.clone())||text.is_empty(){
+        if job.scope!=*self.scope || job.source!=Source::Text(self.config.clone())||text.is_empty(){
             return Err("wrong text job".into());
         }
         let terms:Vec<_>=terms(text).map(|s|Term::from_field_text(self.fields.terms,&s)).collect();
@@ -166,7 +186,7 @@ impl<'a> Text<'a>{
             let lo=d.span.lo+offset;
             let hi=lo+text.len();
             let chunks=d.chunks.iter().filter(|(_,start,end)|*start<hi&&lo<*end)
-                .map(|(id,_,_)|(*id).to_owned()).collect();
+                .map(|(id,_,_)|id.clone()).collect();
             hits.push(Hit{entity:d.span.entity.clone(),lo,hi,chunks,score});
             best.entry(d.span.entity.clone()).and_modify(|v|*v=v.max(f64::from(score))).or_insert(f64::from(score));
         }

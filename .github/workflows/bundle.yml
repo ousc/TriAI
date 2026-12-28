@@ -1,10 +1,14 @@
-name: Bundle checks
+name: Unsigned installers
 on:
   workflow_call:
     inputs:
       mode:
         type: string
         default: internal
+      target:
+        description: Native target triple or all for the complete unsigned inventory
+        type: string
+        default: all
       commit:
         type: string
         required: true
@@ -39,9 +43,15 @@ on:
     inputs:
       mode:
         type: choice
-        description: Rehearsal, Linux host and CLI only, or complete internal inventory
-        options: [rehearsal, linux-deb, linux-host, internal]
-        default: rehearsal
+        description: Internal installers, synthetic rehearsal, or Linux host diagnostics with tests
+        options: [internal, rehearsal, linux-deb, linux-host]
+        default: internal
+        required: true
+      target:
+        description: Target for internal installers only
+        type: choice
+        options: [all, x86_64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-msvc]
+        default: all
         required: true
       commit:
         description: Full commit ID of the selected ref
@@ -55,6 +65,8 @@ jobs:
   select:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.producers.outputs.matrix }}
     steps:
       - name: Bind the requested commit to the workflow ref
         env:
@@ -64,10 +76,31 @@ jobs:
           test "$REQUESTED" = "$GITHUB_SHA"
           case "$MODE" in
             rehearsal) ;;
-            internal|linux-deb|linux-host) test "$GITHUB_REF_PROTECTED" = true ;;
+            linux-host|linux-deb) test "$GITHUB_REF_PROTECTED" = true ;;
+            internal)
+              test "$GITHUB_REF_PROTECTED" = true
+              test "$GITHUB_REF_TYPE" = branch
+              case "$GITHUB_EVENT_NAME" in workflow_dispatch|schedule) ;; *) exit 1 ;; esac
+              ;;
             *) exit 1 ;;
           esac
+      - name: Select the requested native producers
+        if: inputs.mode == 'internal'
+        id: producers
+        env:
+          REQUESTED_TARGET: ${{ inputs.target }}
+        run: |
+          matrix=$(jq -cen --arg target "$REQUESTED_TARGET" '
+            [
+              {os:"ubuntu-24.04",target:"x86_64-unknown-linux-gnu"},
+              {os:"macos-15",target:"aarch64-apple-darwin"},
+              {os:"macos-15-intel",target:"x86_64-apple-darwin"},
+              {os:"windows-2022",target:"x86_64-pc-windows-msvc"}
+            ] | map(select($target == "all" or .target == $target))
+              | if length == 0 then error("Unknown native target") else {include:.} end')
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   checks:
+    if: inputs.mode == 'rehearsal' || inputs.mode == 'linux-host' || inputs.mode == 'linux-deb'
     needs: select
     uses: ./.github/workflows/checks.yml
   staging:
@@ -110,30 +143,21 @@ jobs:
           "$py" -B tools/release/test_verify_artifacts.py -v
           echo "$TARGET: synthetic staging only. No native installer created or installed." >> "$GITHUB_STEP_SUMMARY"
   linux-host:
-    if: inputs.mode != 'rehearsal'
+    if: inputs.mode == 'linux-deb' || inputs.mode == 'linux-host'
     needs: checks
     uses: ./.github/workflows/desktop-linux.yml
     with:
-      package: ${{ inputs.mode == 'linux-deb' || inputs.mode == 'linux-host' }}
+      package: true
       appimage: ${{ inputs.mode == 'linux-host' }}
   packages:
     if: inputs.mode == 'internal'
-    needs: checks
+    needs: select
     name: Unsigned internal installers / ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     defaults:
       run:
         shell: bash
@@ -141,6 +165,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       TRIAI_COMMIT: ${{ github.sha }}
       TRIAI_TAURI_CLI_VERSION: ${{ vars.TRIAI_TAURI_CLI_VERSION }}
+      TRIAI_RESOURCES_SHA256: ${{ fromJSON(vars.TRIAI_RESOURCES_SHA256 || '{}')[matrix.target] }}
       LBUG_BUILD_FROM_SOURCE: '1'
       CARGO_BUILD_JOBS: '2'
     steps:
@@ -160,7 +185,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
           echo "PYTHON=$py" >> "$GITHUB_ENV"
           "$py" -B tools/release/publish/host.py "$TARGET"
-          "$py" -B tools/release/internal_build.py preflight "$RUNNER_TEMP" --target "$TARGET"
+          "$py" -B tools/release/internal_build.py preflight "$RUNNER_TEMP" --target "$TARGET" --package-only
       - name: Install Linux production build dependencies
         if: runner.os == 'Linux'
         env:
@@ -172,10 +197,75 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential gcc-13 g++-13 cmake pkg-config dpkg-dev binutils \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
             libssl-dev libxdo-dev patchelf squashfs-tools curl ca-certificates
-          python3 -B tools/ci/linux_native.py --prepare
+          # Bind the production compiler and runtime without compiling and
+          # executing the separate C++ diagnostic program from native CI.
+          python3 -IB -c 'import os, sys; sys.path.insert(0, "tools/ci"); from linux_native import environment; environment(os.environ)'
+          for tool in "$CC" "$CXX"; do
+            test "$("$tool" -dumpmachine)" = x86_64-linux-gnu
+            test "$("$tool" -dumpversion)" = 13
+          done
+          test "$(realpath "$("$CXX" -print-file-name=libstdc++.so.6)")" = \
+            "$(realpath /usr/lib/x86_64-linux-gnu/libstdc++.so.6)"
           echo "CC=$CC" >> "$GITHUB_ENV"
           echo "CXX=$CXX" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER" >> "$GITHUB_ENV"
+      - name: Locate OpenSSL on macOS
+        if: runner.os == 'macOS'
+        run: |
+          clang --version
+          xcodebuild -version
+          test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
+          prefix=$(brew --prefix openssl@3)
+          root=$(python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import mac_static_ssl; print(mac_static_ssl(*sys.argv[1:]))' "$prefix" "$RUNNER_TEMP/triai-openssl")
+          test -f "$root/include/openssl/ssl.h"
+          echo "OPENSSL_DIR=$root" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$root" >> "$GITHUB_ENV"
+      - name: Install OpenSSL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install openssl:x64-windows-static-md --classic
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows-static-md'
+          if (!(Test-Path "$root/include/openssl/ssl.h")) { throw 'Missing OpenSSL headers' }
+          foreach ($name in 'libcrypto', 'libssl') {
+            if (!(Test-Path "$root/lib/$name.lib" -PathType Leaf)) { throw "Missing $name static archive" }
+            if (Test-Path "$root/bin/$name*.dll") { throw "Unexpected $name runtime" }
+          }
+          "OPENSSL_DIR=$root" >> $env:GITHUB_ENV
+          "OPENSSL_ROOT_DIR=$root" >> $env:GITHUB_ENV
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC x64 tools' }
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion') {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if (!$value) { throw "Missing MSVC variable $key" }
+            "$key=$value" >> $env:GITHUB_ENV
+          }
+          foreach ($tool in 'ninja.exe','cl.exe','link.exe','dumpbin.exe','rc.exe','mt.exe') {
+            $exe = Get-Command $tool -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($tool -in 'cl.exe','link.exe','dumpbin.exe') {
+              $expected = Join-Path $env:VCToolsInstallDir "bin/Hostx64/x64/$tool"
+              if ($exe.Source -ne (Get-Item $expected).FullName) { throw "Unexpected MSVC tool $tool" }
+            }
+            $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
+          }
+          "Physical memory bytes: $((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
+          "MSVC: $((Get-Item (Get-Command cl.exe).Source).VersionInfo.FileVersion)"
+          ninja --version
+      - name: Check approved native link inputs and isolate bundled Zstd
+        if: runner.os != 'Linux'
+        run: |
+          toolchain="$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
+          if [[ "$RUNNER_OS" == Windows ]]; then toolchain=$(cygpath -am "$toolchain"); fi
+          test -f "$toolchain"
+          echo "CMAKE_TOOLCHAIN_FILE=$toolchain" >> "$GITHUB_ENV"
+          export CMAKE_TOOLCHAIN_FILE="$toolchain"
+          cargo tree --locked --target "$TARGET" -p triai-daemon --features native,repository-sync,search-text \
+            -e features -i lbug > "$RUNNER_TEMP/native-tree.txt"
+          "$PYTHON" -B tools/release/internal_archives.py native-inputs "$TARGET" "$RUNNER_TEMP/native-tree.txt"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.13.0'
@@ -189,8 +279,6 @@ jobs:
           cargo info --registry crates-io "tauri-cli@$TRIAI_TAURI_CLI_VERSION"
           pnpm install --frozen-lockfile
       - name: Seal the pinned grammar sources and require reviewed distribution resources
-        env:
-          TRIAI_RESOURCES_SHA256: ${{ fromJSON(vars.TRIAI_RESOURCES_SHA256 || '{}')[matrix.target] }}
         run: |
           [[ "$TRIAI_RESOURCES_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "Missing resource approval for $TARGET"; exit 1; }
           for grammar in cangjie arkts; do
@@ -205,7 +293,7 @@ jobs:
           done
           approved="$GITHUB_WORKSPACE/tools/release/resources/approved/$TARGET"
           "$PYTHON" -B tools/release/resources/seal.py "$TARGET" "$RUNNER_TEMP/cangjie" "$RUNNER_TEMP/arkts" \
-            "$approved" "$RUNNER_TEMP/sealed"
+            "$approved" "$RUNNER_TEMP/sealed" --package-only
           "$PYTHON" -B tools/release/resources/generate.py "$TARGET" "$RUNNER_TEMP/sealed" \
             "$approved" "$RUNNER_TEMP/resources/$TARGET"
       - name: Prepare the approved Linux type-2 runtime for the complete application
@@ -235,35 +323,17 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" != Linux ]]; then
             cargo install --locked --version "=$TRIAI_TAURI_CLI_VERSION" --root "$RUNNER_TEMP/tauri" tauri-cli
-            export PATH="$RUNNER_TEMP/tauri/bin:$PATH"
+            cli="$RUNNER_TEMP/tauri/bin"
+            if [[ "$RUNNER_OS" == Windows ]]; then cli=$(cygpath -u "$cli"); fi
+            export PATH="$cli:$PATH"
           fi
-          "$PYTHON" -B tools/release/internal_build.py build "$RUNNER_TEMP" --target "$TARGET"
-      - name: Archive both complete Linux package inspections
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: linux-product-inspection-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/linux-deb.json
-            ${{ runner.temp }}/linux-appimage.json
-          retention-days: 3
-          if-no-files-found: error
-      - name: Archive the mounted macOS image inspection
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: macos-image-inspection-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
-          path: ${{ runner.temp }}/macos-image.json
-          retention-days: 3
-          if-no-files-found: error
-      - name: Archive Windows installer inspection
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: windows-installer-inspection-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
-          path: ${{ runner.temp }}/windows-installer.json
-          retention-days: 3
-          if-no-files-found: error
+          "$PYTHON" -B tools/release/internal_build.py build "$RUNNER_TEMP" --target "$TARGET" --package-only
+          if [[ "$RUNNER_OS" != Linux ]]; then
+            "$PYTHON" -B tools/release/internal_archives.py native-inputs "$TARGET" "$RUNNER_TEMP/native-tree.txt" \
+              --built "$RUNNER_TEMP/native/$TARGET/release"
+          fi
+      # Upload each native output immediately, without waiting for another
+      # platform. Only the all-target path can produce a combined inventory.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         id: primary
         with:
@@ -292,9 +362,20 @@ jobs:
           path: ${{ runner.temp }}/${{ matrix.target }}.json
           retention-days: 3
           if-no-files-found: error
+      - name: List installer downloads for manual acceptance
+        env:
+          PRIMARY: ${{ steps.primary.outputs.artifact-url }}
+          DEB: ${{ steps.deb.outputs.artifact-url }}
+        run: |
+          {
+            printf '### %s · unsigned internal build\n\n' "$TARGET"
+            printf '[Download installer](%s)\n\n' "$PRIMARY"
+            if [[ -n "$DEB" ]]; then printf '[Download Debian package](%s)\n\n' "$DEB"; fi
+            printf 'Installation and runtime acceptance pending.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
   records:
-    if: inputs.mode == 'internal'
-    needs: [linux-host, packages]
+    if: inputs.mode == 'internal' && inputs.target == 'all'
+    needs: packages
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -329,7 +410,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   inventory:
-    if: inputs.mode == 'internal'
+    if: inputs.mode == 'internal' && inputs.target == 'all'
     needs: records
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -375,7 +456,7 @@ jobs:
           )
           version=$(jq -er '.version' apps/desktop/src-tauri/tauri.conf.json)
           python3 -B tools/release/internal_archives.py plan "$RUNNER_TEMP/verified-input" \
-            "$GITHUB_SHA" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+            "$GITHUB_SHA" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --inventory-id "$INVENTORY_ID" >> "$GITHUB_OUTPUT"
       # One ID per private directory. Never flatten separate archives over one another.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -409,7 +490,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           version=$(jq -er '.version' apps/desktop/src-tauri/tauri.conf.json)
           python3 -B tools/release/internal_archives.py collect "$RUNNER_TEMP/verified-input" \
-            "$GITHUB_SHA" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            "$GITHUB_SHA" "$version" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --inventory-id "$INVENTORY_ID"
           cd "$RUNNER_TEMP/verified-input/internal"
           printf '%s  builds.json\n%s  inventory.json\n' "$BUILDS_SHA256" "$INVENTORY_SHA256" | sha256sum --check --strict
           {

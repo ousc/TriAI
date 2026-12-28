@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
 import {ArrowLeftRight,ChevronDown,GitCompare,RefreshCw} from 'lucide-react'
-import {ServiceError,type Release} from '../../api/contracts'
+import {ServiceError,type Release,type Service} from '../../api/contracts'
 import type {CallSource} from '../../api/callSource'
 import type {Management} from '../../api/repositoryManagement'
 import AIDiffReview,{DiffPages,type DiffLine} from '../../components/kokonutui/ai-diff-review'
@@ -12,6 +12,7 @@ import {CallExcerpt} from '../honey/CallExcerpt'
 import {usePageReturn} from '../reading'
 import {useWindow} from '../useWindow'
 import type {HistoryHost} from '../versions/ReleasePicker'
+import {Evidence,ReleaseMatrix} from './ReleaseMatrix'
 
 type ReadCompare=NonNullable<Management['compare']>
 const rules={
@@ -20,8 +21,19 @@ const rules={
 } as const
 type Rule=keyof typeof rules
 type Anchor={args:[string,string,string];honey_id:string}
-type Row={key:string;rule:Rule;line:DiffLine;before?:string;after?:string;use?:string;call?:Anchor}
+type Position={args:[string,string];honey_id:string}
+type Row={key:string;rule:Rule;line:DiffLine;before?:string;after?:string;use?:string;call?:Anchor;
+  anchors?:{before:Position;after:Position}}
 const decimal=(id:unknown):id is string=>typeof id==='string'&&/^(0|[1-9][0-9]*)$/.test(id)
+
+function position(value:unknown):Position{
+  if(!value||typeof value!=='object'||Object.keys(value).length!==2||
+     !('args' in value)||!('honey_id' in value)||!Array.isArray(value.args)||
+     value.args.length!==2||!value.args.every(decimal)||
+     typeof value.honey_id!=='string'||!/^[0-9a-f]{64}$/.test(value.honey_id))
+    throw new ServiceError('BAD_FRAME')
+  return {args:[value.args[0],value.args[1]],honey_id:value.honey_id}
+}
 
 function anchor(rule:Rule,value:unknown):Anchor{
   if((rule!=='R53'&&rule!=='R70'&&rule!=='R71')||!value||typeof value!=='object'||
@@ -49,23 +61,34 @@ const columns=['relation','before','after','use','conclusion'] as const
 function decode(raw:string):Row {
   let value:unknown
   try {value=JSON.parse(raw)} catch {throw new ServiceError('BAD_FRAME')}
-  if(!value||typeof value!=='object'||Object.keys(value).length!==('call' in value?3:2)||
+  if(!value||typeof value!=='object'||Object.keys(value).length!==('call' in value||'anchors' in value?3:2)||
     !('relation' in value)||!('arguments_after_change' in value)||
     typeof value.relation!=='string'||!Object.hasOwn(rules,value.relation)||
-    raw.split(':').length!==('call' in value?6:3)) throw new ServiceError('BAD_FRAME')
+    raw.split(':').length!==('call' in value?6:'anchors' in value?10:3)) throw new ServiceError('BAD_FRAME')
   const rule=value.relation as Rule
   const args=value.arguments_after_change
   const [text,arity]=rules[rule]
   if(!Array.isArray(args)||args.length!==arity||!args.every(decimal))
     throw new ServiceError('BAD_FRAME')
   const [a,b,c]=args
+  if('anchors' in value){
+    const pair=value.anchors
+    if(rule!=='R49'||c!=='1'||!pair||typeof pair!=='object'||Object.keys(pair).length!==2||
+       !('before' in pair)||!('after' in pair))throw new ServiceError('BAD_FRAME')
+    const before=position(pair.before),after=position(pair.after)
+    // Only the target package owns the change IDs. A baseline position
+    // can legitimately have a different ID from the archived old endpoint.
+    if(after.args[1]!==b)throw new ServiceError('BAD_FRAME')
+    return {rule,key:JSON.stringify([rule,...args]),before:a,after:b,anchors:{before,after},
+      line:{type:'context',text:'确认延续'}}
+  }
   const common={rule,key:JSON.stringify([rule,...args]),...('call' in value?{call:anchor(rule,value.call)}:{})}
   switch(rule){
     case 'R50':return {...common,before:a,after:b,line:{type:'review',text}}
     case 'R49':
       if(c!=='0'&&c!=='1')throw new ServiceError('BAD_FRAME')
       return {...common,before:a,after:b,line:c==='1'
-        ?{type:'context',text:'确认延续'}:{type:'rejected',text:'否决延续'}}
+        ?{type:'context',text:'确认延续 · 位置不可比较'}:{type:'rejected',text:'否决延续'}}
     case 'R53':
     case 'R70':return {...common,use:a,line:{type:'remove',text}}
     case 'R71':return {...common,before:a,after:b,use:c,line:{type:'change',text}}
@@ -132,10 +155,11 @@ function moveCell(event:KeyboardEvent<HTMLTableElement>){
 }
 
 type MatrixProps=Release & {
+  service:Service
   source?:CallSource
   other:string;read:ReadCompare;scope:string;initialFilter:string;rememberPair:(filter:string)=>void
 }
-function Differences({workspace,release,other,read,scope,initialFilter,rememberPair,source}:MatrixProps){
+function Differences({workspace,release,other,read,scope,initialFilter,rememberPair,source,service}:MatrixProps){
   const [attempt,retry]=useState(0)
   const [filter,setFilter]=useState(initialFilter)
   const table=useRef<HTMLTableElement>(null)
@@ -173,7 +197,8 @@ function Differences({workspace,release,other,read,scope,initialFilter,rememberP
     for(const event of events)window.addEventListener(event,leaving,true)
     return ()=>{for(const event of events)window.removeEventListener(event,leaving,true)}
   },[rows,filter,remember,rememberPair])
-  if(page.failure==='BAD_QUERY'||page.failure==='NO_RELEASE')return <Notice>无可用对照</Notice>
+  if(page.failure==='BAD_QUERY')return <Notice>不可比较 · 当前方向没有可用对照</Notice>
+  if(page.failure==='NO_RELEASE')return <Notice>不可比较 · 所选发布不可用</Notice>
   if(page.failure)return <Feedback code={page.failure} retry={()=>retry(n=>n+1)}/>
   const current=focus&&rows.some(row=>row.key===focus.key)?focus:{key:rows[0]?.key,column:0}
   const cell=(row:Row,column:number)=>({
@@ -195,8 +220,14 @@ function Differences({workspace,release,other,read,scope,initialFilter,rememberP
           <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{rows.map(row=><tr key={row.key} data-relation={row.rule}>
           <th scope="row" {...cell(row,0)}>{row.rule}</th>
-          <td {...cell(row,1)}>{row.before!==undefined?<DiffPages type="before" label="原对象" text={row.before}/>:'—'}</td>
-          <td {...cell(row,2)}>{row.after!==undefined?<DiffPages type="after" label="目标对象" text={row.after}/>:'—'}</td>
+          <td {...cell(row,1)}>{row.before!==undefined?<DiffPages type="before" label="原对象" text={row.before}/>:'—'}
+            {row.anchors&&<Evidence workspace={workspace} release={release} side="基线" service={service}
+              rule="R04" args={row.anchors.before.args} expectedHoney={row.anchors.before.honey_id}/>}
+          </td>
+          <td {...cell(row,2)}>{row.after!==undefined?<DiffPages type="after" label="目标对象" text={row.after}/>:'—'}
+            {row.anchors&&<Evidence workspace={workspace} release={other} side="目标" service={service}
+              rule="R04" args={row.anchors.after.args} expectedHoney={row.anchors.after.honey_id}/>}
+          </td>
           <td {...cell(row,3)}>{row.use!==undefined?<DiffPages type="context" label="使用点" text={row.use}/>:'—'}
             {row.call&&source&&<CallExcerpt inCell source={source} binding={{
               workspace,release:other,relation:'R18',rule_version:'triai/1',member:true,...row.call,
@@ -210,10 +241,10 @@ function Differences({workspace,release,other,read,scope,initialFilter,rememberP
   </>
 }
 
-function SelectPair({context,history,read,session,source}:{context:Release;history:HistoryHost;read:ReadCompare;session:number;source?:CallSource}){
+function SelectPair({context,history,read,session,source,service}:{context:Release;history:HistoryHost;read:ReadCompare;session:number;source?:CallSource;service:Service}){
   const {workspace,release}=context
-  const [other,choose]=useState('')
-  const [reverse,swap]=useState(false)
+  const [left,baseline]=useState(release)
+  const [right,destination]=useState('')
   const [initialFilter,restoreFilter]=useState('')
   const scope=JSON.stringify(['native-compare',session,workspace,release,location.hash])
   const [revision,refresh]=useState(0)
@@ -224,42 +255,43 @@ function SelectPair({context,history,read,session,source}:{context:Release;histo
     return {items:result.releases,next_cursor:result.next_cursor,coverage:'complete'}
   },id=>id)
   const remember=usePageReturn(scope,page,id=>{
-    const [selected,flipped,filter]=JSON.parse(id) as [string,boolean,string]
-    if(!page.rows.includes(selected))return false
-    choose(selected)
-    swap(flipped)
+    const [before,after,filter]=JSON.parse(id) as [string,string,string]
+    if(![before,after].every(id=>id===release||page.rows.includes(id)))return false
+    baseline(before)
+    destination(after)
     restoreFilter(filter)
     return true
   })
-  function restart(){choose('');swap(false);restoreFilter('');refresh(n=>n+1)}
+  function restart(){baseline(release);destination('');restoreFilter('');refresh(n=>n+1)}
   if(page.failure)return <Feedback code={page.failure} retry={restart}/>
-  const alternatives=page.rows.filter(id=>id!==release)
-  const selected=other!==''&&alternatives.includes(other)
-  const [left,right]=reverse?[other,release]:[release,other]
+  const releases=[release,...page.rows.filter(id=>id!==release)]
+  const selected=left!==right&&releases.includes(left)&&releases.includes(right)
+  function exchange(){restoreFilter('');baseline(right);destination(left)}
   return <>
     <div className="workspace-line">
-      <Field label="对比发布" value={other} disabled={!alternatives.length} onChange={event=>{restoreFilter('');choose(event.target.value)}}>
+      <Field label="基线发布" value={left} onChange={event=>{restoreFilter('');baseline(event.target.value)}}>
+        {releases.map(id=><option key={id} value={id}>{id}</option>)}
+      </Field>
+      <button disabled={!selected} onClick={exchange}><ArrowLeftRight aria-hidden="true"/>交换方向</button>
+      <Field label="目标发布" value={right} disabled={releases.length<2} onChange={event=>{restoreFilter('');destination(event.target.value)}}>
         <option value="">选择发布</option>
-        {alternatives.map(id=><option key={id} value={id}>{id}</option>)}
+        {releases.map(id=><option key={id} value={id}>{id}</option>)}
       </Field>
       {page.cursor&&<button disabled={page.busy} onClick={page.more}><ChevronDown aria-hidden="true"/>更多发布</button>}
       <button disabled={page.busy} onClick={restart}><RefreshCw aria-hidden="true"/>刷新历史</button>
     </div>
     {page.busy&&<Notice>读取发布历史…</Notice>}
-    {!page.busy&&!page.cursor&&!alternatives.length&&<Notice>没有其他已授权发布。</Notice>}
+    {!page.busy&&!page.cursor&&releases.length===1&&<Notice>没有其他已授权发布。</Notice>}
+    {left===right&&<Notice>请选择两个不同的发布</Notice>}
     {selected&&<>
-      <div className="workspace-line">
-        <AIDiffReview type="before" text={'基线 · '+left}/>
-        <button onClick={()=>{restoreFilter('');swap(value=>!value)}}><ArrowLeftRight aria-hidden="true"/>交换方向</button>
-        <AIDiffReview type="after" text={'目标 · '+right}/>
-      </div>
-      <Differences key={JSON.stringify([scope,left,right])} workspace={workspace} release={left} other={right} read={read} source={source}
-        scope={scope} initialFilter={initialFilter} rememberPair={filter=>remember(JSON.stringify([other,reverse,filter]))}/>
+      <ReleaseMatrix workspace={workspace} left={left} right={right} service={service}/>
+      <Differences key={JSON.stringify([scope,left,right])} workspace={workspace} release={left} other={right} read={read} source={source} service={service}
+        scope={scope} initialFilter={initialFilter} rememberPair={filter=>remember(JSON.stringify([left,right,filter]))}/>
     </>}
   </>
 }
 
-export function NativeCompare({context,management}:{context:Release;management:Management}){
+export function NativeCompare({context,management,service}:{context:Release;management:Management;service:Service}){
   const revoked=useRevoked(management.grant)
   const sourceRevoked=useRevoked(management.source?.grant)
   // Retire both cursor chains on grant replacement, even at the same release.
@@ -277,6 +309,6 @@ export function NativeCompare({context,management}:{context:Release;management:M
   return <section className="workspace-content" aria-label="双版本对照">
     <h2 className="workspace-line"><GitCompare aria-hidden="true"/>版本对照</h2>
     <SelectPair key={JSON.stringify([context.workspace,context.release,binding.epoch,location.hash])}
-      context={context} history={history} read={compare} session={sessionId(management)} source={source}/>
+      context={context} history={history} read={compare} session={sessionId(management)} source={source} service={service}/>
   </section>
 }

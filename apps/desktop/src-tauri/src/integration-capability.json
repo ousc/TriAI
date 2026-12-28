@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop-mcp-check",
+  "description": "Check the bundled MCP endpoint in the activated desktop reader.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-mcp-check"]
+}

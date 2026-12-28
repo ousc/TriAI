@@ -5998,6 +5998,7 @@ dependencies = [
  "tokio",
  "triai-core",
  "triai-search",
+ "url",
 ]
 
 [[package]]

@@ -227,7 +227,7 @@ impl Admin {
 
 pub mod build;
 pub mod resources;
-#[cfg(any(target_os="linux",target_os="macos"))]
+#[cfg(any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64")))]
 pub mod session;
 
 #[cfg(test)]

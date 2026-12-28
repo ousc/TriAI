@@ -1,0 +1,7 @@
+{
+  "identifier": "window-revoke-local",
+  "description": "Retire the current window grant.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-revoke"]
+}

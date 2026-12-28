@@ -1,5 +1,6 @@
 //! Retain the initial thread only until the checked, single-use resume.
 mod transfer;
+mod launcher;
 
 use super::{Attributes, HostPipes, ReaderJob, container, denied};
 use std::{
@@ -59,7 +60,7 @@ fn startup_environment() -> io::Result<Vec<u16>> {
     Ok(system.chain([0]).collect())
 }
 
-fn startup_error(stage: &str, error: &io::Error) {
+pub(super) fn startup_error(stage: &str, error: &io::Error) {
     if option_env!("TRIAI_READER_PROBE") == Some("1") {
         eprintln!("Windows reader: {stage}, win32={:?}", error.raw_os_error());
     }
@@ -88,6 +89,8 @@ fn system_directory() -> io::Result<Vec<u16>> {
 
 pub(super) struct Image {
     executable: Vec<u16>,
+    command: Vec<u16>,
+    environment: Vec<u16>,
     directory: Vec<u16>,
     identity: super::identity::Identity,
 }
@@ -100,52 +103,54 @@ impl Image {
         full.parent().ok_or_else(denied)?;
         Ok(Self {
             executable: full.as_os_str().encode_wide().chain([0]).collect(),
+            command: WORKER.encode_utf16().chain([0]).collect(),
+            environment: startup_environment().inspect_err(|e| startup_error("environment", e))?,
             directory: system_directory().inspect_err(|e| startup_error("system directory", e))?,
             identity,
         })
     }
 
+    pub(super) fn local_command(&mut self, nonce: [u8; 16]) {
+        self.command = format!("{WORKER} --local-reader {} {:032x}", std::process::id(),
+                               u128::from_le_bytes(nonce)).encode_utf16().chain([0]).collect();
+    }
+
     pub(super) fn create(
-        &self,
+        &mut self,
         attributes: &Attributes,
-        input: BorrowedHandle<'_>,
-        output: BorrowedHandle<'_>,
+        diagnostic: Option<(BorrowedHandle<'_>, BorrowedHandle<'_>)>,
     ) -> io::Result<Process> {
         let mut startup = STARTUPINFOEXW::default();
         startup.lpAttributeList = attributes.0;
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        startup.StartupInfo.hStdInput = input.as_raw_handle();
-        startup.StartupInfo.hStdOutput = output.as_raw_handle();
+        if let Some((input, output)) = diagnostic {
+            startup.StartupInfo.hStdInput = input.as_raw_handle();
+            startup.StartupInfo.hStdOutput = output.as_raw_handle();
+        }
         startup.StartupInfo.hStdError = null_mut();
         let mut info = PROCESS_INFORMATION::default();
-        let mut command: Vec<u16> = WORKER.encode_utf16().chain([0]).collect();
-        let environment = startup_environment().inspect_err(|e| startup_error("environment", e))?;
         let flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT
             | EXTENDED_STARTUPINFO_PRESENT;
         // SAFETY: explicit application and directory are terminated UTF-16.
         // The command is writable and the environment double-terminated.
-        // The extended attributes, job and only two permitted inherited handles
-        // all outlive this call. No fallback to unrestricted inheritance.
+        // Extended attributes, job and optional diagnostic handles outlive
+        // this call. Production sets bInheritHandles=FALSE and null stdio.
         if unsafe {
             CreateProcessW(
-                self.executable.as_ptr(), command.as_mut_ptr(), null(), null(), 1, flags,
-                environment.as_ptr().cast(), self.directory.as_ptr(), (&raw const startup).cast(),
+                self.executable.as_ptr(), self.command.as_mut_ptr(), null(), null(),
+                i32::from(diagnostic.is_some()), flags,
+                self.environment.as_ptr().cast(), self.directory.as_ptr(), (&raw const startup).cast(),
                 &mut info,
             )
         } == 0 {
-            let error = Error::last_os_error();
-            startup_error("CreateProcessW", &error);
-            return Err(error);
+            return Err(Error::last_os_error());
         }
         // SAFETY: successful CreateProcessW transfers one handle of each kind.
         // Guard both handles before any fallible checks.
         let handle = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
         let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
-        let process = Process { handle, thread: Some(thread), exited: false };
-        self.identity.verify_process(process.handle.as_handle())
-            .inspect_err(|e| startup_error("suspended image", e))?;
-        Ok(process)
+        Ok(Process { handle, thread: Some(thread), exited: false })
     }
 }
 
@@ -179,7 +184,9 @@ impl Drop for Process {
 
 #[must_use = "the reader must be cancelled and reaped"]
 pub(super) struct SuspendedReader {
+    local: bool,
     job: Option<ReaderJob>,
+    nonce: [u8; 16],
     process: Process,
     input: Option<OwnedHandle>,
     reply: File,
@@ -189,11 +196,15 @@ pub(super) struct SuspendedReader {
 
 impl SuspendedReader {
     pub(super) fn verified(job: ReaderJob, process: Process, pipes: HostPipes, image: Image,
-                           expected: &container::Container) -> io::Result<Self> {
+                           expected: &container::Container, local: bool) -> io::Result<Self> {
         let child = Self {
-            job: Some(job), process, input: Some(pipes.write_request),
+            local, job: Some(job), nonce: expected.nonce(), process, input: Some(pipes.write_request),
             reply: File::from(pipes.read_reply), image,
         };
+        // The process cannot resume until all checks succeed. Verify only
+        // after the parent has closed both inheritable copies.
+        child.image.identity.verify_process(child.process.handle.as_handle())
+            .inspect_err(|e| startup_error("suspended image", e))?;
         container::verify(child.process.handle.as_raw_handle(), Some(expected))
             .inspect_err(|e| startup_error("LPAC token", e))?;
         let job = child.job.as_ref().ok_or_else(denied)?;
@@ -216,6 +227,17 @@ impl SuspendedReader {
     }
 
     pub(super) fn ready(&mut self) -> io::Result<bool> {
+        if self.local {
+            // SAFETY: the original process handle is retained. A reader
+            // rejected during LPAC pipe setup cannot become ready later.
+            if unsafe { WaitForSingleObject(self.process.handle.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+                return Err(denied());
+            }
+            let input = self.input.as_ref().ok_or_else(denied)?;
+            if !super::local::connected(self.process.handle.as_handle(), input, &self.reply)? {
+                return Ok(false);
+            }
+        }
         let mut bytes = [0u8; crate::reader::READY.len()];
         match super::available(self.reply.as_raw_handle())?.cmp(&bytes.len()) {
             std::cmp::Ordering::Less => return Ok(false),
@@ -235,7 +257,7 @@ impl SuspendedReader {
     fn verify_running(&self) -> io::Result<()> {
         self.image.identity.verify_process(self.process.handle.as_handle())?;
         self.job.as_ref().ok_or_else(denied)?.verify_member(self.process.handle.as_handle())?;
-        container::verify(self.process.handle.as_raw_handle(), None)
+        container::recheck(self.process.handle.as_raw_handle(), self.nonce)
     }
 
     pub(super) fn cancel_and_wait(mut self) -> io::Result<()> {

@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{json,Value};
 use std::time::Instant;
 use triai_core::{
-    incremental::{Patch,Projection},
+    incremental::Patch,
     package::EvidenceVerifier,
     plan::Plan,
     session::{Grant,Target},
@@ -105,21 +105,16 @@ impl<'a,V:EvidenceVerifier+Send+Sync> Endpoint<'a,V>{
     fn init(&self,bytes:&[u8])->Result<String,Error>{
         let candidate=self.store.stage(self.grant,bytes,self.target.clone(),RULES).map_err(failure)?;
         if candidate.package.parent.is_some(){return Err(Error::StaleParent)}
-        self.store.publish(self.grant,candidate).map_err(failure)
+        self.store.publish_checked(self.grant,candidate,||{
+            if Instant::now()>=self.expires {return Err(catalog::Error::Expired)}
+            Ok(())
+        }).map_err(failure)
     }
 
     fn commit(&self,parent:&str,bytes:&[u8],patch:Patch)->Result<String,Error>{
         let lease=self.store.pin(self.grant,parent,RULES,self.expires).map_err(failure)?;
-        let old=self.store.read(self.grant,&lease).map_err(failure)?;
-        let (projection,_)=Projection::new(old.ids,old.rows).and_then(|p|p.apply(patch))
-            .map_err(|_|Error::InvalidBase)?;
-        let candidate=self.store.stage(self.grant,bytes,self.target.clone(),RULES).map_err(failure)?;
-        if candidate.package.parent.as_deref()!=Some(parent){return Err(Error::StaleParent)}
-        if projection.ids()!=candidate.package.ids || projection.rows()!=candidate.package.rows{
-            return Err(Error::ReplayMismatch)
-        }
-        lease.revision(self.grant).map_err(failure)?;
-        self.store.publish(self.grant,candidate).map_err(failure)
+        self.store.commit_incremental(self.grant,&lease,bytes,self.target.clone(),patch)
+            .map_err(failure)
     }
 
     fn restore(&self,plan:chain::Plan,steps:Vec<Step>)->Result<String,Error>{

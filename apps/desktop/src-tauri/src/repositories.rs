@@ -1,4 +1,4 @@
-//! A private management channel passed by the trusted desktop launcher.
+//! A private management channel bound to a launcher or an authenticated service.
 //! No repository name, URL or workspace option can create a management grant.
 use crate::{boundary, policy, service::Bridge};
 use serde_json::Value;
@@ -10,6 +10,8 @@ use triai_daemon::{
 
 mod directory;
 mod publication;
+#[cfg(installed_bootstrap)]
+mod portable;
 mod source;
 
 type Reply<T> = Result<T, &'static str>;
@@ -19,9 +21,11 @@ enum Operation {
     Task { id: String, op: String, input: LocalInput },
     Source(Request),
     Directory(Request),
+    Bindings(Request),
     Publication(Request),
 }
 
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn task_output(id: String, op: &str, reply: Result<LocalOutput, Error>) -> Result<Response, Error> {
     match reply {
         Ok(output) => {
@@ -38,11 +42,22 @@ fn task_output(id: String, op: &str, reply: Result<LocalOutput, Error>) -> Resul
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct Port {
+    bindings: bool,
     client: std::sync::Mutex<triai_daemon::repository_sync::port::Client>,
     shutdown: std::os::unix::net::UnixStream,
 }
 
+#[cfg(installed_bootstrap)]
+struct Portable {
+    binding: Binding,
+    client: portable::Client,
+}
+
 pub struct Repositories {
+    // A reader activated after first-run has no service root at app setup.
+    // Bind exactly once when that route is ready, including a negative result.
+    #[cfg(installed_bootstrap)]
+    portable: std::sync::OnceLock<Option<Portable>>,
     binding: Option<Binding>,
     retired: AtomicBool,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -105,7 +120,9 @@ impl Repositories {
                                 publications: client.publications_enabled(),
                             }),
                             retired: AtomicBool::new(false),
-                            port: Some(Port { client: std::sync::Mutex::new(client), shutdown }),
+                            #[cfg(installed_bootstrap)]
+                            portable: std::sync::OnceLock::from(None),
+                            port: Some(Port { bindings: client.bindings_enabled(), client: std::sync::Mutex::new(client), shutdown }),
                         };
                     }
                 }
@@ -114,14 +131,58 @@ impl Repositories {
         let _ = grant;
         Self {
             binding: None,
-            retired: AtomicBool::new(true),
+            #[cfg(installed_bootstrap)]
+            portable: std::sync::OnceLock::new(),
+            retired: AtomicBool::new(!cfg!(installed_bootstrap)
+                || std::env::var_os("TRIAI_REPOSITORY_SYNC_FD").is_some()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             port: None,
         }
     }
 
+    #[cfg(installed_bootstrap)]
+    pub(crate) fn bind(&self, reader: &Bridge, capability: impl FnOnce() -> bool) {
+        if self.binding.is_some() || self.retired.load(Ordering::Acquire) { return; }
+        let Some((root, workspace, generation)) = reader.management_root() else { return };
+        let bound = self.portable.get_or_init(|| {
+            let client = portable::Client::open(root, workspace)?;
+            if client.repository().trim().is_empty()
+                || !reader.management_ready(workspace, generation)
+                || !client.current() || !capability()
+            {
+                client.disconnect();
+                return None;
+            }
+            Some(Portable {
+                binding: Binding {
+                    workspace: workspace.into(), generation: generation.into(),
+                    repository: client.repository().to_owned(),
+                    source: false, directory: false, publications: false,
+                },
+                client,
+            })
+        });
+        // Revocation may race initialization, before the OnceLock was visible.
+        if let Some(portable) = bound {
+            if self.retired.load(Ordering::Acquire) || reader.grant() != Some((workspace, generation)) {
+                portable.client.disconnect();
+                self.retired.store(true, Ordering::Release);
+            }
+        }
+    }
+
     pub fn granted(&self, grant: Option<(&str, &str)>) -> Option<&str> {
-        if self.retired.load(Ordering::Acquire) { None } else { self.binding.as_ref()?.resolve(grant) }
+        if self.retired.load(Ordering::Acquire) { return None; }
+        #[cfg(installed_bootstrap)]
+        if let Some(Some(portable)) = self.portable.get() {
+            let repository = portable.binding.resolve(grant)?;
+            if !portable.client.current() {
+                self.disconnect();
+                return None;
+            }
+            return (!self.retired.load(Ordering::Acquire)).then_some(repository);
+        }
+        self.binding.as_ref()?.resolve(grant)
     }
 
     fn management_enabled(&self, grant: Option<(&str, &str)>) -> bool {
@@ -136,20 +197,59 @@ impl Repositories {
         self.management_enabled(grant) && self.binding.as_ref().is_some_and(|b| b.directory)
     }
 
+    pub fn bindings_enabled(&self, grant: Option<(&str, &str)>) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        return self.management_enabled(grant) && self.port.as_ref().is_some_and(|p|p.bindings);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        { let _ = grant; false }
+    }
+
     pub fn publications_enabled(&self, grant: Option<(&str, &str)>) -> bool {
         self.management_enabled(grant) && self.binding.as_ref().is_some_and(|b| b.publications)
     }
 
     pub fn disconnect(&self) {
         if self.retired.swap(true, Ordering::AcqRel) { return }
+        #[cfg(installed_bootstrap)]
+        if let Some(Some(portable)) = self.portable.get() {
+            portable.client.disconnect();
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(port) = &self.port {
             let _ = port.shutdown.shutdown(std::net::Shutdown::Both);
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn exchange(&self, reader: &Bridge, request: Operation) -> Reply<Response> {
+        #[cfg(installed_bootstrap)]
+        if let Some(Some(portable)) = self.portable.get() {
+            let repository = self.granted(reader.grant()).ok_or("FORBIDDEN")?;
+            let req = match request {
+                Operation::Sync(req) => req,
+                Operation::Task { id, op, input } => {
+                    let mut data = serde_json::to_value(input).map_err(|_| "BAD_FRAME")?;
+                    if data["op"] != op || !data["data"].is_object() { return Err("BAD_FRAME"); }
+                    let mut args = data["data"].take();
+                    args["repository"] = Value::from(repository);
+                    Request { id, op, args }
+                }
+                _ => return Err("FORBIDDEN"),
+            };
+            let grant = reader.grant();
+            self.granted(grant).ok_or("FORBIDDEN")?;
+            let response = portable.client.call(req);
+            if reader.grant() != grant || self.granted(grant).is_none() {
+                self.disconnect();
+                return Err("FORBIDDEN");
+            }
+            if matches!(response, Err(Error::Busy)) { return Err("BUSY"); }
+            return self.finish_exchange(response);
+        }
+        self.exchange_inherited(reader, request)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn exchange_inherited(&self, reader: &Bridge, request: Operation) -> Reply<Response> {
         let port = self.port.as_ref().ok_or("FORBIDDEN")?;
         let mut client = port.client.try_lock().map_err(|err| match err {
             std::sync::TryLockError::WouldBlock => "BUSY",
@@ -180,12 +280,24 @@ impl Repositories {
                 }
                 return self.finish_directory(directory::output(&req, client.directory(&req)));
             }
+            Operation::Bindings(req) => {
+                if !self.bindings_enabled(reader.grant()) || !client.bindings_enabled() {
+                    return Err("FORBIDDEN");
+                }
+                match client.bindings(&req) {
+                    Ok(result) => triai_daemon::repository_sync::bindings::validate_result(&req,&result)
+                        .map(|()| Response::Success{id:req.id,result}),
+                    Err(e @ (Error::StaleParent | Error::BadSource | Error::BadQuery | Error::Busy | Error::NoRelease))
+                        => Ok(Response::Failure{id:req.id,error:e}),
+                    Err(e) => Err(e),
+                }
+            }
             Operation::Publication(req) => {
                 if !self.publications_enabled(reader.grant()) || !client.publications_enabled() {
                     return Err("FORBIDDEN");
                 }
                 let reply = publication::output(&req, client.publication(&req));
-                if req.op == "review_queue" {
+                if matches!(req.op.as_str(), "review_queue" | "publication_search") {
                     // An unconfigured queue can deny this read on an otherwise
                     // live publication session. Never mask a host shutdown.
                     #[cfg(target_os = "linux")]
@@ -212,7 +324,7 @@ impl Repositories {
         }
     }
 
-    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    #[cfg(any(installed_bootstrap, test, target_os = "linux", target_os = "macos"))]
     fn finish_exchange(&self, response: Result<Response, Error>) -> Reply<Response> {
         // BAD_SOURCE is a reply about this witness. Preserve the grant for a retry.
         let response = response.map_err(|err| match err {
@@ -230,7 +342,7 @@ impl Repositories {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn exchange(&self, _: &Bridge, _: Operation) -> Reply<Response> { Err("FORBIDDEN") }
+    fn exchange_inherited(&self, _: &Bridge, _: Operation) -> Reply<Response> { Err("FORBIDDEN") }
 }
 
 impl Drop for Repositories {
@@ -303,6 +415,51 @@ fn parse_task(frame: &Value, workspace: &str, repository: &str) -> Reply<Operati
     Ok(Operation::Task { id: req.id, op: req.op, input })
 }
 
+// Mirror the private desktop port's event contract. Terminal-only outcome
+// records, unknown phases and arbitrary nested JSON must not reach the WebView.
+#[cfg(installed_bootstrap)]
+fn validate_task_reply(op: &str, args: &Value, result: &Value) -> Result<(), Error> {
+    use std::collections::BTreeSet;
+    let tagged = serde_json::json!({"op":op, "data":result});
+    let output: LocalOutput = serde_json::from_value(tagged.clone()).map_err(|_| Error::BadFrame)?;
+    if serde_json::to_value(&output).map_err(|_| Error::BadFrame)? != tagged {
+        return Err(Error::BadFrame);
+    }
+    match output {
+        LocalOutput::Jobs { job_ids } if job_ids.iter().all(|id| job_id(id))
+            && job_ids.iter().collect::<BTreeSet<_>>().len() == job_ids.len() => Ok(()),
+        LocalOutput::JobRetry { job_id: id } if job_id(&id) && args["job_id"] != id => Ok(()),
+        LocalOutput::JobCancel { .. } => Ok(()),
+        LocalOutput::JobEvents { sequence, events, gap } => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Event { sequence: String, revision: String, phase: String, reset: bool }
+            let after = args["after"].as_str().and_then(|v| v.parse::<u64>().ok()).ok_or(Error::BadFrame)?;
+            let last = sequence.parse::<u64>().map_err(|_| Error::BadFrame)?;
+            if !decimal(&sequence) || last < after || (gap && (last == after || events.len() != 1))
+                || (!gap && last - after != events.len() as u64) { return Err(Error::BadFrame); }
+            let mut phases = BTreeSet::new();
+            let mut revision = None;
+            for (offset, raw) in events.iter().enumerate() {
+                if !raw.trim_start().starts_with('{') { return Err(Error::BadFrame); }
+                let event: Event = serde_json::from_str(raw).map_err(|_| Error::BadFrame)?;
+                let expected = if gap { last } else { after + offset as u64 + 1 };
+                let current = event.revision.parse::<u64>().map_err(|_| Error::BadFrame)?;
+                if event.reset != gap || event.sequence != expected.to_string()
+                    || !decimal(&event.revision)
+                    || revision.replace(current).is_some_and(|prior| prior != current)
+                    || !matches!(event.phase.as_str(), "queued" | "capturing" | "analyzing"
+                        | "merging" | "committing" | "indexing" | "completed" | "failed" | "cancelled")
+                    || (expected != last && matches!(event.phase.as_str(), "completed" | "failed" | "cancelled"))
+                    || !phases.insert(event.phase)
+                { return Err(Error::BadFrame); }
+            }
+            Ok(())
+        }
+        _ => Err(Error::BadFrame),
+    }
+}
+
 async fn dispatch(
     webview: tauri::Webview,
     bridge: tauri::State<'_, Arc<Bridge>>,
@@ -316,6 +473,7 @@ async fn dispatch(
     let check = match &frame {
         Operation::Source(_) => Repositories::source_enabled,
         Operation::Directory(_) => Repositories::directory_enabled,
+        Operation::Bindings(_) => Repositories::bindings_enabled,
         Operation::Publication(_) => Repositories::publications_enabled,
         Operation::Sync(_) | Operation::Task { .. } => Repositories::management_enabled,
     };
@@ -368,6 +526,26 @@ pub async fn triai_repository_directory(
     request: tauri::ipc::Request<'_>,
 ) -> Reply<Value> {
     dispatch(webview, bridge, repositories, request, directory::parse).await
+}
+
+#[tauri::command]
+pub async fn triai_repository_bindings(
+    webview: tauri::Webview,
+    bridge: tauri::State<'_, Arc<Bridge>>,
+    repositories: tauri::State<'_, Arc<Repositories>>,
+    request: tauri::ipc::Request<'_>,
+) -> Reply<Value> {
+    dispatch(webview, bridge, repositories, request, |v,w,r| {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let req:Request=serde_json::from_value(v.clone()).map_err(|_|"BAD_FRAME")?;
+            triai_daemon::repository_sync::bindings::validate(&req,w,r)
+                .map_err(|e| if e==Error::Forbidden {"FORBIDDEN"} else {"BAD_FRAME"})?;
+            Ok(Operation::Bindings(req))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        { let _=(v,w,r); Err("FORBIDDEN") }
+    }).await
 }
 
 #[tauri::command]

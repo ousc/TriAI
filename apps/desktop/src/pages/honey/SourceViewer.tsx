@@ -4,6 +4,7 @@ import { Notice } from '../../ui/Controls'
 import { same } from '../pinned'
 import { useRevoked } from './grant'
 import { HoneyPulse } from './HoneyPulse'
+import { ChevronDown } from 'lucide-react'
 
 const kinds = {code:'源码',document:'文档',runtime:'运行记录'}
 export type Anchor = {
@@ -25,6 +26,12 @@ const decimal = (s:string)=>{
   return BigInt(s)
 }
 type Bytes = {offset:bigint; size:bigint; bytes:Uint8Array}
+// The private R04/R18 bridges return the exact authorized interval only.
+// Count its UTF-8 bytes without normalizing CRLF or stripping a leading BOM.
+export function ByteRange({offset,text}:{offset:string;text:string}){
+  const end=decimal(offset)+BigInt(new TextEncoder().encode(text).length)
+  return <small>字节 [{offset}, {end.toString()})</small>
+}
 function decode(request:Request, result:Slice, previous?:Bytes) {
   const {anchor,honey_id}=request
   if (!same(request,result) || honey_id!==result.honey_id || anchor.object!==result.object ||
@@ -96,7 +103,8 @@ function Window({context,honey_id,anchor,archive}:Props) {
     <pre role="region" tabIndex={0} aria-label={kinds[anchor.kind]+'原文 · '+anchor.location}>
       {value.before}<mark style={{textDecoration:'underline'}}>{value.match}</mark>{value.after}
     </pre>
-    {value.more && <button onClick={()=>expand({archive,grant,index:contextPages+1,previous:value.window})}>展开上下文</button>}
+    {value.more && <button onClick={()=>expand({archive,grant,index:contextPages+1,previous:value.window})}>
+      <ChevronDown aria-hidden/>展开上下文</button>}
   </div>
 }
 export function SourceViewer(props:Props) {

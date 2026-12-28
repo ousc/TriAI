@@ -40,6 +40,8 @@ struct Inventory {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    producer: String,
+    version: String,
     run: Nat,
     revision: Nat,
     groups: Vec<Group>,
@@ -77,22 +79,36 @@ pub fn project(
     let groups = indexed(input.groups)?;
     let expected = if let Some(proof) = proof {
         let m: Manifest = certificate(source, proof, authorize)?;
-        if m.run != input.run || m.revision != input.revision {
+        if m.producer != source.header().producer
+            || m.version != source.header().version
+            || m.run != input.run
+            || m.revision != input.revision
+        {
             return Err(Error::Invalid("stale parent inventory"));
         }
         indexed(m.groups)?
     } else {
         Groups::new()
     };
-    let same_run = |id: &Nat| events.key(id).is_some_and(|k| k.run == input.run);
+    // A deployment may contain several service builds. Check the deployment
+    // of each endpoint, not equality of the endpoints' binary versions.
+    let in_scope = |id: &Nat| {
+        events.key(id).is_some_and(|k| k.run == input.run)
+            && events.sources(id).first().is_some_and(|event| {
+                event.header().deployment == source.header().deployment
+            })
+    };
     let mut runtime = BTreeSet::new();
     let mut certificates = Vec::new();
     for (key, entries) in &groups {
         let (child, group) = key;
-        if !same_run(child) {
-            return Err(Error::Invalid("unknown child in run"));
+        if !in_scope(child) {
+            return Err(Error::Invalid("child outside parent inventory"));
         }
         for p in entries {
+            if events.key(&p.parent).is_some() && !in_scope(&p.parent) {
+                return Err(Error::Invalid("parent outside parent inventory"));
+            }
             runtime.insert((
                 "parentInput".into(),
                 vec![
@@ -107,14 +123,14 @@ pub fn project(
             && expected.get(key) == Some(entries)
             && entries
                 .iter()
-                .all(|p| same_run(&p.parent) && &p.parent != child)
+                .all(|p| in_scope(&p.parent) && &p.parent != child)
         {
             certificates.push(("closedGroup".into(), vec![child.clone(), group.clone()]));
         }
     }
     for link in input.correlations {
-        if !same_run(&link.parent) || !same_run(&link.child) {
-            return Err(Error::Invalid("correlation outside run"));
+        if !in_scope(&link.parent) || !in_scope(&link.child) {
+            return Err(Error::Invalid("correlation outside parent inventory"));
         }
         runtime.insert((
             "correlation".into(),
@@ -158,7 +174,7 @@ mod tests {
         let proof = report(
             "auditor",
             json!("coverage"),
-            json!({"run":0,"revision":1,"groups":groups}),
+            json!({"producer":"fixture","version":"1","run":0,"revision":1,"groups":groups}),
         );
         let inventory = json!({"run":0,"revision":1,"groups":groups,"correlations":[
             {"parent":0,"child":1,"role":0},{"parent":3,"child":1,"role":1},{"parent":1,"child":2,"role":1}

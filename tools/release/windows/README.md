@@ -47,6 +47,8 @@ python -B tools/release/windows/offline.py apps/desktop/src-tauri/staged/interna
 
 构建方在所有附带程序就位后执行本步骤，用输出的 `staged/offline/merge.json` 作为完整宿主的 Tauri 合并配置。该文件同时关闭内置 WebView2 获取逻辑并注册 [NSIS 安装前钩子](https://v2.tauri.app/reference/config/#installerhooks)，两项须一起使用。保持暂存目录只读且内容不变。输入缺失或不匹配时保留命令标准错误，停止构建。
 
+生成器将两份运行库安装程序各自的核准 SHA-256 写入 `installed.nsh`。需要执行某一份安装程序时，钩子先以只读方式打开临时文件，拒绝重解析点，分块核对摘要，并持有禁止写入和删除共享的句柄直到该程序退出。日志中的 `Verified` 行记录文件名和摘要。验收时逐项比对运行库清单与日志，再核对退出码和安装后的注册信息。临时文件缺失、摘要不符或启动失败都会停止安装。
+
 运行库清单中 `VC_redist.x64.exe` 的 `version` 填写经核准的四段产品版本 `14.x.y.z`。安装器先检查 [VC++ x64 注册信息](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)。本机版本达到随包版本时跳过安装，否则运行离线安装程序，成功后再次核对。返回 3010 时需重启后重新安装，其他非零返回值或复核失败会停止安装。WebView2 按 [Microsoft 脱机安装说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)单独检查。日志位于 `%LOCALAPPDATA%\triAI\offline-install.log`。
 
 ## 内部封装
@@ -76,7 +78,19 @@ python -B tools/release/windows/offline.py apps/desktop/src-tauri/staged/interna
 
 准备步骤按两份清单生成带 UTF-8 BOM 的 `installed.nsh`。宿主编译后，打包程序核对摘要并将长度传给 NSIS。安装后钩子核对宿主、五个附带程序、两份清单、每个应用资源及随附许可、两份运行库所需许可的实际文件长度。检查失败时，安装器记录相对路径并返回非零状态，安装目录可能已写入部分文件。日志使用 [UTF-16LE](https://nsis.sourceforge.io/Docs/Chapter4.html#filewriteutf16le)，在非中文系统上也能记录中文文件名。长度检查无法发现等长替换，安装验收仍须复核摘要。
 
-`internal_build.py` 的原生服务与隔离读取器预检目前仅支持 Linux。Windows 构建会在封装前停止。待 Windows 原生联验接通后，需在断网、无预装 WebView2 的 Windows x64 主机验证中文路径安装、宿主启动和命名管道连接，并比对实际安装的宿主、附带程序和资源摘要。按[安装验收](../install/README.md)保留实际记录。
+### 封装前的命名管道联验
+
+在受保护的 Windows x64 构建环境中，`TRIAI_WINDOWS_PROBE_ROOT` 指向构建树以外、单独核准的一次性本地目录，`TRIAI_WINDOWS_PROBE_SHA256` 来自独立审批，固定该目录下 `probe.json` 的原始字节。目录下的 `store` 需按后台私有权限要求预建，含 `catalog.lbug`、`objects`、不带换行的 `workspace` 和 `policy.json`。仅允许一个核准发布，策略包含 `workspace`、`replay: false` 以及将该发布标识映射到知识包摘要的 `approved`。不得提供 `initial.json` 或使用日常工作库。
+
+`probe.json` 的字段限定为以下各项。
+
+- `schema` 为 `triai-windows-service-probe/1`，`target` 为 `x86_64-pc-windows-msvc`，`commit` 和 `version` 与构建一致，`disposable` 为布尔值 `true`。
+- `workspace` 和 `release` 标识核准的工作区与发布。`catalog_sha256`、`policy_sha256` 和 `package_sha256` 分别固定启动前数据库、策略文件与获准知识包。
+- `r01` 是库内已核实的一条 R01 关系，按参数顺序给出三个十进制字符串。
+
+`internal_build.py` 先检查后台和读取器配对及受限启动，再由正式 CLI 经命名管道核对默认与显式版本、R01 查询和蜜摘要，检查拒绝回放、越工作区及未核准发布。探针结束会终止本次启动的后台，须丢弃临时库。全部通过才生成 `windows-service.json` 并核对待安装程序摘要。当前 Windows 读取器仍拒绝生产查询，构建会在封装前停止。
+
+安装后还需在断网、无预装 WebView2 的 Windows x64 主机验证中文路径安装、宿主启动和命名管道连接，并比对实际安装的宿主、附带程序和资源摘要。按[安装验收](../install/README.md)保留实际记录。
 
 ## 安装后复核
 
@@ -102,7 +116,9 @@ if ($LASTEXITCODE -ne 0) { throw '安装复核失败' }
 
 `files` 应列出 `triai-desktop.exe`、五个附带程序、`staged/resources.json`、`staged/offline/resources.json`、所有应用资源及许可和运行库许可。若安装器生成 `uninstall.exe`，也要独立核准其摘要并按实际大小写列出。清单上限为 4 MiB、8192 个文件。多余文件或目录、路径重定向、硬链接和摘要不一致均会中止复核。
 
-工具依次运行安装目录中后台程序的 `--verify-reader-pair` 和 `--verify-reader-startup`，核对安装配对和受限读取器的启动、握手、空输入拒绝退出。任一步失败返回非零状态。全部通过后标准输出才会写出一条 JSON 记录，供验收留档。记录中的 `isolation_checked`、`native_service`、`release_authorized` 保持为 false。文件和网络隔离、真实查询及桌面首启仍需独立验收。
+工具锁定核准清单、安装器与安装目录中的文件，依次运行后台程序的 `--verify-reader-pair`、`--verify-reader-startup` 和 `--verify-dedicated-reader-startup`。前两项检查安装配对、受限读取器的启动、握手和空输入拒绝退出。第三项检查专用读取器启动，唯一附加参数取自外部核准清单的 `files["triai-daemon.exe"]`。缺少核准摘要或任一步失败都会中止复核。
+
+各项检查前后均复核文件身份与摘要。全部通过后标准输出才会写出一条 JSON 记录，供验收留档。签名交接复核要求 `dedicated_reader_started` 为 true，缺少该项的旧记录须重新验收。`isolation_checked`、`native_service`、`release_authorized` 保持为 false。文件和网络隔离、真实查询及桌面首启仍需独立验收。
 
 ## Skill 与 MCP 模板
 

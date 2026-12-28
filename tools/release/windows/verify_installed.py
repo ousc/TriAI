@@ -13,12 +13,15 @@ import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from resources import require, verify_agent_assets, verify_resources
+from resources import integration_index, require, verify_agent_assets, verify_resources
 from stage_bundle import _stage_snapshot, binary
 from verify_artifacts import check_commit, digest, snapshot, unique_object
 from windows.offline import RUNTIMES, SIDECARS, TARGET, _literal
+from windows.imports import installed_dependencies
 
 PROGRAMS = {"triai-desktop.exe", *(name + ".exe" for name in SIDECARS)}
+SYNTAX = "staged/assets/grammar/triai-syntax.exe"
+NATIVE = PROGRAMS | {SYNTAX}
 MANIFESTS = {"staged/resources.json", "staged/offline/resources.json"}
 MAX_DOCUMENT = 4 * 1024 * 1024
 
@@ -46,7 +49,7 @@ def inventory(path, expected):
         and checksum(record["installer_sha256"]), "invalid installation identity")
     check_commit(record["commit"])
     files = record["files"]
-    require(isinstance(files, dict) and len(files) <= 8192 and PROGRAMS | MANIFESTS <= files.keys(),
+    require(isinstance(files, dict) and len(files) <= 8192 and NATIVE | MANIFESTS <= files.keys(),
             "incomplete installed program or resource set")
     spellings = {}
     for name, pin in files.items():
@@ -59,11 +62,11 @@ def inventory(path, expected):
             prefix = "/".join(parts[:i])
             key = unicodedata.normalize("NFC", prefix).casefold()
             require(spellings.setdefault(key, prefix) == prefix, "ambiguous installation path")
-    require(len({files[name] for name in PROGRAMS}) == len(PROGRAMS), "reused executable")
+    require(len({files[name] for name in NATIVE}) == len(NATIVE), "reused executable")
     return record
 
 
-def check_assets(root, files):
+def check_assets(root, files, version):
     app = document(root / "staged/resources.json", files["staged/resources.json"])
     runtime = document(root / "staged/offline/resources.json", files["staged/offline/resources.json"])
     require(isinstance(app, list) and app and isinstance(runtime, list) and len(runtime) == 2
@@ -87,8 +90,15 @@ def check_assets(root, files):
     # NSIS may create its uninstaller. It must also be individually approved.
     require(all(name in expected or name.casefold() == "uninstall.exe" for name in files),
             "unrecognized installed file")
-    verify_resources(root / "staged/assets", app)
-    verify_agent_assets(root / "staged/assets", app)
+    assets = root / "staged/assets"
+    verify_resources(assets, app)
+    verify_agent_assets(assets, app)
+    index = integration_index(assets, app)
+    require(index["target"] == TARGET and index["version"] == version,
+            "component inventory target or version mismatch")
+    require(any(row["kind"] == "grammar" and "staged/assets/" + row["path"] == SYNTAX
+                and row["sha256"] == files[SYNTAX] for row in app),
+            "unapproved installed grammar executable")
 
 
 class Windows:
@@ -169,13 +179,19 @@ def verify(root, installer, manifest, expected):
                     and _stage_snapshot(root, names) == before, "changed or unapproved installed files")
 
         unchanged()
-        for name in PROGRAMS:
+        check_assets(root, files, record["version"])
+        for name in sorted(NATIVE):
             binary(root / name, TARGET)
-        check_assets(root, files)
+            installed_dependencies(root / name, Path(win.environment["PATH"]))
         daemon = root / "triai-daemon.exe"
-        for flag in ("--verify-reader-pair", "--verify-reader-startup"):
+        # The third probe must use the pinned external inventory, never a
+        # digest calculated from the executable under inspection.
+        approved_daemon = files["triai-daemon.exe"]
+        require(checksum(approved_daemon), "missing approved daemon digest")
+        for args in (("--verify-reader-pair",), ("--verify-reader-startup",),
+                     ("--verify-dedicated-reader-startup", approved_daemon)):
             unchanged()
-            subprocess.run([str(daemon), flag], executable=str(daemon), cwd=root,
+            subprocess.run([str(daemon), *args], executable=str(daemon), cwd=root,
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, close_fds=True,
                            timeout=30, check=True, env=win.environment)
         unchanged()
@@ -184,6 +200,7 @@ def verify(root, installer, manifest, expected):
                 installer_sha256=record["installer_sha256"], file_count=len(names),
                 daemon_sha256=files["triai-daemon.exe"], reader_sha256=files["triai-reader.exe"],
                 pair_verified=True, reader_started=True, empty_input_refused=True,
+                dedicated_reader_started=True,
                 isolation_checked=False, native_service=False, release_authorized=False)
 
 

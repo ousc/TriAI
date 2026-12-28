@@ -24,3 +24,20 @@
   .lookup form { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .lookup form label:first-child { grid-column:1/-1 }
 }
+.lookup-switch { display:flex; flex-wrap:wrap; gap:var(--space-sm); margin-block:var(--space-md) }
+.lookup-switch button[aria-pressed="true"] { color:var(--gold); border-color:var(--gold) }
+.lookup-group h2 { display:flex; align-items:center; gap:var(--space-sm) }
+.lookup-group h2 svg { width:1em; height:1em; color:var(--gold) }
+.lookup-fragment {
+  flex:1 1 100%; min-width:0; background:var(--night); border-inline-start:2px solid var(--gold);
+  padding:var(--space-md); border-radius:var(--radius);
+}
+.lookup-native h2 button { margin-left:0 }
+.lookup-native mark { background:var(--gold); color:var(--night) }
+.lookup-native pre { unicode-bidi:plaintext; max-height:16rem; overflow:auto }
+.lookup-native .lookup-fragment pre { max-height:none }
+.lookup-fragment pre { font-family:var(--mono); overflow-wrap:anywhere; line-height:1.65 }
+.lookup form .field { display:block; width:100%; min-width:0; min-height:44px }
+@media (min-width:851px) {
+  .lookup form.lookup-inline { grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) auto }
+}

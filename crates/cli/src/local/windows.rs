@@ -5,7 +5,7 @@ use crate::client::Client;
 use std::{
     io::ErrorKind,
     os::windows::io::AsRawHandle,
-    path::{Component, PathBuf, Prefix},
+    path::{Component, Path, PathBuf, Prefix},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,11 +21,39 @@ const LIMIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(25);
 const DENIED: ClientError = ClientError::Tool(Error::Forbidden);
 
-fn store() -> Result<PathBuf, ClientError> {
-    let path = std::env::var_os("TRIAI_STORE")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or(ClientError::Offline)?;
+/// Match the desktop's app_data_dir. Ask Windows for the current user's
+/// registered path without creating or visiting a redirected network folder.
+pub(super) fn roaming_data() -> Reply<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath},
+    };
+    let mut raw = null_mut();
+    // SAFETY: a null token selects the caller. Windows owns the allocation
+    // until it returns, then the caller must free it even on failure.
+    let status = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_RoamingAppData, KF_FLAG_DONT_VERIFY as u32,
+                             null_mut(), &mut raw)
+    };
+    if raw.is_null() { return Err(ClientError::Offline); }
+    let path = if status == 0 {
+        // SAFETY: S_OK supplies a terminated wide string. Copy before freeing.
+        unsafe {
+            let mut len = 0;
+            while *raw.add(len) != 0 { len += 1; }
+            Ok(PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(raw, len))))
+        }
+    } else {
+        Err(ClientError::Offline)
+    };
+    // SAFETY: raw came from SHGetKnownFolderPath and has not been freed.
+    unsafe { CoTaskMemFree(raw.cast()); }
+    path
+}
+
+fn local_drive(path: &Path) -> Reply<()> {
+    if !path.is_absolute() { return Err(ClientError::Offline); }
     // Reject remote, device and mapped network paths before canonicalization.
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return Err(DENIED);
@@ -39,7 +67,7 @@ fn store() -> Result<PathBuf, ClientError> {
     if unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
         return Err(DENIED);
     }
-    Ok(path)
+    Ok(())
 }
 
 type Reply<T> = Result<T, ClientError>;
@@ -52,7 +80,13 @@ pub struct Connection {
 }
 
 pub fn connect() -> Reply<Connection> {
-    let root = store()?;
+    let root = std::env::var_os("TRIAI_STORE").ok_or(ClientError::Offline)?;
+    connect_path(Path::new(&root))
+}
+
+pub(super) fn connect_path(root: &Path) -> Reply<Connection> {
+    local_drive(root)?;
+    let root = root.to_owned();
     let (ready, hello) = mpsc::channel();
     let (requests, jobs) = mpsc::channel::<Job>();
     let stopped = Arc::new(AtomicBool::new(false));

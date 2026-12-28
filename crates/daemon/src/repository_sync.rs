@@ -87,7 +87,7 @@ pub trait Backend {
     }
 }
 
-pub(crate) fn identity(value:&str)->bool{
+pub fn identity(value:&str)->bool{
     (1..=128).contains(&value.len()) && !matches!(value,"."|"..") &&
     value.chars().all(|c|c.is_alphanumeric()||matches!(c,'_'|'-'|'.'))
 }
@@ -111,7 +111,7 @@ impl Selection{
     }
 }
 impl Status{
-    pub(crate) fn check(&self,workspace:&str,repository:&str)->Result<u64,Error>{
+    pub fn check(&self,workspace:&str,repository:&str)->Result<u64,Error>{
         if self.workspace!=workspace||self.repository!=repository{return Err(Error::Forbidden)}
         let times=[self.last_success.as_ref(),self.next_sync.as_ref()];
         if !valid_interval(self.interval_seconds)||times.into_iter().flatten().any(|t|decimal(t).is_none()){
@@ -250,13 +250,23 @@ pub mod backend;
 #[cfg(feature="repository-sync")]
 pub mod driver;
 pub mod port;
-#[cfg(all(feature="repository-sync",target_os="linux"))]
+#[cfg(any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64")))]
+pub mod bindings;
+#[cfg(all(feature="repository-sync",any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64"))))]
 pub mod registry;
-#[cfg(all(feature="repository-sync",target_os="linux"))]
+#[cfg(all(feature="repository-sync",any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64"))))]
 pub mod host;
-#[cfg(all(feature="repository-sync",target_os="linux"))]
+#[cfg(all(feature="repository-sync",any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64"))))]
 pub mod fleet;
 #[cfg(all(feature="repository-sync",feature="native"))]
 pub mod publisher;
 #[cfg(all(feature="repository-sync",feature="native"))]
 pub mod pipeline;
+
+
+#[cfg(all(feature="repository-sync",feature="native",any(
+    all(target_os="linux",target_arch="x86_64"),
+    all(target_os="macos",any(target_arch="aarch64",target_arch="x86_64")),
+    all(windows,target_arch="x86_64")
+)))]
+pub(crate) mod installed;

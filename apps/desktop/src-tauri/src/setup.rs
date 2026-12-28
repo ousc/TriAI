@@ -21,6 +21,8 @@ use windows_root::Root;
 
 #[cfg(installed_bootstrap)]
 pub(crate) use bootstrap::install_roots;
+#[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+pub(crate) use bootstrap::grant::approved_source;
 
 type Reply<T> = Result<T, &'static str>;
 
@@ -37,7 +39,7 @@ pub struct Startup {
 }
 
 #[cfg(installed_bootstrap)]
-fn installed_host() -> bool {
+pub(crate) fn installed_host() -> bool {
     // A Windows installation never accepts a host override. Even a partial
     // set of pins must fail closed rather than enabling an unpinned picker.
     (cfg!(windows) || std::env::var_os("TRIAI_INITIAL_HOST").is_none())
@@ -56,9 +58,6 @@ pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> Startup {
         return match bootstrap::installed_build_available() {
             Err(_) => Startup { issue: Some("installation"), ..Startup::default() },
             Ok(true) => Startup { build: true, ..Startup::default() },
-            #[cfg(any(target_os = "macos", windows))]
-            Ok(false) => Startup { published_only: true, ..Startup::default() },
-            #[cfg(target_os = "linux")]
             Ok(false) => {
                 let open = can_open();
                 Startup { open, issue: (!open).then_some("selection"), ..Startup::default() }
@@ -70,8 +69,16 @@ pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> Startup {
 }
 
 pub fn api_binding_enabled() -> bool {
-    cfg!(all(installed_bootstrap, target_os = "linux"))
-        && std::env::var_os("TRIAI_INITIAL_HOST").is_none()
+    cfg!(installed_bootstrap) && std::env::var_os("TRIAI_INITIAL_HOST").is_none()
+}
+
+#[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+pub(crate) fn archive_allowed(request:&Value,response:Option<(&Value,u64)>)->bool {
+    bootstrap::archive_allowed(request,response)
+}
+
+pub fn archive_enabled() -> bool {
+    bootstrap::archive_enabled()
 }
 
 pub fn call_enabled() -> bool {
@@ -83,8 +90,7 @@ pub fn source_enabled() -> bool {
 }
 
 pub fn open_enabled(dir: &Path) -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        && record::load(dir).is_ok_and(|profile| profile.as_ref().is_some_and(bootstrap::open_enabled))
+    record::load(dir).is_ok_and(|profile| profile.as_ref().is_some_and(bootstrap::open_enabled))
 }
 
 #[cfg(all(installed_bootstrap, windows))]
@@ -362,8 +368,8 @@ impl Pending {
                 // The selection lock did not span the store checks. Compare
                 // the full private record again before returning its summary.
                 if record::load(dir)? != loaded { return Err("STALE"); }
-                drop(self.current()?);
-                return summary(profile);
+                // Retain the verified private profile below for reopen's
+                // before/after checks. Never restore picker handles.
             }
             #[cfg(not(all(installed_bootstrap, any(target_os = "macos", windows))))]
             return Err("FORBIDDEN");
@@ -649,7 +655,15 @@ pub async fn triai_setup_saved(
 ) -> Reply<Value> {
     authorize(&webview, &bridge)?;
     no_args(request.body())?;
-    profile_action(&webview, &bridge, &session, Pending::saved).await
+    profile_action(&webview, &bridge, &session, |pending, dir| {
+        // Another window may have completed publication since setup began.
+        // A draft can still be read before the first successful publication.
+        #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+        if installed_host() && !bootstrap::installed_build_available()? {
+            pending.session.require_publication();
+        }
+        pending.saved(dir)
+    }).await
 }
 
 // Until promotion succeeds the command owns the new connection. A dropped

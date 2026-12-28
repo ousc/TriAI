@@ -61,7 +61,7 @@ unsafe fn sid_string(sid:PSID)->io::Result<String>{
     }
 }
 
-fn user(process:HANDLE)->io::Result<String>{
+pub(crate) fn user(process:HANDLE)->io::Result<String>{
     let mut handle=null_mut();
     // SAFETY: process is a live process handle and the output starts empty.
     if unsafe{OpenProcessToken(process,TOKEN_QUERY,&mut handle)}==0{return Err(Error::last_os_error())}

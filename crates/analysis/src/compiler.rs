@@ -18,6 +18,7 @@ pub struct Invocation {
     pub source_digest: [u8; 32],
     pub module_roots: Vec<String>,
     pub options: Vec<String>,
+    /// Optional identity of a pinned external input, never a local install path.
     pub sdk: Option<String>,
     /// Logical name to immutable version for each declaration input.
     pub declarations: BTreeMap<String, String>,
@@ -115,7 +116,6 @@ pub(crate) fn ingest(
             .declarations
             .iter()
             .any(|(k, v)| k.trim().is_empty() || v.trim().is_empty() || k.contains('\0') || v.contains('\0'))
-        || (language == Language::ArkTs && call.sdk.is_none())
     {
         return Err(Error::InvalidManifest);
     }

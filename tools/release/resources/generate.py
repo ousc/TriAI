@@ -13,6 +13,7 @@ from stage_grammar import stage
 from resources import verify_agent_assets, verify_resources
 from cached_notices import check_texts, collect
 from npm_archives import check_inclusion
+from frontend_scope import verify_marker
 from upstream import verify as verify_upstream
 from tauri_archive import collect_cli
 
@@ -64,6 +65,9 @@ def generate(target, sealed, review, destination):
     require("lbug" in dependencies.decode("utf-8").lower(), "missing native dependency notice")
     check_texts(archived["native"], dependencies)
     check_inclusion(review, dependencies)
+    delivery = verify_marker(review, dependencies)
+    if delivery is not None:
+        inputs["desktop_delivery_sha256"] = delivery
     project = regular(ROOT, "LICENSE").read_bytes()
     component = regular(COMPONENTS, "LICENSE").read_bytes()
     require(hashlib.sha256(project).hexdigest() == inputs["project_license"]

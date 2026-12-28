@@ -7,6 +7,7 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 #[cfg(test)]
@@ -18,6 +19,50 @@ pub enum EvalError {
     InvalidBase,
     InvalidRule,
     Budget,
+}
+
+/// A request may stop independently of the evaluator's work limit.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RequestError {
+    Cancelled,
+    Evaluation(EvalError),
+}
+
+struct Cancellation<'a> {
+    requested: &'a AtomicBool,
+    observed: Cell<bool>,
+}
+
+/// Own the evaluator for one request. The inner evaluator is private so that
+/// cancellation cannot be mistaken for a legacy budget error by the caller.
+pub struct CancellableEvaluator<'a>(Evaluator<'a>);
+
+impl CancellableEvaluator<'_> {
+    fn finish<T>(&self, result: Result<T, EvalError>) -> Result<T, RequestError> {
+        if self.0.cancelled() {
+            Err(RequestError::Cancelled)
+        } else {
+            result.map_err(RequestError::Evaluation)
+        }
+    }
+
+    pub fn member(&self, name: &str, args: &[Nat]) -> Result<bool, RequestError> {
+        self.finish(self.0.member(name, args))
+    }
+
+    pub fn snapshot_horn(&self, snapshot: &Nat) -> Result<crate::horn::Horn<&Nat>, RequestError> {
+        self.finish(self.0.snapshot_horn(snapshot))
+    }
+
+    /// Use one budget for grounding, saturation and the exported witness.
+    pub fn certificate<'s>(
+        &'s self,
+        snapshot: &Nat,
+        claim: &'s Nat,
+    ) -> Result<Option<Vec<crate::horn::Step<&'s Nat>>>, RequestError> {
+        let horn = self.snapshot_horn(snapshot)?;
+        self.finish(horn.try_certificate(&claim, || self.0.tick()))
+    }
 }
 
 pub struct Evaluator<'a> {
@@ -32,11 +77,13 @@ pub struct Evaluator<'a> {
     exhaustive: bool,
     memo: RefCell<BTreeMap<Row, bool>>,
     remaining: Cell<usize>,
+    cancellation: Option<Cancellation<'a>>,
     adjacency: Adjacency<Nat>,
     lost_bindings: RefCell<BTreeMap<Nat, BTreeSet<Nat>>>,
     // Each evaluator owns one immutable base, so the target is sufficient
     // as the cache key. A different release always starts with empty solutions.
     pub(crate) types: RefCell<BTreeMap<Nat, crate::typed::TypeSolution<Nat>>>,
+    pub(crate) flows: crate::special::FlowCache<'a>,
 }
 
 fn term(t: &Term, frame: &[Nat]) -> Nat {
@@ -76,12 +123,41 @@ impl<'a> Evaluator<'a> {
             exhaustive: false,
             memo: RefCell::default(),
             remaining: Cell::new(budget),
+            cancellation: None,
             adjacency: Adjacency::new(),
             lost_bindings: RefCell::default(),
             types: RefCell::default(),
+            flows: crate::special::FlowCache::default(),
         })
     }
+    pub fn with_cancellation(mut self, requested: &'a AtomicBool) -> CancellableEvaluator<'a> {
+        self.cancellation = Some(Cancellation {
+            requested,
+            observed: Cell::new(false),
+        });
+        CancellableEvaluator(self)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancellation.as_ref().is_some_and(|flag| {
+            if flag.requested.load(Ordering::Acquire) {
+                flag.observed.set(true);
+            }
+            flag.observed.get()
+        })
+    }
+
+    pub(crate) fn check_running(&self) -> Result<(), EvalError> {
+        if self.cancelled() {
+            // Unwind the existing fallible evaluator. Only CancellableEvaluator
+            // can install this flag, and finish translates the latched stop.
+            return Err(EvalError::Budget);
+        }
+        Ok(())
+    }
+
     pub(crate) fn tick(&self) -> Result<(), EvalError> {
+        self.check_running()?;
         self.remaining.set(
             self.remaining
                 .get()
@@ -127,6 +203,7 @@ impl<'a> Evaluator<'a> {
             return Err(EvalError::InvalidRule);
         }
         let result = self.eval(&rule.body, &mut args.to_vec())?;
+        self.check_running()?;
         self.memo.borrow_mut().insert(key, result);
         Ok(result)
     }

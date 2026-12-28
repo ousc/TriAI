@@ -1,4 +1,4 @@
-import {useId,useLayoutEffect,useMemo,useRef,useState,type ComponentProps,type ReactNode} from 'react'
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ComponentProps,type ReactNode} from 'react'
 import { ServiceError, type Context, type Inputs, type Outputs, type Service } from '../api/contracts'
 import type { PageLoader } from '../api/requests'
 import type { CallSource } from '../api/callSource'
@@ -7,25 +7,36 @@ import { symbolLocation } from '../api/publication'
 import { usePinned } from './pinned'
 import { positionHoney } from '../api/positionHoney'
 import { useSlotSource } from '../api/slotSource'
-import { positionSource } from '../api/positionSource'
+import { PositionExcerpt } from './honey/PositionExcerpt'
 import { nativeBridge } from '../api/native'
 import { navigate, type Route } from '../navigation/routes'
 import { Notice } from '../ui/Controls'
 import { BrandScene } from '../ui/brand'
 import { ResultAnnouncement } from '../ui/accessibility/Reading'
 import { Feedback } from '../ui/feedback/Feedback'
-import { HoneyPage, type HoneyHost } from './honey/HoneyPage'
-import { useReadingFilter, usePageReturn, useReturnFocus } from './reading'
+import { HoneyPage } from './honey/HoneyPage'
+import { knowledge } from './honey/knowledge'
+import { useReadingFilter, usePageReturn, useReturnFocus, usePinTarget } from './reading'
+import { NativeSymbols } from './knowledge/NativeSymbols'
+import { SourceSymbols } from './knowledge/SourceSymbols'
+import { PublishedImpact } from './impact/PublishedImpact'
+import { SearchWorkspace } from './search/SearchWorkspace'
+import type { SearchRead } from './search/nativeSearch'
 import {composing} from '../navigation/keyboard'
 import { useWindow } from './useWindow'
+import { CallBranchRow, type Ancestor, type DirectCall } from './calls/CallBranchRow'
+import { DispatchInspector } from './calls/CallInspector'
 import { pageOrder } from './index'
 import { PublishedRelations } from './PublishedRelations'
+import { RuntimeTimeline } from './calls/RuntimeTimeline'
+import { CaptureWindows } from './calls/CoverageDetail'
+import { tracePage, type TraceRow } from '../api/traceTimeline'
 import { ReadingPreferences } from './settings/SettingsPage'
 import { ClientTemplates } from './integrations/IntegrationsPage'
 import { ReleaseTitle } from './overview/Overview'
 import AICitations from '../components/kokonutui/ai-citations'
 import Loader from '../components/kokonutui/loader'
-import {Activity, ArrowDown, ArrowUp, ChevronDown, ChevronUp, Droplet, FileCode2, FileSearch, GitBranch, MoveRight, RefreshCw, Search, X} from 'lucide-react'
+import {Activity, ArrowDown, ArrowUp, ChevronDown, ChevronUp, Droplet, FileSearch, GitBranch, MoveRight, RefreshCw, Search, X} from 'lucide-react'
 import './ServiceReader.css'
 
 // Only projections available on the read protocol. Never infer repositories,
@@ -34,6 +45,7 @@ export const readPages = pageOrder
 const modes={exact:'精确',text:'词法',vector:'语义',hybrid:'混合'}
 type Mode=Inputs['search']['mode']
 type Props={service:Service; context:Context; route:Route;source?:CallSource
+  search?:SearchRead;repositories?:readonly string[]
   symbol?:Management['symbol'];symbolGrant?:AbortSignal}
 type Action=(name:'calls'|'references'|'trace'|'honey')=>ComponentProps<'button'>
 
@@ -76,8 +88,9 @@ function syntaxLabel(label:string):SyntaxHit|undefined{
   }
 }
 const entityNumber=(value:string)=>/^(0|[1-9][0-9]{0,127})$/.test(value)
-function SymbolDetail({workspace,release,entity,read,grant}:{
+function SymbolDetail({workspace,release,entity,read,grant,target}:{
   workspace:string;release:string;entity:string;read:NonNullable<Management['symbol']>;grant:AbortSignal
+  target:string
 }){
   const [retired,retire]=useState<AbortSignal>()
   useLayoutEffect(()=>{
@@ -104,8 +117,20 @@ function SymbolDetail({workspace,release,entity,read,grant}:{
     <div role="status" aria-atomic="true">
       <p><bdi>{syntaxLabel(data.label)?.label??data.label}</bdi></p>
       <p className="reader-honey-id">文件 {data.file} · 字节 {data.start}–{data.end}</p>
+      {data.bindings?.filter(b=>b.target===target).map(binding=><div key={binding.scope}>
+        <p>{binding.kind==='declaration'?'声明':'引用'} · 模块 {binding.module} · 作用域 {binding.scope}</p>
+        {binding.signature&&<code className="reader-honey-id">{binding.signature}</code>}
+      </div>)}
     </div>
   </div>
+}
+
+function ReferencePosition(props:ComponentProps<typeof SymbolDetail>){
+  const [open,setOpen]=useState(false)
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>引用位置 · {props.entity}</summary>
+    {open&&<SymbolDetail {...props}/>}
+  </details>
 }
 
 function SearchHit({id,row,mode,service,context,action}:{
@@ -190,105 +215,6 @@ function PositionHoney({service,context,entity,action,hit}:{
   </>
 }
 
-function PositionExcerpt({context,hit,subject,description}:{
-  context:Context;hit:SyntaxHit;subject:PositionResult;description:string
-}){
-  const {workspace,release}=context
-  const read=useMemo(()=>positionSource({workspace,release}),[workspace,release])
-  const [state,show]=useState<'busy'|'failed'|'revoked'|'denied'|{text:string}>()
-  const request=useRef<AbortController|null>(null)
-  const trigger=useRef<HTMLButtonElement>(null)
-  const panel=useId()
-  function cancel(){
-    const pending=request.current
-    request.current=null
-    pending?.abort()
-  }
-  useLayoutEffect(()=>{
-    const bridge=nativeBridge()
-    if(!read)return
-    const retire=()=>{cancel();show('revoked')}
-    if(!bridge){retire();return}
-    const generation=bridge.generation
-    let active=true
-    function reset(){
-      if(!active)return
-      if(bridge!==nativeBridge()||generation!==bridge?.generation||workspace!==bridge?.workspace){retire();return}
-      cancel()
-      // A private pipe interruption invalidates bytes, never a denial.
-      show(previous=>previous==='revoked'||previous==='denied'?previous:undefined)
-    }
-    const stops:(()=>void)[]=[]
-    function dispose(){
-      active=false
-      cancel()
-      window.removeEventListener('pagehide',retire)
-      for(const stop of stops){
-        try{stop()}catch{/* The window may already have retired its reader. */}
-      }
-    }
-    try{
-      const stop=bridge.subscribe(event=>{
-        if(active&&(event!=='connected'||bridge!==nativeBridge()||generation!==bridge.generation))retire()
-      })
-      if(typeof stop!=='function'){retire();return dispose}
-      stops.push(stop)
-      if(bridge.subscribePositionReset!==undefined){
-        const unsubscribe=bridge.subscribePositionReset(reset)
-        if(typeof unsubscribe!=='function'){retire();return dispose}
-        stops.push(unsubscribe)
-      }
-    }catch{retire();return dispose}
-    window.addEventListener('pagehide',retire)
-    return dispose
-  },[read,workspace])
-  if(!read||state==='revoked')return null
-  if(state==='denied')return <Notice tone="error">原文不可用</Notice>
-  function close(){
-    cancel()
-    show(undefined)
-    trigger.current?.focus()
-  }
-  async function load(){
-    if(!read||request.current)return
-    const controller=new AbortController()
-    request.current=controller
-    show('busy')
-    try{
-      const {text,offset}=await read(subject,controller.signal)
-      if(controller!==request.current)return
-      // The syntax range is half-open in UTF-8 bytes, not UTF-16 code units.
-      if(offset!==hit.start||new TextEncoder().encode(text).length!==hit.length)
-        throw new ServiceError('BAD_SOURCE')
-      show({text})
-    }catch(error){
-      if(controller!==request.current)return
-      show(error instanceof ServiceError&&error.code==='FORBIDDEN'?'denied':'failed')
-    }finally{
-      if(controller===request.current)request.current=null
-    }
-  }
-  const expanded=state!==undefined
-  return <>
-    <button type="button" ref={trigger} aria-describedby={description} aria-expanded={expanded}
-      aria-controls={expanded?panel:undefined} onClick={()=>expanded?close():void load()}>
-      {expanded?<ChevronUp aria-hidden/>:<FileCode2 aria-hidden/>}{expanded?'收起原文':'查看原文'}
-    </button>
-    {expanded&&(typeof state==='object'?
-      <div className="reader-excerpt" id={panel} role="region" tabIndex={0} aria-label={'位置原文 · '+subject.entity}>
-        <code>{state.text}</code>
-      </div>:
-      <div id={panel} className="reader-excerpt-actions">
-        {state==='busy'?<>
-          <Loader className="reader-loader" title="正在读取原文…" size="sm"/>
-          <button type="button" onClick={close}><X aria-hidden/>取消读取</button>
-        </>:<>
-          <Notice tone="error">原文不可用</Notice>
-          <button type="button" onClick={()=>{trigger.current?.focus();void load()}}><RefreshCw aria-hidden/>重试</button>
-        </>}
-      </div>)}
-  </>
-}
 function citation({workspace,release}:Context, action:Action, honey_id:string, title:string) {
   return <AICitations {...action('honey')} source={{workspace,release,honey_id,title}}
     onOpen={source=>navigate({page:'honey',context:{workspace:source.workspace,release:source.release},
@@ -308,15 +234,29 @@ function ReaderScene({page,empty=false,children}:{
   </div>
 }
 type ResultProps<T>={
+  supplement?:(rows:readonly T[])=>ReactNode
   scene?:ScenePage
   label:string;query:string[];load:PageLoader<T>;identify:(row:T)=>string
-  children:(row:T,action:Action,description:string)=>ReactNode
+  expanded?:ReadonlyMap<string,string>
+  children:(row:T,action:Action,description:string,requestId:string)=>ReactNode
 }
 function Results<T>(props:ResultProps<T>){
   return <ResultWindow key={JSON.stringify(props.query)} {...props}/>
 }
-function ResultWindow<T>({label,query,load,identify,children,scene}:ResultProps<T>) {
+function ResultWindow<T>({label,query,load,identify,children,scene,expanded,supplement}:ResultProps<T>) {
   const page=useWindow(query,load,identify)
+  // A returning deep link may need its ancestors from later pages.
+  // Re-read only up to the previous expansion, without retaining cursors.
+  useEffect(()=>{
+    if(!expanded?.size||page.busy||page.failure||!page.cursor)return
+    const seen=new Set(page.rows.map(identify))
+    for(const [edge,limit] of expanded){
+      if(!seen.has(edge)&&BigInt(page.requestId)<BigInt(limit)){
+        void page.more()
+        break
+      }
+    }
+  },[page,expanded,identify])
   const prefix=useId()
   const actions=useRef(new Map<string,HTMLButtonElement>())
   const [selected,select]=useState<string>()
@@ -345,8 +285,9 @@ function ResultWindow<T>({label,query,load,identify,children,scene}:ResultProps<
           },
         }
       }
-      return <li className="workspace-line" key={row}>{children(item,action,description)}</li>
+      return <li className="workspace-line" key={row}>{children(item,action,description,page.requestId)}</li>
     })}</ul>}
+    {supplement?.(page.rows)}
     {page.partial && !page.failure && (page.unknown ? <Notice>覆盖范围未知</Notice> : <Feedback code="PARTIAL"/>)}
     {page.busy ? <div className="workspace-line reader-progress">
       <Notice>正在读取…</Notice>
@@ -358,21 +299,64 @@ function ResultWindow<T>({label,query,load,identify,children,scene}:ResultProps<
   </>
 }
 const cursorArgs=(cursor?:string)=>cursor===undefined?{}:{cursor}
+const callKey=(row:DirectCall)=>JSON.stringify([row.caller,row.callee,row.site,row.honey_id])
+type BranchProps=Pick<Props,'service'|'context'|'symbol'|'symbolGrant'>&{
+  target:string;direction:Inputs['calls']['direction'];ancestors:Ancestor[];path:string[]
+}
+function CallBranch({service,context,target,direction,ancestors,path,symbol:readSymbol,symbolGrant}:BranchProps):ReactNode{
+  const pinTarget=usePinTarget()
+  const {workspace,release}=context
+  const scope={workspace,release}
+  const symbol=ancestors[ancestors.length-1].symbol
+  const incoming=direction==='incoming'
+  const label=incoming?'上游调用':'下游调用'
+  const query=[workspace,release,'calls',target,path[0],direction,...path.slice(1)]
+  const [expanded,update]=useReadingFilter('read.branches.'+JSON.stringify(query),new Map<string,string>())
+  return <Results<DirectCall> scene={path.length===1?'calls':undefined}
+    label={path.length===1?label:label+' · '+symbol} query={query} identify={callKey} expanded={expanded}
+    load={async(cursor,signal)=>{
+      const result=await service.call('calls',{...scope,target,symbol,direction,scope:'direct',...cursorArgs(cursor)},signal)
+      if(result.workspace!==workspace||result.release!==release||
+        result.items.some(edge=>(incoming?edge.callee:edge.caller)!==symbol))throw new ServiceError('BAD_FRAME')
+      return result
+    }}>
+    {(row,action,id,requestId)=>{
+      const edge=callKey(row)
+      const next=incoming?row.caller:row.callee
+      return <CallBranchRow row={row} description={id} ancestors={ancestors} next={next}
+        expanded={expanded.has(edge)} toggle={()=>update(previous=>{
+          const copy=new Map(previous)
+          if(!copy.delete(edge))copy.set(edge,requestId)
+          return copy
+        })}
+        trace={action('trace')} follow={()=>{
+          pinTarget('calls',next,target)
+          navigate({page:'calls',context:scope,selection:next})
+        }}
+        honey={<>
+          {citation(context,action,row.honey_id,row.caller+' → '+row.callee+(row.site?' · 调用点 '+row.site:''))}
+          <DispatchInspector context={scope} service={service} row={row} target={target} description={id}
+            symbol={readSymbol} grant={symbolGrant}/>
+        </>}>
+        {anchor=><CallBranch service={service} context={context} direction={direction} target={target}
+          symbol={readSymbol} symbolGrant={symbolGrant}
+          path={[...path,edge]} ancestors={[...ancestors,{symbol:next,anchor}]}/>}
+      </CallBranchRow>
+    }}
+  </Results>
+}
 export function ServiceReader(props:Props) {
   // Moving to a different symbol on the same page does not remount App.
   const {page,selection}=props.route
   const symbol=page==='calls'||page==='knowledge'?selection:undefined
   return <PinnedReader key={JSON.stringify([page,symbol])} {...props}/>
 }
-function PinnedReader({service,context,route,source:repositorySource,symbol,symbolGrant}:Props) {
-  const {workspace,release,targets,changes,rule_version}=context
+function PinnedReader({service,context,route,source:repositorySource,symbol,symbolGrant,search,repositories}:Props) {
+  const {workspace,release,targets,rule_version}=context
   const slotSource=useSlotSource(context)
   const source=repositorySource??slotSource
-  const honeyHost=useMemo<HoneyHost>(()=>({summaryOnly:true,source,async explain(request,signal){
-    const {result,rule_version:version}=await service.call('explain',request,signal)
-    if(result.view!=='summary'||version!==rule_version) throw new ServiceError('BAD_FRAME')
-    return {workspace,release,...result,rule_version:version,scope:'发布 '+release,support:[],against:[],tables:[],premises:[]}
-  }}),[service,source,workspace,release,rule_version])
+  const honeyHost=useMemo(()=>({...knowledge(service,{workspace,release},rule_version,source),reading:context}),
+    [service,source,workspace,release,rule_version,context])
   const scope={workspace,release}
   const {page,selection}=route
   const key=[workspace,release,page]
@@ -385,6 +369,8 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
   const [target,choose]=useReadingFilter('read.target.'+(page==='calls'||page==='knowledge'?page+'.'+selection:'default'),lastTarget)
   const [direction,setDirection]=useReadingFilter('read.direction.'+(page==='calls'?selection:'default'),lastDirection)
   const focus=useReturnFocus('read.'+page)
+  const pinTarget=usePinTarget()
+  const rootAnchor=useId()
   if (page==='settings') return <div className="aux">
     <ReadingPreferences/>
     <h2>连接</h2>
@@ -392,7 +378,8 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
   </div>
   if (page==='integrations') {
     const bridge=nativeBridge()
-    return <ClientTemplates desktopWorkspace={bridge?.desktopStore && bridge.workspace===workspace ? workspace : undefined}/>
+    const desktop=bridge?.desktopStore && bridge.workspace===workspace ? bridge : undefined
+    return <ClientTemplates desktopWorkspace={desktop?.workspace} release={release} bridge={desktop}/>
   }
   if (page==='tasks'||page==='repositories'||page==='review'||page==='compare')
     return <PublishedRelations key={JSON.stringify([page,selection])} page={page} service={service} context={context} selection={selection}/>
@@ -407,7 +394,7 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
     <p>构建目标 · {targets.join('、')||'未登记'}</p>
     <p>快照 · {context.snapshots.join('、')||'未登记'}</p>
   </div>
-  if (page==='search') return <>
+  if (page==='search') return <SearchWorkspace context={scope} read={search} repositories={repositories} grant={symbolGrant}>
     <form role="search" aria-label="代码检索" className="workspace-line reader-fields reader-search" onSubmit={e=>{e.preventDefault();setText(input.trim());setChosen(mode)}}>
       <label>检索内容<input type="search" className="field" value={input} onChange={e=>setInput(e.target.value)}/></label>
       <label>检索方式<select className="field" value={mode} onChange={e=>setMode(e.target.value as Mode)}>
@@ -421,25 +408,36 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
         identify={row=>JSON.stringify([row.entity,row.kind])}>
         {(row,action,id)=><SearchHit id={id} row={row} mode={chosen} service={service} context={context} action={action}/>}
       </Results></>}
-  </>
+  </SearchWorkspace>
   if (page==='knowledge'||page==='calls') {
+    const ready=targets.includes(target)
+    const selectTarget=<label>构建目标<select className="field" value={target}
+      onChange={e=>{choose(e.target.value);setLastTarget(e.target.value)}}>
+      <option value="">{targets.length?'未选择':'未登记'}</option>
+      {targets.map(id=><option key={id}>{id}</option>)}</select></label>
     if (!selection) return <>
       <ReaderScene page={page}>
         <button className="primary" onClick={()=>navigate({page:'search',context:scope})}><Search aria-hidden/>搜索实体</button>
       </ReaderScene>
+      <SourceSymbols service={service} context={scope} target={target}/>
+      {page==='knowledge'&&<>
+        <div className="workspace-line reader-fields">{selectTarget}</div>
+        {ready&&<NativeSymbols service={service} context={scope} target={target}
+          symbol={symbol} grant={symbolGrant}/>}
+      </>}
       {page==='calls' && <Trace service={service} context={context}/>}
     </>
-    const ready=targets.includes(target)
     return <>
-      <h2>实体 {selection} · 发布 {release}</h2>
+      <h2 id={rootAnchor} tabIndex={-1}>实体 {selection} · 发布 {release}</h2>
       {page==='knowledge'&&symbol&&symbolGrant&&!symbolGrant.aborted&&entityNumber(selection)&&
         route.context?.workspace===workspace&&route.context.release===release&&
-        <SymbolDetail workspace={workspace} release={release} entity={selection} read={symbol} grant={symbolGrant}/>}
+        <SymbolDetail workspace={workspace} release={release} entity={selection} read={symbol} grant={symbolGrant} target={target}/>}
       <div className="workspace-line reader-fields">
-        <label>构建目标<select className="field" value={target} onChange={e=>{choose(e.target.value);setLastTarget(e.target.value)}}>
-          <option value="">{targets.length?'未选择':'未登记'}</option>
-          {targets.map(id=><option key={id}>{id}</option>)}</select></label>
-        {page==='knowledge' ? <button {...focus(selection)} onClick={()=>navigate({page:'calls',context:scope,selection})}><GitBranch aria-hidden/>查看调用</button> :
+        {selectTarget}
+        {page==='knowledge' ? <button {...focus(selection)} onClick={()=>{
+          pinTarget('calls',selection,target)
+          navigate({page:'calls',context:scope,selection})
+        }}><GitBranch aria-hidden/>查看调用</button> :
           <button aria-label={direction==='incoming'?'切换为下游调用':'切换为上游调用'} onClick={()=>{
             const next=direction==='incoming'?'outgoing':'incoming'
             setDirection(next);setLastDirection(next)
@@ -447,38 +445,32 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
             {direction==='incoming'?<ArrowDown aria-hidden/>:<ArrowUp aria-hidden/>}
             {direction==='incoming'?'下游调用':'上游调用'}</button>}
       </div>
+      {entityNumber(selection)&&<SourceSymbols service={service} context={scope} entity={selection} target={target}/>}
+      {ready&&page==='knowledge'&&<NativeSymbols service={service} context={scope} target={target}
+        selection={selection} symbol={symbol} grant={symbolGrant}/>}
       {!ready ? (target && <Notice>构建目标不可用</Notice>) : page==='knowledge' ?
         <Results<Outputs['references']['items'][number]> scene="knowledge" label="引用位置" query={[...key,target,selection]}
           load={(cursor,signal)=>service.call('references',{...scope,target,declaration:selection,...cursorArgs(cursor)},signal)}
           identify={row=>JSON.stringify([row.reference,row.honey_id])}>
           {(row,action,id)=><><p id={id}>引用 {row.reference}</p>
+            {symbol&&symbolGrant&&!symbolGrant.aborted&&entityNumber(row.reference)&&
+              <ReferencePosition workspace={workspace} release={release} entity={row.reference}
+                read={symbol} grant={symbolGrant} target={target}/>}
+            <button {...action('references')} onClick={()=>{
+              pinTarget('knowledge',row.reference,target)
+              navigate({page:'knowledge',context:scope,selection:row.reference})
+            }}><FileSearch aria-hidden/>查看绑定</button>
             {citation(context,action,row.honey_id,'引用 '+row.reference+' · 声明 '+selection)}</>}
         </Results> :
-        <Results<Outputs['calls']['items'][number]> scene="calls" label={direction==='incoming'?'上游调用':'下游调用'} query={[...key,target,selection,direction]}
-          load={async (cursor,signal)=>{
-            const result=await service.call('calls',{...scope,target,symbol:selection,direction,scope:'direct',...cursorArgs(cursor)},signal)
-            if(result.items.some(edge=>(direction==='incoming'?edge.callee:edge.caller)!==selection)) throw new ServiceError('BAD_FRAME')
-            return result
-          }} identify={row=>JSON.stringify([row.caller,row.callee,row.site,row.honey_id])}>
-          {(row,action,id)=><><p id={id}>{row.caller+' → '+row.callee+(row.site?' '+row.site:'')}</p>
-            <button {...action('trace')} disabled={row.caller===row.callee} onClick={()=>navigate({page:'calls',context:scope,
-              selection:direction==='outgoing'?row.callee:row.caller})}><MoveRight aria-hidden/>继续追踪</button>
-            {citation(context,action,row.honey_id,row.caller+' → '+row.callee+(row.site?' · 调用点 '+row.site:''))}</>}
-        </Results>}
+        <CallBranch key={JSON.stringify([...key,target,selection,direction])} context={context}
+          symbol={symbol} symbolGrant={symbolGrant}
+          service={service} direction={direction} target={target} path={[selection]}
+          ancestors={[{symbol:selection,anchor:rootAnchor}]}/>}
       {page==='calls' && <Trace service={service} context={context}/>}
     </>
   }
-  if (page==='impact') return <>
-    {changes.map(id=><button key={id} aria-pressed={selection===id}
-      onClick={()=>navigate({page:'impact',context:scope,selection:id})}>变更 {id}</button>)}
-    {!changes.length ? <ReaderScene page="impact" empty><Notice>暂无变更</Notice></ReaderScene> : selection && changes.includes(selection) ?
-      <Results<Outputs['impact']['items'][number]> scene="impact" label="受影响的使用点" query={[...key,selection]}
-        load={(cursor,signal)=>service.call('impact',{...scope,change:selection,...cursorArgs(cursor)},signal)}
-        identify={row=>JSON.stringify([row.old_use,row.honey_id])}>
-        {(row,action,id)=><><p id={id}>原使用点 {row.old_use}</p>
-          {citation(context,action,row.honey_id,'变更 '+selection+' · 原使用点 '+row.old_use)}</>}
-      </Results> : selection ? <Notice>变更不可用</Notice> : <ReaderScene page="impact"/>}
-  </>
+  if (page==='impact') return <PublishedImpact context={context} service={service}
+    selection={selection} symbol={symbol} symbolGrant={symbolGrant} syntax={syntaxLabel}/>
   if (page==='honey') {
     const honey=<HoneyPage context={scope} host={honeyHost} subject={selection?{honey_id:selection}:undefined}/>
     return selection?honey:<ReaderScene page="honey">{honey}</ReaderScene>
@@ -501,10 +493,11 @@ function Trace({context,service}:Pick<Props,'service'|'context'>) {
     </form>
     {query && <>
       {(run!==query.run||send!==query.send)&&<p>批次 {query.run} · 发送 {query.send}</p>}
-      <Results<Outputs['trace']['items'][number]> label="写入记录" query={[workspace,release,'trace',query.run,query.send]}
-        load={(cursor,signal)=>service.call('trace',{workspace,release,...query,...cursorArgs(cursor)},signal)}
-        identify={row=>JSON.stringify([row.relation,row.object,row.write,row.honey_id])}>
-        {(row,action,id)=><><p id={id}>{row.relation==='R81'?'写入链已观测':'双端已观测，链路缺失'} · 对象 {row.object} · 写入 {row.write}</p>
+      <Results<TraceRow> label="写入记录" query={[workspace,release,'trace',query.run,query.send]}
+        supplement={rows=><RuntimeTimeline context={context} rows={rows}/>}
+        load={async(cursor,signal)=>tracePage(await service.call('trace',{workspace,release,...query,...cursorArgs(cursor)},signal))}
+        identify={row=>'windows' in row?'coverage':JSON.stringify([row.relation,row.object,row.write,row.honey_id])}>
+        {(row,action,id)=>'windows' in row?<CaptureWindows capture={row}/>:<><p id={id}>{row.relation==='R81'?'写入链已观测':'双端已观测，链路缺失'} · 对象 {row.object} · 写入 {row.write}</p>
           {citation(context,action,row.honey_id,'批次 '+query.run+' · 发送 '+query.send+' · 写入 '+row.write)}</>}
       </Results>
     </>}

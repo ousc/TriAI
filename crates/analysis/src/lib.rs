@@ -6,6 +6,7 @@ pub mod grammar;
 pub mod workspace;
 
 pub mod compiler;
+pub mod composition;
 pub mod control;
 pub mod flow;
 pub mod imports;
@@ -36,6 +37,7 @@ pub mod calls;
 pub mod coverage;
 pub mod evolution;
 pub mod interop;
+pub mod production;
 pub mod publish;
 pub mod refresh;
 

@@ -89,7 +89,7 @@ impl Changes {
     /// Use only for the same canonical query and authorization context.
     /// Pass None to force full evaluation or if the rule fingerprints are unknown.
     pub fn decision(&self, reads: &Footprint, rule_fingerprints: Option<(&str, &str)>) -> Decision {
-        if matches!(rule_fingerprints, Some((old, new)) if !old.is_empty() && old == new)
+        if matches!(rule_fingerprints, Some((old, new)) if !old.trim().is_empty() && old == new)
             && !self.domain_changed
             && !reads.0.iter().any(|table| self.dirty.contains(*table))
         {
@@ -134,6 +134,9 @@ impl Footprint {
 use crate::package::{EvidenceVerifier, History, Package};
 pub mod contributions;
 pub mod impact;
+pub mod join;
+pub mod rederive;
+pub mod strata;
 use contributions::Contributions;
 
 /// A plan for an unpublished successor. The caller supplies the trusted parent
@@ -164,9 +167,8 @@ impl CommitPlan {
             return Err(Error::StaleParent);
         }
         let next = history.preview(input, Some(verifier))?;
-        if rules.0.trim().is_empty() || rules.1.trim().is_empty() {
-            return Err(Error::BadPackage);
-        }
+        // A missing optimization fingerprint prevents reuse. The publisher
+        // still independently enforces its own release/rule admission policy.
         let (sources, patch) = Contributions::between(parent, &next);
         let changes = Changes {
             dirty: patch

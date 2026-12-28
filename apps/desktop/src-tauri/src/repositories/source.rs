@@ -98,6 +98,8 @@ mod tests{
     fn bad_source_allows_retry_on_the_same_grant_until_revoked() {
         use super::super::{Binding, Repositories};
         let session = Repositories {
+            #[cfg(installed_bootstrap)]
+            portable: std::sync::OnceLock::new(),
             binding: Some(Binding {
                 workspace: "w".into(), generation: "g".into(), repository: "r".into(), source: true, directory: false, publications: false,
             }),

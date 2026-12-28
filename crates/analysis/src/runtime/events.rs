@@ -21,6 +21,14 @@ struct Event {
     observations: Vec<Observation>,
 }
 
+struct Instance {
+    build: Nat,
+    deployment: Nat,
+    // Run -> event category -> observed event IDs. Keep this independent
+    // of the list of captured IDs submitted with a coverage request.
+    runs: BTreeMap<Nat, BTreeMap<Nat, BTreeSet<Nat>>>,
+}
+
 /// One release's event dictionary. Preserve all contributing reports even
 /// when multiple producers forward the same captured bytes.
 #[derive(Default)]
@@ -28,7 +36,7 @@ pub struct Events {
     index: EventIndex,
     by_id: BTreeMap<Nat, EventKey>,
     ids: BTreeMap<EventKey, Nat>,
-    instances: BTreeMap<Nat, (Nat, Nat)>,
+    instances: BTreeMap<Nat, Instance>,
 }
 
 impl Events {
@@ -40,6 +48,26 @@ impl Events {
         self.key(id).map_or(&[], |k| self.index.sources(k))
     }
 
+    /// Check for contradictions, never infer completeness from the event
+    /// dictionary. A silent instance still needs the independent attestation.
+    pub(super) fn consistent_window(
+        &self,
+        instance: &Nat,
+        run: &Nat,
+        category: &Nat,
+        source: &Report,
+        captured: &BTreeSet<&Nat>,
+    ) -> bool {
+        let Some(known) = self.instances.get(instance) else { return true };
+        known.build == source.header().build
+            && known.deployment == source.header().deployment
+            && known.runs.get(run).is_some_and(|categories| {
+                categories.get(category).is_none_or(|events| {
+                    events.iter().all(|id| captured.contains(id))
+                })
+            })
+    }
+
     /// Return the rows backed by this report for source attribution. The
     /// release builder deduplicates rows after recording each source.
     pub fn insert(&mut self, id: Nat, report: Report) -> Result<Vec<Row>, Error> {
@@ -49,19 +77,25 @@ impl Events {
         let event: Event =
             serde_json::from_slice(report.excerpt()).map_err(|e| Error::Decode(e.to_string()))?;
         let build = report.header().build.clone();
-        let origin = (build.clone(), report.header().deployment.clone());
+        let deployment = report.header().deployment.clone();
         if self.by_id.get(&id).is_some_and(|old| old != &key)
             || self.ids.get(&key).is_some_and(|old| old != &id)
             || self
                 .instances
                 .get(&key.instance)
-                .is_some_and(|old| old != &origin)
+                .is_some_and(|old| old.build != build || old.deployment != deployment)
         {
             return Err(Error::ConflictingEvent(key));
         }
         // Only commit identity associations after all fallible checks.
         self.index.insert(report)?;
-        self.instances.insert(key.instance.clone(), origin);
+        let instance = self.instances.entry(key.instance.clone()).or_insert_with(|| Instance {
+            build: build.clone(),
+            deployment,
+            runs: BTreeMap::new(),
+        });
+        instance.runs.entry(key.run.clone()).or_default()
+            .entry(event.key.clone()).or_default().insert(id.clone());
         self.by_id.insert(id.clone(), key.clone());
         self.ids.insert(key.clone(), id.clone());
         let mut rows = BTreeSet::from([

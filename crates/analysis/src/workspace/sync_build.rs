@@ -11,12 +11,14 @@ use crate::{
     publish::{self,Fact,Key,Policy,Value},
 };
 use sha2::{Digest,Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 use triai_core::{
     incremental::impact::{self,Input,Manifest},
     package::{self,History,Package,identity_key},
 };
 pub(super) mod assembly;
+mod tracking;
+pub use tracking::Delta;
 
 /// Use Snapshot unless the producer can enumerate *all* of its dependencies.
 /// Bytes is only for facts intrinsic to one blob, independent of all context.
@@ -31,6 +33,7 @@ pub struct Unit{
     pub source:File,
     pub scope:Scope,
 }
+#[derive(Clone)]
 pub struct Source<'a>{
     pub unit:&'a Unit,
     pub capture:&'a Capture,
@@ -48,6 +51,17 @@ pub trait Producer{
     /// Return the complete set of requested outputs, including unchanged ones.
     fn units(&self,capture:&Capture)->Result<Vec<Unit>,Failure>;
     fn facts(&mut self,source:Source<'_>,cancelled:&dyn Fn()->bool)->Result<Vec<Fact>,Failure>;
+    /// Extra pinned tools, options and selected dependency content, when
+    /// these are not already covered by the adapter version and unit scope.
+    fn analysis_inputs(&self,_:&Source<'_>)->Result<Option<crate::refresh::Inputs>,Failure>{
+        Ok(None)
+    }
+    /// The host must return every consulted range, including misses. The
+    /// built-in syntax adapter also works when wrapped by a path allowlist.
+    fn footprint(&self,source:&Source<'_>,facts:&[Fact])->Result<crate::refresh::Footprint,Failure>{
+        if source.unit.producer=="triai-syntax" {return tracking::syntax(source,facts)}
+        Ok(crate::refresh::Footprint::default())
+    }
 }
 
 /// A deliberately narrow built-in producer for approved regular files.
@@ -126,36 +140,70 @@ struct Baseline{
     fingerprint:String,
     manifests:Manifests,
     facts:BTreeMap<String,Vec<Fact>>,
+    traces:tracking::Traces,
+    sources:Vec<package::Source>,
 }
+type Branch=(String,String,String);
 pub struct Builder{
     producer:Box<dyn Producer+Send>,
-    cache:BTreeMap<(String,String,String),Baseline>,
+    syntax:Option<super::sync_language::Registration>,
+    cache:BTreeMap<Branch,Baseline>,
+    latest:BTreeMap<Branch,triai_core::workspace::Target>,
 }
 impl Builder{
     pub fn new(producer:impl Producer+Send+'static)->Self{
-        Self{producer:Box::new(producer),cache:BTreeMap::new()}
+        // Only the installed Languages implementation can reuse syntax rows
+        // directly. A producer name or a workspace setting confers no trust.
+        let syntax=(&producer as &dyn std::any::Any).downcast_ref::<super::sync_language::Languages>()
+            .map(super::sync_language::Languages::registration);
+        Self{producer:Box::new(producer),syntax,cache:BTreeMap::new(),latest:BTreeMap::new()}
+    }
+    pub fn syntax_verifier(&self,authorized:impl Fn()->bool+Send+Sync+'static)
+        ->Option<super::sync_language::SyntaxVerifier>{
+        self.syntax.as_ref().map(|r|r.verifier(authorized))
+    }
+    pub(super) fn syntax_matches(&self,verifier:&super::sync_language::SyntaxVerifier)->bool{
+        self.syntax.as_ref().is_some_and(|r|r.matches(verifier))
     }
     pub fn clear(&mut self){self.cache.clear();}
     /// Use the branch's durable history. Discarded candidates never qualify
     /// for reuse unless their release and fingerprint were actually promoted.
     pub fn build(&mut self,plan:&Plan,registry:&Registry,history:&History,release:&str,
         cancelled:&dyn Fn()->bool)->Result<Package,Failure>{
+        self.build_with(plan,registry,history,release,cancelled,|_,_,_,_|Ok(())).map(|(package,_)|package)
+    }
+    pub fn build_tracked(&mut self,plan:&Plan,registry:&Registry,history:&History,release:&str,
+        cancelled:&dyn Fn()->bool)->Result<(Package,Delta),Failure>{
+        self.build_with(plan,registry,history,release,cancelled,tracking::delta)
+    }
+    fn build_with<T>(&mut self,plan:&Plan,registry:&Registry,history:&History,release:&str,
+        cancelled:&dyn Fn()->bool,
+        summarize:impl FnOnce(Option<&Baseline>,&Package,&tracking::Traces,BTreeSet<String>)->Result<T,Failure>,
+    )->Result<(Package,T),Failure>{
         check(cancelled)?;
         if history.head()!=plan.previous.as_ref().map(|p|p.release.as_str()){return Err(Failure::Cancelled)}
         if release.trim()!=release || release.is_empty() || release.len()>255 || release.chars().any(char::is_control){
             return Err(Failure::Invalid)
         }
-        let capture=load(plan,registry)?;
-        check(cancelled)?;
         let inputs=plan.snapshot.inputs();
         let key=(inputs.workspace.clone(),inputs.root.repository.clone(),plan.id.clone());
+        let fingerprint=plan.snapshot.fingerprint();
+        let target=triai_core::workspace::Target{generation:plan.generation,fingerprint:fingerprint.clone()};
+        if plan.generation==0 || self.latest.get(&key).is_some_and(|last|
+            last.generation>plan.generation || (last.generation==plan.generation && last!=&target)
+        ){return Err(Failure::Cancelled)}
+        // A failed newer scan must not allow an older completion to replace
+        // the branch baseline. Retries of the exact same target remain valid.
+        self.latest.insert(key.clone(),target.clone());
+        let capture=load(plan,registry)?;
+        check(cancelled)?;
         let baseline=self.cache.get(&key).filter(|b|{
             matches!(plan.mode,Mode::FastForward|Mode::InputsChanged) &&
             plan.previous.as_ref().is_some_and(|p|p.release==b.release && p.fingerprint==b.fingerprint)
         });
-        let fingerprint=plan.snapshot.fingerprint();
         let mut policy=self.producer.policy();
         let units=self.producer.units(&capture)?;
+        let context=tracking::context(&capture)?;
         let mut manifests=Manifests::new();
         let mut captured=Vec::new();
         for unit in &units{
@@ -176,23 +224,23 @@ impl Builder{
             manifest.insert((Input::Applicability,"source".into()),file_id(&unit.source)?);
             manifest.insert((Input::Applicability,"blob".into()),digest.clone());
             manifest.insert((Input::Applicability,"adapter".into()),identity_key(&[&unit.producer,version]));
+            manifest.insert((Input::Applicability,"context".into()),context.clone());
+            let blob=("blob".into(),identity_key(&[digest]));
+            tracking::fingerprint(self.producer.as_ref(),&Source{
+                unit,capture:&capture,blob:blob.clone(),bytes,
+            },version,&mut manifest)?;
             manifests.insert(unit.id.clone(),Some(manifest));
             captured.push(publish::Capture{
-                object:("blob".into(),identity_key(&[digest])),bytes:bytes.to_vec(),
+                object:blob,bytes:bytes.to_vec(),
                 producer:unit.producer.clone(),version:version.clone(),facts:Vec::new(),
             });
         }
         let empty=Manifests::new();
         let dirty=impact::affected(baseline.map_or(&empty,|b|&b.manifests),&manifests);
-        for (unit,out) in units.iter().zip(&mut captured){
-            check(cancelled)?;
-            out.facts=if dirty.contains(&unit.id){
-                self.producer.facts(Source{unit,capture:&capture,blob:out.object.clone(),bytes:&out.bytes},cancelled)?
-            }else{
-                baseline.and_then(|b|b.facts.get(&unit.id)).ok_or(Failure::Build)?.clone()
-            };
-        }
+        let (traces,recomputed)=tracking::refresh(self.producer.as_mut(),&capture,&units,
+            &mut captured,baseline,dirty,cancelled)?;
         check(cancelled)?;
+        if policy.versions!=self.producer.policy().versions{return Err(Failure::Cancelled)}
         // Recreate publication-specific rows even when every file is clean.
         // Only the original per-unit symbolic analysis belongs in the cache.
         if self.producer.inventory(){
@@ -201,10 +249,14 @@ impl Builder{
         }
         let package=publish::prepare(history,release,&policy,&captured).map_err(|_|Failure::Build)?;
         check(cancelled)?;
+        let delta=summarize(baseline,&package,&traces,recomputed)?;
         captured.truncate(units.len());
         let facts=units.into_iter().zip(captured).map(|(unit,out)|(unit.id,out.facts)).collect();
-        self.cache.insert(key,Baseline{release:release.into(),fingerprint,manifests,facts});
-        Ok(package)
+        let sources=package.sources.clone();
+        check(cancelled)?;
+        if self.latest.get(&key)!=Some(&target){return Err(Failure::Cancelled)}
+        self.cache.insert(key,Baseline{release:release.into(),fingerprint,manifests,facts,traces,sources});
+        Ok((package,delta))
     }
 }
 

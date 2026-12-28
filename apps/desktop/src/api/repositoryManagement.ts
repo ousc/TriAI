@@ -1,4 +1,5 @@
 import {ServiceError} from './contracts'
+import {createBindingHost,type BindingFrame} from '../pages/repositories/bindingHost'
 import {protocol} from './generated'
 import {createSyncHost,validId,type SyncFrame,type SyncHost} from '../pages/repositories/sync'
 import {localReply} from './local'
@@ -27,9 +28,12 @@ export interface RepositoryBridge {
   source?(frame:SourceFrame):Promise<unknown>
   directory?(frame:DirectoryFrame):Promise<unknown>
   publication?(frame:PublicationFrame):Promise<unknown>
+  bindings?(frame:BindingFrame):Promise<unknown>
   subscribe(listener:(event:'revoked')=>void):()=>void
 }
 export type Management=SyncHost & {
+  readonly bindings?:import('../pages/repositories/BindingEditor').BindingHost
+  readonly search?:import('../pages/search/nativeSearch').SearchRead
   readonly workspace:string
   readonly repositories:readonly string[]
   readonly grant:AbortSignal
@@ -114,6 +118,16 @@ export function repositoryManagement(
   const host=createSyncHost(workspace,(frame,signal)=>dispatch(signal,()=>bridge.send(frame)),nonce)
   let next=nonce
   const publication=bridge.publication
+  const edit=bridge.bindings
+  const bindings=typeof edit==='function' && repositories.length===1
+    ? createBindingHost(workspace,repositories[0],connection,()=>{
+        checkWorkspace()
+        if (bridge.bindings!==edit || bridge.protocol!==protocol) {
+          close()
+          throw new ServiceError('FORBIDDEN')
+        }
+      },close,(frame,signal)=>dispatch(signal,()=>edit.call(bridge,frame)))
+    : undefined
   function checkPublication(){
     checkWorkspace()
     if(bridge!.publication!==publication||bridge!.protocol!==protocol){
@@ -230,7 +244,7 @@ export function repositoryManagement(
       throw error instanceof ServiceError?error:new ServiceError('UNAVAILABLE')
     }
   }
-  return {workspace,repositories,grant:grant.signal,close,task,source,directory,...readers,async request(args,signal){
+  return {workspace,repositories,grant:grant.signal,close,task,source,directory,bindings,...readers,async request(args,signal){
     const {repository}=args
     check(repository)
     if(args.workspace!==workspace) throw new ServiceError('FORBIDDEN')

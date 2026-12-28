@@ -18,7 +18,7 @@ export interface Inputs {
   calls: { "workspace": string, "release": string, "target": string, "symbol": string, "direction": "incoming" | "outgoing", "scope": "direct" | "reachable", "limit"?: number, "cursor"?: string }
   trace: { "workspace": string, "release": string, "run": string, "send": string, "limit"?: number, "cursor"?: string }
   impact: { "workspace": string, "release": string, "change": string, "limit"?: number, "cursor"?: string }
-  query: { "workspace": string, "release": string, "request": { "op": "ask", "query": Expression } | { "op": "select", "relation": string, "args": Array<string | null>, "limit"?: number, "cursor"?: string } }
+  query: { "workspace": string, "release": string, "request": { "op": "ask", "query": Expression } | { "op": "select", "relation": string, "args": Array<string | null>, "limit"?: number, "cursor"?: string } | { "op": "source_symbols", "entity"?: string, "limit"?: number, "cursor"?: string } }
   explain: { "workspace": string, "release": string, "subject": { "honey_id": string } | { "relation": string, "args": Array<string> }, "view": "summary" | "replay", "cursor"?: string }
 }
 export interface Outputs {
@@ -28,6 +28,6 @@ export interface Outputs {
   calls: { "workspace": string, "release": string, "coverage": "complete" | "partial" | "unknown", "next_cursor": string | null, "items": Array<{ "caller": string, "callee": string, "site"?: string, "honey_id": string }> }
   trace: { "workspace": string, "release": string, "coverage": "complete" | "partial" | "unknown", "next_cursor": string | null, "items": Array<{ "write": string, "object": string, "relation": "R81" | "R82", "honey_id": string }> }
   impact: { "workspace": string, "release": string, "coverage": "complete" | "partial" | "unknown", "next_cursor": string | null, "items": Array<{ "old_use": string, "honey_id": string }> }
-  query: { "workspace": string, "release": string, "result": { "op": "ask", "member": boolean } | { "op": "select", "rows": Array<Array<string>>, "next_cursor": string | null } }
+  query: { "workspace": string, "release": string, "result": { "op": "ask", "member": boolean } | { "op": "select", "rows": Array<Array<string>>, "next_cursor": string | null } | { "op": "source_symbols", "rows": Array<{ "site": string, "reference": string, "owner": string | null, "target": string | null, "candidates": Array<string>, "truncated": boolean }>, "next_cursor": string | null } }
   explain: { "workspace": string, "release": string, "rule_version": "triai/1", "result": { "view": "summary", "member": boolean, "honey_id": string, "relation": string, "args": Array<string> } | { "view": "replay", "honey_id": string, "part": number, "bytes_base64": string, "next_cursor": string | null } }
 }

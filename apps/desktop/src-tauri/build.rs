@@ -95,6 +95,7 @@ fn main() {
                 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))),
             "本地模型仅限带有效摘要的 Linux 自用构建");
     }
+    println!("cargo:rerun-if-env-changed=TRIAI_INSTALLED_CLI_SHA256");
     let installed_pins = [
         "TRIAI_INSTALLED_RESOURCES_SHA256",
         "TRIAI_INSTALLED_BOOTSTRAP_SHA256",
@@ -109,6 +110,18 @@ fn main() {
             && pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))),
             "缺少有效的构建摘要 {key}");
     };
+    if env::var_os("TRIAI_INSTALLED_CLI_SHA256").is_some() {
+        require_pin("TRIAI_INSTALLED_CLI_SHA256");
+    }
+    println!("cargo:rerun-if-env-changed=TRIAI_INSTALLED_MODEL_SHA256");
+    if env::var_os("TRIAI_INSTALLED_MODEL_SHA256").is_some() {
+        assert!(env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_some()
+            && env::var_os("CARGO_FEATURE_OFFLINE_SMOKE").is_none()
+            && env::var_os("CARGO_FEATURE_LOCAL_GRAMMAR").is_none(),
+            "安装模型只能绑定完整桌面安装包");
+        require_pin("TRIAI_INSTALLED_MODEL_SHA256");
+        for key in installed_pins { require_pin(key); }
+    }
     if env::var_os("CARGO_FEATURE_LOCAL_GRAMMAR").is_some() {
         assert!(env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
             && env::var_os("CARGO_FEATURE_OFFLINE_SMOKE").is_none()
@@ -152,11 +165,14 @@ fn main() {
     // native API are needed to forward pinned reads and cancellation.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "triai_read", "triai_cancel", "triai_repository_sync", "triai_repository_task",
+        "triai_revoke", "triai_mcp_check",
         "triai_repository_source", "triai_repository_directory", "triai_publication",
+        "triai_repository_bindings",
         "triai_setup_pick", "triai_setup_clear",
         "triai_setup_save", "triai_setup_saved", "triai_setup_build",
         "triai_setup_open",
         "triai_position_source",
+        "triai_honey_file",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("无法生成主窗口权限清单");

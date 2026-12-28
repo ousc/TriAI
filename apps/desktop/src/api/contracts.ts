@@ -74,6 +74,29 @@ function valid(shape: Shape, x: unknown, root = shape, depth = 0): boolean {
   }
 }
 
+type SourceRequest=Extract<Inputs['query']['request'],{op:'source_symbols'}>
+type SourcePage=Extract<Outputs['query']['result'],{op:'source_symbols'}>
+
+// Numeric IDs may be larger than the WebView's safe integer range.
+export function orderedId(a:string,b:string){
+  return a.length===b.length?a<b:a.length<b.length
+}
+export function checkSourcePage(request:SourceRequest,page:SourcePage){
+  const {rows,next_cursor}=page
+  if(rows.length>(request.limit??10)||(!rows.length&&(request.cursor!==undefined||next_cursor!==null))||
+    (next_cursor!==null&&(!next_cursor.trim()||next_cursor===request.cursor)))
+    throw new ServiceError('BAD_FRAME')
+  for(const [i,row] of rows.entries()){
+    const {site,reference,owner,target,candidates,truncated}=row
+    if(site===reference||(i>0&&!orderedId(rows[i-1].site,site))||
+      (target!==null&&(owner===null||candidates.length!==0||truncated))||
+      (truncated&&candidates.length!==32)||
+      candidates.some((candidate,index)=>index>0&&!orderedId(candidates[index-1],candidate))||
+      (request.entity!==undefined&&![site,reference,owner,target,...candidates].includes(request.entity)))
+      throw new ServiceError('BAD_FRAME')
+  }
+}
+
 export function createService(transport: Transport): Service {
   if (transport.protocol !== protocol) throw new ServiceError('BAD_PROTOCOL')
   let next = 0n
@@ -96,6 +119,11 @@ export function createService(transport: Transport): Service {
         || (frame.op === 'query' && (!record(value.result) || value.result.op !== frame.args.request.op))
         || (frame.op === 'explain' && (!record(value.result) || value.result.view !== frame.args.view))) {
         throw new ServiceError('BAD_FRAME')
+      }
+      if(frame.op==='query'&&frame.args.request.op==='source_symbols'){
+        const {result}=value as Outputs['query']
+        if(result.op!=='source_symbols')throw new ServiceError('BAD_FRAME')
+        checkSourcePage(frame.args.request,result)
       }
       return value as Outputs[K]
     }

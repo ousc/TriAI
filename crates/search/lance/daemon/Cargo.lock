@@ -7123,6 +7123,7 @@ checksum = "009994f150cc0cd50ff54917d5bc8bffe8cad10ca10d81c34da2ec421ae61782"
 name = "triai-analysis"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "cap-std",
  "gix",
  "libc",
@@ -7131,8 +7132,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "toml_edit",
  "tree-sitter",
  "triai-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7200,6 +7203,7 @@ dependencies = [
  "lancedb",
  "triai-core",
  "triai-search",
+ "url",
 ]
 
 [[package]]

@@ -6,9 +6,23 @@ pub type SourceReader=std::sync::Arc<dyn Fn(&crate::protocol::Request)
     ->Result<serde_json::Value,crate::protocol::Error>+Send+Sync>;
 pub type DirectoryReader=SourceReader;
 pub type PublicationReader=SourceReader;
+/// A trusted desktop registration. Never accepted over the wire.
+#[derive(Clone,Eq,PartialEq)]
+pub struct DesktopGrant{
+    pub workspace:String,
+    pub repository:String,
+    pub profiles:std::collections::BTreeSet<String>,
+    pub dependencies:std::collections::BTreeSet<String>,
+    /// Lowercase SHA-256 of the explicitly approved desktop binary.
+    pub desktop_sha256:String,
+}
+
+pub mod search;
+#[cfg(all(target_os="linux",feature="repository-sync"))]
+pub mod editor;
 
 #[cfg(target_os="linux")]
-pub use linux::{Client,DesktopGrant,Server};
+pub use linux::{Client,Server};
 #[cfg(target_os="linux")]
 pub(crate) use linux::{Sender,Task,credentials};
 #[cfg(all(target_os="linux",feature="repository-sync"))]
@@ -113,16 +127,7 @@ mod linux {
         }
     }
 
-    /// A trusted desktop registration. Never accepted over the wire.
-    #[derive(Clone,Eq,PartialEq)]
-    pub struct DesktopGrant{
-        pub workspace:String,
-        pub repository:String,
-        pub profiles:BTreeSet<String>,
-        pub dependencies:BTreeSet<String>,
-        /// Lowercase SHA-256 of the explicitly approved desktop binary.
-        pub desktop_sha256:String,
-    }
+    use super::DesktopGrant;
     #[derive(Serialize,Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Binding{
@@ -134,6 +139,14 @@ mod linux {
         directory:bool,
         #[serde(default,skip_serializing_if="std::ops::Not::not")]
         publications:bool,
+        #[serde(default,skip_serializing_if="std::ops::Not::not")]
+        bindings:bool,
+    }
+
+    use super::super::bindings::validate as binding_request;
+    fn binding_result(req:&Request,value:Value)->Result<Value,Error>{
+        super::super::bindings::validate_result(req,&value)?;
+        Ok(value)
     }
 
     const LIST_DIRECTORY:&str="list_directory";
@@ -152,7 +165,7 @@ mod linux {
     }
 
     fn publication_op(op:&str)->bool{
-        matches!(op,"overview"|"history"|"symbol"|"compare"|"review_queue"|"review_decide")
+        matches!(op,"overview"|"history"|"symbol"|"compare"|"review_queue"|"review_decide"|super::search::OP)
     }
 
     fn review_id(id:&str)->bool{
@@ -171,6 +184,7 @@ mod linux {
             !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b|b.is_ascii_digit())){
             return Err(Error::BadQuery)
         }
+        if req.op==super::search::OP{return super::search::parse(req,workspace).map(|_|())}
         let input=serde_json::from_value::<LocalInput>(serde_json::json!({"op":req.op,"data":req.args}))
             .map_err(|_|Error::BadQuery)?;
         match input{
@@ -182,7 +196,7 @@ mod linux {
             LocalInput::ReviewDecide{release,revision,decision,..}
                 if publication_name(&release)&&publication_name(&revision)
                     && decision.split_once(':').is_some_and(|(id,vote)|
-                        review_id(id)&&matches!(vote,"confirm"|"reject"))=>Ok(()),
+                        review_id(id)&&matches!(vote,"confirm"|"reject"|"withdraw"))=>Ok(()),
             LocalInput::ReviewQueue{release,..} if !publication_name(&release)=>Err(Error::BadQuery),
             LocalInput::History{..}|LocalInput::Compare{..}|LocalInput::ReviewQueue{..}=>{
                 if req.args.get("cursor").is_none_or(|v|!v.is_null()&&cursor(v)){Ok(())}
@@ -233,10 +247,21 @@ mod linux {
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        struct Position{args:[String;2],honey_id:String}
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Anchors{before:Object<Position>,after:Object<Position>}
+        fn present_anchors<'de,D:serde::Deserializer<'de>>(d:D)->Result<Option<Anchors>,D::Error>{
+            Object::<Anchors>::deserialize(d).map(|Object(pair)|Some(pair))
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Row{
             relation:String,arguments_after_change:Vec<String>,
             #[serde(default,deserialize_with="present_call")]
             call:Option<Call>,
+            #[serde(default,deserialize_with="present_anchors")]
+            anchors:Option<Anchors>,
         }
         let mut seen=BTreeSet::new();
         for text in rows{
@@ -256,6 +281,18 @@ mod linux {
                     return Err(Error::BadFrame)
                 }
             }
+            if let Some(pair)=row.anchors{
+                if row.relation!="R49" || args.get(2).map(String::as_str)!=Some("1")
+                    || args.get(1)!=Some(&pair.after.0.args[1]){
+                    return Err(Error::BadFrame)
+                }
+                for position in [pair.before.0,pair.after.0]{
+                    if !position.args.iter().all(|s|publication_nat(s))
+                        || position.honey_id.len()!=64 || !oid(&position.honey_id){
+                        return Err(Error::BadFrame)
+                    }
+                }
+            }
             if args.len()!=count || !args.iter().all(|s|publication_nat(s))
                 || !seen.insert((row.relation,row.arguments_after_change)){
                 return Err(Error::BadFrame)
@@ -269,7 +306,7 @@ mod linux {
         #[serde(deny_unknown_fields)]
         struct Candidate{
             proposal:String,revision:String,fragment:String,claim:String,item:String,task:String,
-            status:String,writable:bool,
+            status:String,writable:bool,withdrawal:Option<String>,
         }
         let mut revision=None;
         let mut seen=BTreeSet::new();
@@ -277,7 +314,10 @@ mod linux {
             let row:Candidate=serde_json::from_str(text).map_err(|_|Error::BadFrame)?;
             if !review_id(&row.proposal) || !seen.insert(row.proposal)
                 || [&row.revision,&row.fragment,&row.claim,&row.item,&row.task].iter().any(|s|!publication_name(s))
-                || !matches!(row.status.as_str(),"pending"|"confirmed"|"rejected"|"conflict")
+                || !matches!(row.status.as_str(),"pending"|"confirmed"|"rejected"|"conflict"|"withdrawn")
+                || (row.status=="withdrawn" && row.withdrawal.is_none())
+                || row.withdrawal.as_ref().is_some_and(|v|v.is_empty() || v.len()>128
+                    || !v.bytes().all(|b|b.is_ascii_digit()) || (v.len()>1 && v.starts_with('0')))
                 || (row.writable&&row.status!="pending")
                 || revision.as_ref().is_some_and(|prior|prior!=&row.revision){
                 return Err(Error::BadFrame)
@@ -538,6 +578,7 @@ mod linux {
         source:Option<SourceReader>,
         directory:Option<DirectoryReader>,
         publications:Option<PublicationReader>,
+        bindings:Option<SourceReader>,
     }
     impl<F:Fn()->Result<DesktopGrant,Error>> Server<F>{
         /// The callback must reload the active repository-specific grant or
@@ -591,8 +632,11 @@ mod linux {
             Ok(Self{child,image:std::sync::Arc::new(image),socket,grant,authorize,
                 #[cfg(feature="repository-sync")]
                 reads:Default::default(),
-                source:None,directory:None,publications:None})
+                source:None,directory:None,publications:None,bindings:None})
         }
+
+        #[cfg(feature="repository-sync")]
+        pub(crate) fn attach_bindings(&mut self,handler:SourceReader){self.bindings=Some(handler);}
 
         fn check(&mut self)->Result<(),Error>{
             if (self.authorize)().as_ref()!=Ok(&self.grant)
@@ -626,17 +670,25 @@ mod linux {
             write_frame(&mut self.socket,&hello,hello.max_frame)?;
             write_frame(&mut self.socket,&Binding{workspace:self.grant.workspace.clone(),
                 repository:self.grant.repository.clone(),source:self.source.is_some(),
-                directory:self.directory.is_some(),publications:self.publications.is_some()},hello.max_frame)?;
+                directory:self.directory.is_some(),publications:self.publications.is_some(),
+                bindings:self.bindings.is_some()},hello.max_frame)?;
             self.socket.set_read_timeout(None).map_err(|_|Error::Internal)?;
             loop{
                 let request=read_frame::<Request>(&mut Sender{socket:&self.socket,pid},hello.max_frame)?;
                 self.check()?;
                 if !request.valid_id(){return Err(Error::Forbidden)}
-                if matches!(request.op.as_str(),CALL_SOURCE|LIST_DIRECTORY)||publication_op(&request.op){
-                    let response=if publication_op(&request.op){
+                let editing=matches!(request.op.as_str(),"binding_read"|"binding_save");
+                if editing||matches!(request.op.as_str(),CALL_SOURCE|LIST_DIRECTORY)||publication_op(&request.op){
+                    let response=if editing{
+                        let handle=self.bindings.as_ref().ok_or(Error::Forbidden)?;
+                        binding_request(&request,&self.grant.workspace,&self.grant.repository)?;
+                        handle(&request).and_then(|v|binding_result(&request,v))
+                    }else if publication_op(&request.op){
                         let read=self.publications.as_ref().ok_or(Error::Forbidden)?;
                         publication_request(&request,&self.grant.workspace)?;
-                        read(&request).and_then(|v|publication_result(&request,v))
+                        read(&request).and_then(|v|if request.op==super::search::OP {
+                            super::search::checked(&request,v,&self.grant.repository)
+                        }else{publication_result(&request,v)})
                     }else if request.op==LIST_DIRECTORY{
                         let read=self.directory.as_ref().ok_or(Error::Forbidden)?;
                         directory_request(&request,&self.grant.workspace,&self.grant.repository)?;
@@ -737,10 +789,20 @@ mod linux {
             Ok(binding)
         }
         pub fn repository(&self)->&str{&self.binding.repository}
+        pub fn bindings_enabled(&self)->bool{self.binding.bindings}
+        pub fn bindings(&mut self,request:&Request)->Result<Value,Error>{
+            if !self.bindings_enabled(){return Err(Error::Forbidden)}
+            binding_request(request,&self.binding.workspace,&self.binding.repository)?;
+            self.read_reply(request,binding_result)
+        }
         pub fn publications_enabled(&self)->bool{self.binding.publications}
         pub fn publication(&mut self,request:&Request)->Result<Value,Error>{
             if !self.publications_enabled(){return Err(Error::Forbidden)}
             publication_request(request,&self.binding.workspace)?;
+            if request.op==super::search::OP{
+                let repository=self.binding.repository.clone();
+                return self.read_reply(request,|req,value|super::search::checked(req,value,&repository))
+            }
             self.read_reply(request,publication_result)
         }
         pub fn source_enabled(&self)->bool{self.binding.source}
@@ -755,7 +817,7 @@ mod linux {
             directory_request(request,&self.binding.workspace,&self.binding.repository)?;
             self.read_reply(request,directory_result)
         }
-        fn read_reply(&mut self,request:&Request,check:fn(&Request,Value)->Result<Value,Error>)->Result<Value,Error>{
+        fn read_reply(&mut self,request:&Request,check:impl FnOnce(&Request,Value)->Result<Value,Error>)->Result<Value,Error>{
             let result=match self.transfer(request){
                 // NO_RELEASE is scoped to this selector. A correlated
                 // business error leaves the next authorized version usable.
@@ -974,7 +1036,7 @@ mod linux {
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             }
             let pid=std::process::id();
-            let binding=Binding{workspace:"w".into(),repository:"r".into(),source:true,directory:false,publications:false};
+            let binding=Binding{workspace:"w".into(),repository:"r".into(),source:true,directory:false,publications:false,bindings:false};
             let mut client=Client{socket,parent:pid,binding,next_task:0};
             let mut request=Request{id:"source-1".into(),op:CALL_SOURCE.into(),args:json!({
                 "workspace":"w","repository":"r","release":"a","honey_id":"a".repeat(64),"args":["1","2","3"]
@@ -1159,6 +1221,8 @@ impl Client{
     pub fn source_enabled(&self)->bool{false}
     pub fn directory_enabled(&self)->bool{false}
     pub fn publications_enabled(&self)->bool{false}
+    pub fn bindings_enabled(&self)->bool{false}
+    pub fn bindings(&mut self,_:&super::Request)->Result<serde_json::Value,super::Error>{Err(super::Error::Forbidden)}
     pub fn publication(&mut self,_:&super::Request)->Result<serde_json::Value,super::Error>{Err(super::Error::Forbidden)}
     pub fn directory(&mut self,_:&super::Request)->Result<serde_json::Value,super::Error>{Err(super::Error::Forbidden)}
     pub fn source(&mut self,_:&super::Request)->Result<serde_json::Value,super::Error>{Err(super::Error::Forbidden)}

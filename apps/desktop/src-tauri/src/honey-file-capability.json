@@ -1,0 +1,7 @@
+{
+  "identifier": "honey-file-local",
+  "description": "Transfer one launch-approved proof using a native file dialog.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-honey-file"]
+}

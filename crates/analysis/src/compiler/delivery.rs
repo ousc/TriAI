@@ -48,14 +48,20 @@ impl Analyzer for Adapter{
     }
 }
 
-fn stage(kind:&Kind,input:&Input<'_>,archive:&Archive,raw:&[u8])->Result<(Report,Vec<Trace>),Error>{
+fn stage(kind:&Kind,input:&Input<'_>,archive:&Archive,raw:&[u8],native:&[u8])->Result<(Report,Vec<Trace>),Error>{
     let lang=input.language;
     let source=std::str::from_utf8(input.bytes).map_err(|_|Error::Stale)?;
     let mut imports=vec![];
     let result=match kind{
-        Kind::Types=>crate::types::project(lang,archive,source,raw),
+        Kind::Types if lang == contract::Language::Cangjie =>
+            crate::cangjie::types::project(archive, source, raw),
+        Kind::Types=>crate::arkts::types::project(archive,source,raw),
         Kind::Calls=>calls::project(lang,archive,source,raw),
+        Kind::Flow if lang == contract::Language::ArkTs =>
+            crate::arkts::flow::project_native(archive,source,raw,native),
         Kind::Flow=>crate::flow::project(lang,archive,source,raw),
+        Kind::Control{target,file} if lang == contract::Language::ArkTs =>
+            crate::arkts::control::project_native(archive,source,raw,native,target.clone(),file.clone()),
         Kind::Control{target,file}=>crate::control::project(lang,archive,source,raw,target.clone(),file.clone()),
         Kind::Imports=>crate::imports::project(lang,input.workspace,archive,source,raw).map(|resolved|{
             imports=resolved.traces;
@@ -97,16 +103,21 @@ fn receipt(input:&Input<'_>,archive:&Archive,generated:&BTreeMap<String,String>,
     ])
 }
 
-fn captures(pinned:&Pinned<'_>,archive:&Archive,sidecar:Sidecar<'_>,mut records:Vec<Capture>)->Result<Delivery,Error>{
+fn captures(pinned:&Pinned<'_>,archive:&Archive,sidecar:Sidecar<'_>,mut records:Vec<Capture>,native:&[u8])->Result<Delivery,Error>{
     let input=&pinned.input;
-    if sidecar.kind == Kind::Calls {
+    if matches!(sidecar.kind, Kind::Calls | Kind::Types) || input.language == contract::Language::ArkTs {
         // Distinct local IDs must not collapse to one entity at publication.
         let keys = sidecar.dictionary.values().collect::<std::collections::BTreeSet<_>>();
         if keys.len() != sidecar.dictionary.len() {
             return Err(Error::Projection(crate::projection::Error::Inconsistent));
         }
     }
-    let (mut report,imports)=stage(&sidecar.kind,input,archive,sidecar.raw)?;
+    let import_gaps = if sidecar.kind == Kind::Imports && input.language == contract::Language::ArkTs {
+        if pinned.arkts.is_none() { return Err(Error::MissingInputs); }
+        crate::arkts::imports::check_receipt(native,sidecar.raw,pinned.workspace,pinned.file,pinned.manifest)?
+    } else { Vec::new() };
+    let (mut report,imports)=stage(&sidecar.kind,input,archive,sidecar.raw,native)?;
+    report.diagnostics.extend(import_gaps);
     // Reconcile local export aliases before either copy of the rows exists.
     let named=if let Some(language)=&pinned.arkts && !imports.is_empty(){
         crate::arkts::imports::verify(
@@ -254,7 +265,8 @@ impl<'a> Pinned<'a>{
         if !authorize(archive,&sidecar){return Err(Error::Unauthorized)}
         let dictionary=sidecar.dictionary;
         let raw=sidecar.raw;
-        let mut delivery=captures(self,archive,sidecar,records)?;
+        let (_,native)=accepted.collection.as_ref().ok_or(Error::MissingInputs)?;
+        let mut delivery=captures(self,archive,sidecar,records,native)?;
         if !delivery.named.origins.is_empty(){
             let routes=delivery.named.origins.iter().map(|(reference,route)|{
                 let steps=route.iter().map(|step|(

@@ -162,6 +162,35 @@ fn process_path(process: HANDLE) -> io::Result<PathBuf> {
 }
 
 impl Identity {
+    /// Pin both images until the outer job drains. The launcher's independent
+    /// approval comes from the caller, never from its argument vector or disk.
+    pub(super) fn launcher(expected: &[u8; 32]) -> io::Result<(Self, Self)> {
+        if expected == &[0; 32] {
+            return Err(denied());
+        }
+        let path = local_path(&std::env::current_exe()?)?;
+        let reader = Self::open(&path.with_file_name("triai-reader.exe"))?;
+        let mut file = open_image(&path)?;
+        verify_architecture(&mut file)?;
+        let id = file_id(&file)?;
+        let len = file.metadata()?.len();
+        let mut hash = Sha256::new();
+        // SAFETY: pseudo-handle for the current host, retained throughout.
+        let process = unsafe { GetCurrentProcess() };
+        if id.0 != reader.id.0 || id == reader.id
+            || process_path(process)?.as_os_str() != path.as_os_str()
+            || io::copy(&mut (&file).take(len + 1), &mut hash)? != len
+            || &hash.finalize()[..] != expected
+        {
+            return Err(denied());
+        }
+        // The pinned sibling retains the common directory chain.
+        let host = Self { path, file, id, _directories: Vec::new() };
+        host.verify_file()?;
+        reader.verify_file()?;
+        Ok((host, reader))
+    }
+
     pub(super) fn open(path: &Path) -> io::Result<Self> {
         let pin = option_env!("TRIAI_INSTALLED_READER_SHA256").ok_or_else(denied)?;
         if pin.len() != 64 || !pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -223,6 +252,13 @@ impl Identity {
             return Err(denied());
         }
         Ok(dos)
+    }
+
+    pub(super) fn check_path(&self, requested: &Path) -> io::Result<()> {
+        if local_path(requested)?.as_os_str() != self.path.as_os_str() {
+            return Err(denied());
+        }
+        self.verify_file()
     }
 
     pub(super) fn verify_process(&self, process: BorrowedHandle<'_>) -> io::Result<()> {

@@ -24,6 +24,7 @@ fn fixture() -> (tempfile::TempDir, Host) {
         daemon: None,
         position_sources: None,
         call_sources: None,
+        archive_sources: None,
         expected: None,
     };
     fs::write(&host.program, []).unwrap();

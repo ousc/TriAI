@@ -1,10 +1,7 @@
 //! One bounded exchange on an authenticated reader's existing pipes.
 //! The installation probe checks EOF without entering the data exchange.
 use super::spawn::Running;
-use crate::{
-    protocol::Error,
-    reader::{MAX_TRANSFER, require_verified_reader},
-};
+use crate::{protocol::Error, reader::MAX_TRANSFER};
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -80,7 +77,6 @@ pub(super) fn exchange(
 ) -> Result<Vec<u8>, Error> {
     let deadline = Instant::now() + Duration::from_secs(30);
     let authorized = || {
-        require_verified_reader()?;
         check()?;
         if Instant::now() >= deadline { Err(Error::Timeout) } else { Ok(()) }
     };

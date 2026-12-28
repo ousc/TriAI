@@ -92,6 +92,8 @@ def platform_checks(grouped, logs, identities):
 
 
 def review(root, policy, trust, isolation_policy, now):
+    policies = (policy, trust, isolation_policy)
+    before = [isolation.snapshot(path) for path in policies]
     control = isolation.external(root, policy)
     fields(control, "reviewer trust_sha256 isolation_sha256 review_sha256 issued_at expires_at")
     isolation.fresh(control["issued_at"], control["expires_at"], now)
@@ -101,7 +103,7 @@ def review(root, policy, trust, isolation_policy, now):
     signer = isolation.external(root, trust)
     require(digest(trust) == control["trust_sha256"])
     require(signer["approval_id"] == expected["approval_id"])
-    require(control["reviewer"] != expected["reviewer"])
+    require(control["reviewer"].casefold() != expected["reviewer"].casefold())
     records.review(root, expected["commit"], expected["version"], expected["run_id"],
                    expected["attempt"], trust)
     final = root / "final"
@@ -116,7 +118,8 @@ def review(root, policy, trust, isolation_policy, now):
     fields(summary, "reviewer environment signing_credentials inventory_sha256 rows")
     isolation.text(summary["environment"])
     require(summary["reviewer"] == control["reviewer"] and summary["signing_credentials"] is False)
-    require(summary["environment"] not in (expected["sign_environment"], expected["publish_environment"]))
+    isolation.separate_environments(summary["environment"], expected["sign_environment"],
+                                    expected["publish_environment"])
     require(summary["inventory_sha256"] == digest(final / "inventory.json"))
     require(isinstance(summary["rows"], list) and len(summary["rows"]) == 5)
     grouped = {name: {} for name in records.CHECKS}
@@ -138,6 +141,7 @@ def review(root, policy, trust, isolation_policy, now):
     require(not builds)
     require(receipts.check(inventory, installs) == 5)
     platform_checks(grouped, logs, signer["identities"])
+    isolation.equal([isolation.snapshot(path) for path in policies], before)
     return 5
 
 

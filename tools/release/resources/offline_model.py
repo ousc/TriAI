@@ -7,7 +7,10 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from inventory import TARGETS, digest, encode, regular, require
+if __package__:
+    from .inventory import TARGETS, digest, encode, regular, require
+else:
+    from inventory import TARGETS, digest, encode, regular, require
 from verify_artifacts import snapshot, unique_object
 
 ASSETS = ("license", "weights", "tokenizer", "runtime", "launcher")

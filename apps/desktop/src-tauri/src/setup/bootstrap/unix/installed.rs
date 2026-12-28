@@ -103,6 +103,11 @@ fn grammar_root(resources: &Path) -> Reply<(PathBuf, &'static str)> {
     let grammar = resources.join("staged");
     verify(&grammar.join("resources.json"), Some(digest), false)?;
     executable(&grammar.join("assets/grammar/triai-syntax"))?;
+    if let Some(pin) = option_env!("TRIAI_INSTALLED_MODEL_SHA256") {
+        let model = grammar.join("assets/model");
+        verify(&model.join("installation.json"), Some(pin), false)?;
+        executable(&model.join("triai-embed-worker"))?;
+    }
     Ok((grammar, digest))
 }
 
@@ -207,14 +212,11 @@ pub(super) fn workspace(expected: &Value, api_digest: Option<&str>) -> Reply<Str
     super::super::workspace(expected, api_digest)
 }
 
-#[cfg(all(installed_bootstrap, target_os = "linux"))]
+#[cfg(installed_bootstrap)]
 fn published_mode(mut host: Host, expected: &Value) -> Reply<Host> {
     // The published workspace must identify exactly one namespace. Do not
     // infer a mode from checkout count or retry a failed receipt in another mode.
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-    let dir = File::from(open(&host.store, flags, Mode::empty()).map_err(|_| "STALE")?);
-    let meta = dir.metadata().map_err(|_| "STALE")?;
-    if meta.uid() != geteuid().as_raw() || meta.mode() & 0o077 != 0 { return Err("STALE"); }
+    let dir = host.publication_directory()?;
     let saved = super::private_bytes(&dir, "workspace", 256)?;
     let syntax = saved == host.workspace.as_bytes();
     let api = if host.allow.len() == 2 {
@@ -233,20 +235,25 @@ fn published_mode(mut host: Host, expected: &Value) -> Reply<Host> {
 }
 
 pub(super) fn configured(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
-    // The Mac package must still carry a fully verified set of sidecars.
-    // Only the producer is runnable; no offline reader grants exist yet.
+    // Producer grants always require live picker roots on Mac.
     #[cfg(target_os = "macos")]
     if roots.is_none() { return Err(DENY); }
     describe(expected, roots)
 }
 
 #[cfg(all(installed_bootstrap, target_os = "macos"))]
+pub(super) fn published_host(expected: &Value) -> Reply<Host> {
+    let host = describe(expected, None)?;
+    host.validate_store()?;
+    Ok(host)
+}
+
+#[cfg(all(installed_bootstrap, target_os = "macos"))]
 pub(super) fn verify_published_selection(expected: &Value, expected_workspace: &str) -> Reply<()> {
     // No picker roots, no filesystem access to the saved checkout paths.
     // Keep the description private: the summary confers no launch authority.
-    let host = describe(expected, None)?;
-    if host.workspace != expected_workspace { return Err("STALE"); }
-    host.check_publication(expected, false)
+    if workspace(expected, None)? != expected_workspace { return Err("STALE"); }
+    describe(expected, None).map(|_| ())
 }
 
 fn describe(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
@@ -261,6 +268,10 @@ fn describe(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
     for (index, row) in rows.iter().enumerate() {
         let path = Path::new(row["path"].as_str().ok_or(DENY)?);
         absolute(path)?;
+        #[cfg(target_os = "macos")]
+        if path.starts_with(installed.program.ancestors().nth(3).ok_or(DENY)?) {
+            return Err(DENY);
+        }
         if installed.store.starts_with(path) || path.starts_with(&installed.store)
             || installed.program.starts_with(path) || installed.grammar.starts_with(path)
             || allow.iter().any(|prior: &PathBuf| prior == path)
@@ -309,9 +320,11 @@ fn describe(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
         position_sources: None,
         #[cfg(target_os = "linux")]
         call_sources: None,
+        #[cfg(target_os = "linux")]
+        archive_sources: None,
         expected: roots.is_none().then(|| expected.clone()),
     };
-    #[cfg(all(installed_bootstrap, target_os = "linux"))]
+    #[cfg(installed_bootstrap)]
     if roots.is_none() { return published_mode(host, expected); }
     Ok(host)
 }

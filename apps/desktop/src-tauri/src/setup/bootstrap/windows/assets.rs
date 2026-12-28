@@ -32,7 +32,7 @@ fn digest(value: Option<&str>) -> Result<&str, &'static str> {
     }).ok_or(DENY)
 }
 
-fn spelling(path: &Path) -> Result<&str, &'static str> {
+pub(super) fn spelling(path: &Path) -> Result<&str, &'static str> {
     let text = path.to_str().ok_or(DENY)?;
     Ok(text.strip_prefix(r"\\?\").unwrap_or(text))
 }
@@ -79,7 +79,9 @@ fn grammar(pins: &mut Vec<File>, stage: &Path, expected: &str) -> Result<(), &'s
 }
 
 pub(super) fn pin(resources: &Path) -> Result<(PathBuf, PathBuf, String, Vec<File>), &'static str> {
-    if env::var_os("TRIAI_INITIAL_HOST").is_some() || env::var_os("TRIAI_LOCAL_MODEL_SHA256").is_some() {
+    if env::var_os("TRIAI_INITIAL_HOST").is_some() || env::var_os("TRIAI_LOCAL_MODEL_SHA256").is_some()
+        || env::var_os("TRIAI_INSTALLED_MODEL_SHA256").is_some()
+    {
         return Err(DENY);
     }
     let manifest = digest(option_env!("TRIAI_INSTALLED_RESOURCES_SHA256"))?;
@@ -106,4 +108,41 @@ pub(super) fn pin(resources: &Path) -> Result<(PathBuf, PathBuf, String, Vec<Fil
     let stage = bin.join("staged");
     grammar(&mut pins, &stage, manifest)?;
     Ok((program, stage, manifest.to_owned(), pins))
+}
+
+pub(super) fn model(stage: &Path) -> Result<Vec<File>, &'static str> {
+    let pin = digest(option_env!("TRIAI_INSTALLED_MODEL_SHA256"))?;
+    let root = stage.join("assets").join("model");
+    let mut pins = triai_daemon::windows_policy::pin_model(&root, pin).map_err(|_| DENY)?;
+    // The installation pin authenticates inference inputs. Independently
+    // require the same files to be cleared for redistribution in this build.
+    let mut raw = Vec::new();
+    hold(&mut pins, &stage.join("resources.json"))?.take(MANIFEST_LIMIT + 1)
+        .read_to_end(&mut raw).map_err(|_| DENY)?;
+    if raw.len() as u64 > MANIFEST_LIMIT
+        || format!("{:x}", Sha256::digest(&raw)) != digest(option_env!("TRIAI_INSTALLED_RESOURCES_SHA256"))?
+    { return Err(DENY); }
+    let rows: Vec<Asset> = serde_json::from_slice(&raw).map_err(|_| DENY)?;
+    raw.clear();
+    hold(&mut pins, &root.join("installation.json"))?.take(1_048_577)
+        .read_to_end(&mut raw).map_err(|_| DENY)?;
+    if raw.len() > 1_048_576 || format!("{:x}", Sha256::digest(&raw)) != pin { return Err(DENY); }
+    let manifest: serde_json::Value = serde_json::from_slice(&raw).map_err(|_| DENY)?;
+    let license = format!("model/{}", manifest["license"]["file"].as_str().ok_or(DENY)?);
+    let license_hash = manifest["license"]["sha256"].as_str().ok_or(DENY)?;
+    let mut files = std::collections::BTreeMap::from([("model/installation.json".to_owned(), pin)]);
+    for role in ["tokenizer", "weights", "runtime", "launcher"] {
+        let path = format!("model/{}", manifest[role]["file"].as_str().ok_or(DENY)?);
+        let hash = manifest[role]["sha256"].as_str().ok_or(DENY)?;
+        if files.insert(path, hash).is_some() { return Err(DENY); }
+    }
+    for row in rows.into_iter().filter(|row| row.kind == "model"
+        || row.path.starts_with("model/") || row.license.starts_with("model/"))
+    {
+        if row.kind != "model" || !row.redistribute || row.license != license
+            || row.license_sha256 != license_hash || files.remove(&row.path) != Some(row.sha256.as_str())
+        { return Err(DENY); }
+    }
+    if !files.is_empty() { return Err(DENY); }
+    Ok(pins)
 }

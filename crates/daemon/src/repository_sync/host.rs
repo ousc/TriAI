@@ -1,13 +1,20 @@
-//! Explicit per-repository Linux host. The caller owns this handle outside
+//! Per-repository synchronization host. The caller owns this handle outside
 //! any window. Closing a desktop session never drops the background driver.
 
+use super::{Backend, backend::Manager, driver::{Authorization,Driver}};
+use crate::protocol::Error;
+#[cfg(target_os="linux")]
 use super::{
-    Action,Backend,Status,backend::Manager,driver::{Authorization,Driver},
-    port::{DesktopGrant,DirectoryReader,PublicationReader,Server,SourceReader},registry::Registry,
+    Action,Status,
+    port::{DesktopGrant,DirectoryReader,PublicationReader,Server,SourceReader},
 };
-use crate::protocol::{Error,Scope,local::{LocalInput,LocalOutput}};
+use super::registry::Registry;
+#[cfg(target_os="linux")]
+use crate::protocol::{Scope,local::{LocalInput,LocalOutput}};
+#[cfg(target_os="linux")]
+use std::{net::Shutdown,os::unix::net::UnixStream,process::ExitStatus};
 use std::{
-    net::Shutdown,os::unix::net::UnixStream,path::{Path,PathBuf},process::ExitStatus,
+    path::{Path,PathBuf},
     sync::{Arc,Mutex,atomic::{AtomicBool,Ordering},mpsc},
     thread::{self,JoinHandle},time::{Duration,SystemTime,UNIX_EPOCH},
 };
@@ -17,6 +24,7 @@ struct Policy{
     initial:Registry,
     revoked:AtomicBool,
     resources:Option<Authorization>,
+    #[cfg(target_os="linux")]
     desktop_policy:Option<Authorization>,
 }
 
@@ -30,6 +38,7 @@ impl Policy{
         }
         Ok(())
     }
+    #[cfg(target_os="linux")]
     fn desktop(&self)->Result<DesktopGrant,Error>{
         self.sync()?;
         let grant=self.initial.authorize(&self.path)?;
@@ -43,18 +52,21 @@ impl Policy{
 struct Shared{
     policy:Arc<Policy>,
     driver:Mutex<Option<Driver>>,
-    socket:Mutex<Option<UnixStream>>,
+    #[cfg(target_os="linux")]
+    socket:Mutex<Option<(UnixStream,Option<Authorization>)>>,
 }
 
 impl Shared{
+    #[cfg(target_os="linux")]
     fn disconnect(&self){
-        if let Some(socket)=self.socket.lock().unwrap_or_else(|e|e.into_inner()).take(){
+        if let Some((socket,_))=self.socket.lock().unwrap_or_else(|e|e.into_inner()).take(){
             let _=socket.shutdown(Shutdown::Both);
         }
     }
 
     fn stop(&self,revoke:bool)->Result<(),Error>{
         if revoke{self.policy.revoked.store(true,Ordering::Release)}
+        #[cfg(target_os="linux")]
         self.disconnect();
         let driver=self.driver.lock().unwrap_or_else(|e|e.into_inner()).take();
         match driver{
@@ -69,8 +81,11 @@ impl Shared{
             self.stop(true)?;
             return Err(Error::Forbidden)
         }
+        #[cfg(target_os="linux")]
         let mut socket=self.socket.lock().map_err(|_|Error::Internal)?;
-        if let Some(port)=socket.take_if(|_|self.policy.desktop().is_err()){
+        #[cfg(target_os="linux")]
+        if let Some((port,_))=socket.take_if(|(_,grant)|self.policy.desktop().is_err()
+            || grant.as_ref().is_some_and(|check|check().is_err())){
             let _=port.shutdown(Shutdown::Both);
         }
         Ok(())
@@ -79,7 +94,9 @@ impl Shared{
 
 // Neither the management thread nor the window owns the driver. Repeat
 // authorization under the backend lock for mutations queued behind a change.
+#[cfg(target_os="linux")]
 struct Desktop(Arc<Shared>);
+#[cfg(target_os="linux")]
 impl Backend for Desktop{
     fn jobs(&self,scope:&Scope<'_>,input:LocalInput)->Result<LocalOutput,Error>{
         let lock=self.0.driver.lock().map_err(|_|Error::Internal)?;
@@ -101,22 +118,25 @@ impl Backend for Desktop{
 
 pub struct Host{
     shared:Arc<Shared>,
+    #[cfg(target_os="linux")]
     desktop:Option<super::port::DesktopIdentity>,
     stop:mpsc::Sender<()>,
     monitor:Option<JoinHandle<Result<(),Error>>>,
     // Signalled after the socket and all backend handles have been dropped.
     // The worker then only reaps its child, even if the GUI remains alive.
+    #[cfg(target_os="linux")]
     disconnected:Option<mpsc::Receiver<()>>,
+    #[cfg(target_os="linux")]
     exit:Option<mpsc::Receiver<std::io::Result<ExitStatus>>>,
 }
 
-#[cfg(all(feature="native",target_arch="x86_64"))]
+#[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
 pub(crate) struct Terminal {
     shared: Arc<Shared>,
     pub(crate) binding: crate::tui::Binding,
 }
 
-#[cfg(all(feature="native",target_arch="x86_64"))]
+#[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
 impl Terminal {
     pub(crate) fn current(&self) -> Result<(),Error> { self.shared.policy.sync() }
 
@@ -131,12 +151,96 @@ impl Terminal {
         let driver=lock.as_ref().ok_or(Error::Forbidden)?;
         let access=super::Access{repository:&self.binding.repository,
             profiles:&self.binding.profiles,dependencies:&self.binding.dependencies};
-        driver.terminal_dispatch(&access,scope,request,live)
+        driver.dispatch_locked(super::driver::Dispatch::Terminal,&access,scope,request,live)
+    }
+}
+
+/// A local-user control grant has no desktop image identity. A weak handle
+/// never keeps a stopped driver alive, and carries no authorization by itself.
+#[cfg(feature="native")]
+pub(crate) struct DesktopHandle(std::sync::Weak<Shared>);
+
+#[cfg(feature="native")]
+impl DesktopHandle {
+    pub(crate) fn dispatch(
+        &self,
+        request:&crate::protocol::Request,
+        live:&dyn Fn()->Result<(),Error>,
+    )->Result<crate::protocol::Response,Error>{
+        use crate::protocol::{Permission,Scope};
+        use std::collections::BTreeSet;
+        let shared=self.0.upgrade().ok_or(Error::Forbidden)?;
+        let policy=&shared.policy;
+        let check=||{
+            live()?;
+            policy.sync()?;
+            // Never substitute file access for a registered desktop identity.
+            // authorize_sync intentionally ignores desktop-only grant changes.
+            if policy.initial.grant().is_ok() || Registry::load(&policy.path)?.grant().is_ok(){
+                return Err(Error::Forbidden)
+            }
+            live()
+        };
+        check()?;
+        let registry=&policy.initial;
+        let workspace=registry.workspace();
+        let repository=registry.repository();
+        if request.args["workspace"]!=workspace || request.args["repository"]!=repository {
+            return Err(Error::Forbidden)
+        }
+        let (profiles,dependencies)=registry.recipes().into_iter()
+            .map(|recipe|(recipe.profile,recipe.dependencies)).unzip();
+        // Manager::resolve additionally checks the exact pair on each edit.
+        let access=super::Access{repository,profiles:&profiles,dependencies:&dependencies};
+        let permissions=BTreeSet::from([Permission::Read,Permission::Manage]);
+        let scope=Scope{workspace,permissions:&permissions};
+        let result={
+            let lock=shared.driver.try_lock().map_err(|error|match error{
+                std::sync::TryLockError::WouldBlock=>Error::Busy,
+                std::sync::TryLockError::Poisoned(_)=>Error::Internal,
+            })?;
+            let driver=lock.as_ref().ok_or(Error::Forbidden)?;
+            driver.dispatch_locked(super::driver::Dispatch::LocalUser,&access,&scope,request,&check)
+        };
+        check()?;
+        result
     }
 }
 
 impl Host{
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(feature="native")]
+    pub(super) fn desktop_handle(&self)->Result<DesktopHandle,Error>{
+        let policy=&self.shared.policy;
+        policy.sync()?;
+        if policy.initial.grant().is_ok() || Registry::load(&policy.path)?.grant().is_ok(){
+            return Err(Error::Forbidden)
+        }
+        Ok(DesktopHandle(Arc::downgrade(&self.shared)))
+    }
+    #[cfg(feature="native")]
+    pub(super) fn read_authority(&self)->Authorization{
+        let weak=Arc::downgrade(&self.shared);
+        Arc::new(move||{
+            let shared=weak.upgrade().ok_or(Error::Forbidden)?;
+            shared.policy.sync()?;
+            if shared.driver.lock().map_err(|_|Error::Internal)?.is_none(){
+                return Err(Error::Forbidden)
+            }
+            Ok(())
+        })
+    }
+
+    #[cfg(feature="native")]
+    pub(super) fn read_selector(&self)->super::fleet::ReadSelector{
+        let weak=Arc::downgrade(&self.shared);
+        Arc::new(move|release|{
+            let shared=weak.upgrade().ok_or(Error::Forbidden)?;
+            shared.policy.sync()?;
+            let lock=shared.driver.lock().map_err(|_|Error::Internal)?;
+            lock.as_ref().ok_or(Error::Forbidden)?.select_pin(release)
+        })
+    }
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn terminal(&self)->Result<Terminal,Error>{
         if !self.running(){return Err(Error::Forbidden)}
         let registry=&self.shared.policy.initial;
@@ -162,9 +266,12 @@ impl Host{
         factory:impl FnOnce(Manager,Authorization)->Result<Driver,Error>,
     )->Result<Self,Error>{
         if !registry_file.is_absolute()||!store_root.is_absolute(){return Err(Error::Forbidden)}
+        #[cfg(not(target_os="linux"))]
+        if desktop_policy.is_some(){return Err(Error::Forbidden)}
         let initial=Registry::load(registry_file)?;
         let policy=Arc::new(Policy{
-            path:registry_file.to_owned(),initial,revoked:AtomicBool::new(false),resources,desktop_policy,
+            path:registry_file.to_owned(),initial,revoked:AtomicBool::new(false),resources,
+            #[cfg(target_os="linux")] desktop_policy,
         });
         policy.sync()?;
         let reg=&policy.initial;
@@ -179,7 +286,8 @@ impl Host{
             driver.revoke()?;
             return Err(Error::Forbidden)
         }
-        let shared=Arc::new(Shared{policy,driver:Mutex::new(Some(driver)),socket:Mutex::new(None)});
+        let shared=Arc::new(Shared{policy,driver:Mutex::new(Some(driver)),
+            #[cfg(target_os="linux")] socket:Mutex::new(None)});
         let (stop,requests)=mpsc::channel();
         let check=Arc::clone(&shared);
         let monitor=thread::Builder::new().name("triai-sync-grants".into()).spawn(move||{
@@ -188,7 +296,10 @@ impl Host{
             }
             Ok(())
         }).map_err(|_|Error::Internal)?;
-        Ok(Self{shared,stop,monitor:Some(monitor),disconnected:None,exit:None,desktop:None})
+        Ok(Self{shared,stop,monitor:Some(monitor),
+            #[cfg(target_os="linux")] disconnected:None,
+            #[cfg(target_os="linux")] exit:None,
+            #[cfg(target_os="linux")] desktop:None})
     }
 
     /// Promptly apply a registry notification in addition to periodic checks.
@@ -200,6 +311,10 @@ impl Host{
             .is_ok_and(|d|d.as_ref().is_some_and(|driver|driver.status().is_ok()))
     }
 
+}
+
+#[cfg(target_os="linux")]
+impl Host {
     /// Start only the registered image on a fresh anonymous management port.
     /// An already-open window is never replaced by another launch.
     pub fn open_desktop(&mut self,desktop:&Path)->Result<(),Error>{
@@ -212,8 +327,16 @@ impl Host{
 
     pub(super) fn launch_desktop(&mut self,desktop:&Path,instance:Option<&crate::instance::Instance>,
         source:Option<SourceReader>,directory:Option<DirectoryReader>,publications:Option<PublicationReader>)->Result<(),Error>{
+        self.launch_window(desktop,instance,source,directory,publications,None)
+    }
+
+    pub(super) fn launch_window(&mut self,desktop:&Path,instance:Option<&crate::instance::Instance>,
+        source:Option<SourceReader>,directory:Option<DirectoryReader>,publications:Option<PublicationReader>,
+        bindings:Option<(SourceReader,Authorization)>)->Result<(),Error>{
         self.refresh()?;
         self.shared.policy.desktop()?;
+        let watch=bindings.as_ref().map(|(_,check)|check.clone());
+        if let Some(check)=&watch{check()?;}
         if self.disconnected.as_ref().is_some_and(|rx|matches!(rx.try_recv(),Err(mpsc::TryRecvError::Empty))){
             return Err(Error::Busy)
         }
@@ -229,10 +352,15 @@ impl Host{
         let (finish,exit)=mpsc::channel();
         thread::Builder::new().name("triai-sync-desktop".into()).spawn(move||{
             let policy=Arc::clone(&shared.policy);
-            let mut server=match Server::spawn_for_store(&image,move||policy.desktop(),store.as_deref(),source,directory,publications){
+            let editor=bindings.as_ref().map(|(_,check)|check.clone());
+            let mut server=match Server::spawn_for_store(&image,move||{
+                if let Some(check)=&editor{check()?;}
+                policy.desktop()
+            },store.as_deref(),source,directory,publications){
                 Ok(server)=>server,
                 Err(error)=>{let _=started.send(Err(error));return}
             };
+            if let Some((handle,_))=bindings {server.attach_bindings(handle);}
             match server.shutdown_handle(){
                 Ok(handle)=>{
                     if started.send(Ok((handle,server.desktop_identity()))).is_ok(){
@@ -250,7 +378,7 @@ impl Host{
         self.desktop=Some(identity);
         self.disconnected=Some(disconnected);
         self.exit=Some(exit);
-        *self.shared.socket.lock().map_err(|_|Error::Internal)?=Some(handle);
+        *self.shared.socket.lock().map_err(|_|Error::Internal)?=Some((handle,watch));
         if let Err(error)=self.shared.policy.desktop(){
             self.close_desktop()?;
             return Err(error)
@@ -298,14 +426,20 @@ impl Host{
         Ok(())
     }
 
+}
+
+impl Host {
     fn finish(&mut self,revoke:bool)->Result<(),Error>{
         let Some(monitor)=self.monitor.take() else{return Ok(())};
         let _=self.stop.send(());
         let revoked=revoke||self.shared.policy.sync().is_err();
         let stopped=self.shared.stop(revoked);
+        #[cfg(target_os="linux")]
         let closed=self.close_desktop();
         let watched=monitor.join().map_err(|_|Error::Internal)?;
-        stopped.and(closed)?;
+        stopped?;
+        #[cfg(target_os="linux")]
+        closed?;
         match watched{
             Err(Error::Forbidden) if revoked=>Ok(()),
             other=>other,
@@ -320,7 +454,7 @@ impl Drop for Host{
     fn drop(&mut self){let _=self.finish(false);}
 }
 
-#[cfg(test)]
+#[cfg(all(test,target_os="linux"))]
 mod tests{
     use super::*;
     use crate::repository_sync::Selection;

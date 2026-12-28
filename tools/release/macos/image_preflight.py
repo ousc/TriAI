@@ -19,7 +19,7 @@ from build_identity import load
 from internal_archives import format_header, require
 from macos.host_preflight import TARGETS, UniquePlist, inspect_app
 from macos.placement import verify as verify_placement
-from resources import verify_agent_assets, verify_resources
+from resources import integration_index, verify_agent_assets, verify_resources
 from stage_bundle import COMPLETE_PROGRAMS
 from verify_artifacts import digest, snapshot
 
@@ -153,24 +153,88 @@ def grammar_digest(resources):
     return matches[0]
 
 
-def installed(volume, target, host_sha256, sidecar_sha256, grammar_sha256):
+def _launch_inputs(app):
+    # Match setup/bootstrap/unix/installed.rs::locate and unix.rs::bundle.
+    # The final owner's identity and ancestors above the .app are only
+    # meaningful after Finder copies the bundle to its destination.
+    contents = app / "Contents"
+    programs = contents / "MacOS"
+    resources = contents / "Resources"
+    staged = resources / "staged"
+    for directory in (app, contents, programs, resources, staged):
+        snapshot(directory, folder=True)
+        require(not directory.lstat().st_mode & 0o022,
+                "writable installed program or resource directory: " + directory.name)
+    for name in ("triai-bootstrap", "triai-daemon", "triai-reader"):
+        require(0 < snapshot(programs / name)[2] <= 1 << 30,
+                "program exceeds desktop verification limit: " + name)
+    require(0 < snapshot(staged / "resources.json")[2] <= 16 << 20,
+            "resource manifest exceeds desktop verification limit")
+    pending = [staged]
+    remaining = 4096
+    while pending:
+        for path in pending.pop().iterdir():
+            remaining -= 1
+            require(remaining >= 0, "too many installed resource entries for desktop startup")
+            mode = path.lstat().st_mode
+            require(not mode & 0o022 and (stat.S_ISDIR(mode) or stat.S_ISREG(mode)),
+                    "unsafe installed resource: " + path.name)
+            if stat.S_ISDIR(mode):
+                pending.append(path)
+
+
+def installed(volume, target, host_sha256, sidecar_sha256, grammar_sha256, *, resources=None):
     apps = [p for p in volume.iterdir() if p.suffix.casefold() == ".app"]
     require(len(apps) == 1, "expected one top-level application")
-    report = inspect_app(apps[0], target, host_sha256)
+    model = {}
+    if resources and any(row["kind"] == "model" for row in resources):
+        from resources.bundled_model import native_assets
+        contents = apps[0] / "Contents"
+        for path in (apps[0], contents, contents / "Resources", contents / "Resources/staged",
+                     contents / "Resources/staged/assets"):
+            snapshot(path, folder=True)
+        model = native_assets(contents / "Resources/staged/assets", resources)
+        require(model["launcher"] == contents / "Resources/staged/assets/model/triai-embed-worker",
+                "wrong embedding worker")
+    report = inspect_app(apps[0], target, host_sha256, model=model)
     host = report["executable"]
     require(host not in SIDECARS, "host collides with bundled program")
     expected = {"MacOS/" + k: v for k, v in {**sidecar_sha256, host: host_sha256}.items()}
     require(isinstance(grammar_sha256, str) and re.fullmatch("[0-9a-f]{64}", grammar_sha256)
             and grammar_sha256 not in expected.values(), "unapproved grammar executable")
     expected[GRAMMAR] = grammar_sha256
+    if model:
+        expected[model["launcher"].relative_to(contents).as_posix()] = digest(model["launcher"])
     actual = {name: item["sha256"] for name, item in report["images"].items()
               if item["kind"] == "executable"}
     require(actual == expected, "wrong, missing or extra installed program")
+    _launch_inputs(apps[0])
     for rel in actual:
         mode = (apps[0] / "Contents" / rel).lstat().st_mode
         require(stat.S_ISREG(mode) and mode & 0o100 and not mode & 0o6022,
                 "unsafe installed executable permissions")
     return report
+
+
+def installed_icon(contents):
+    """Follow only the bundle's local icon name. Never resolve a plist-supplied path."""
+    plist = contents / "Info.plist"
+    require(snapshot(plist)[2] <= 1024 * 1024, "oversize Info.plist")
+    details = plistlib.loads(plist.read_bytes(), dict_type=UniquePlist)
+    name = details.get("CFBundleIconFile")
+    require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]+(?:\.icns)?", name)
+            and not details.get("CFBundleIconName"), "invalid or overridden application icon")
+    folder = contents / "Resources"
+    snapshot(folder, folder=True)
+    path = folder / (name if name.endswith(".icns") else name + ".icns")
+    require(path in folder.iterdir(), "missing or misnamed application icon")
+    size = snapshot(path)[2]
+    info = path.lstat()
+    require(16 <= size <= 64 * 1024 * 1024 and info.st_nlink == 1
+            and not info.st_mode & 0o6133, "invalid installed icon file")
+    with path.open("rb") as stream:
+        require(stream.read(8) == b"icns" + size.to_bytes(4, "big"), "invalid icon container")
+    return dict(path=path.relative_to(contents).as_posix(), sha256=digest(path))
 
 
 def inspect_dmg(image, target, host_sha256, sidecar_sha256, resources):
@@ -190,14 +254,19 @@ def inspect_dmg(image, target, host_sha256, sidecar_sha256, resources):
     checksum = digest(image)
     grammar = grammar_digest(resources)
     with mounted(image, checksum) as volume:
-        app = installed(volume, target, host_sha256, sidecar_sha256, grammar)
+        app = installed(volume, target, host_sha256, sidecar_sha256, grammar, resources=resources)
         placement = verify_placement(volume)
-        inventory = installed_resources(volume / app["bundle"] / "Contents", resources)
+        contents = volume / app["bundle"] / "Contents"
+        icon = installed_icon(contents)
+        inventory = installed_resources(contents, resources)
+        index = integration_index(contents / "Resources/staged/assets", resources)
+        require(index.get("target") == target and index.get("version") == app["version"],
+                "installed component inventory is for a different target or version")
     require(snapshot(image) == before and digest(image) == checksum,
             "DMG changed during inspection")
     return dict(scope="macos-mounted-programs-and-resources", target=target, image=image.name,
                 size=before[2], sha256=checksum, application=app, resources=inventory,
-                placement=placement, detached=True)
+                icon=icon, placement=placement, detached=True)
 
 
 if __name__ == "__main__":

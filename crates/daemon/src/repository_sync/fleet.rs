@@ -7,6 +7,16 @@ use std::{collections::BTreeSet,path::{Path,PathBuf}};
 
 type Factory = Box<dyn FnOnce(Manager,Authorization)->Result<Driver,Error> + Send>;
 
+#[cfg(feature="native")]
+mod routes;
+#[cfg(feature="native")]
+pub use routes::{ReadStore, Route, Routes};
+#[cfg(feature="native")]
+pub(crate) use super::host::DesktopHandle;
+#[cfg(feature="native")]
+pub(super) type ReadSelector = std::sync::Arc<dyn Fn(Option<&str>)
+    ->Result<Option<super::driver::SelectionPin>,Error> + Send + Sync>;
+
 /// A one-shot binding to the registry used to approve the host's resources.
 /// No path discovery, automatic desktop launch or fallback Git grants.
 pub struct Startup {
@@ -14,6 +24,8 @@ pub struct Startup {
     path:PathBuf,
     factory:Factory,
     destinations:Vec<usize>,
+    #[cfg(feature="native")]
+    readers:routes::Readers,
     resources:Option<Authorization>,
 }
 
@@ -23,12 +35,31 @@ impl Startup {
     pub fn new(registry:Registry,path:PathBuf,
         factory:impl FnOnce(Manager,Authorization)->Result<Driver,Error> + Send + 'static,
     )->Self{
-        Self{registry,path,factory:Box::new(factory),destinations:Vec::new(),resources:None}
+        Self{registry,path,factory:Box::new(factory),destinations:Vec::new(),resources:None,
+            #[cfg(feature="native")]
+            readers:Default::default(),
+        }
     }
 
-    #[cfg(all(feature="native",target_arch="x86_64"))]
-    pub(crate) fn require_resources(mut self,check:Authorization)->Self{
+    #[cfg(feature="native")]
+    pub fn require_resources(mut self,check:Authorization)->Self{
         self.resources=Some(check);
+        self
+    }
+
+    /// The driver has not started yet. The manager already holds the
+    /// checkpoint lock and knows whether it recovered a previous session.
+    #[cfg(feature="native")]
+    pub(super) fn initial_tracking(mut self, binding:super::Binding)->Self{
+        let factory=self.factory;
+        self.factory=Box::new(move|mut manager,authorize|{
+            if manager.pristine(){
+                authorize()?;
+                manager.change(1,super::Action::Track(binding))?;
+                authorize()?;
+            }
+            factory(manager,authorize)
+        });
         self
     }
 
@@ -38,14 +69,43 @@ impl Startup {
         builder:triai_analysis::workspace::sync_build::Builder,
         targets:super::pipeline::Targets<V>,index:Option<super::pipeline::Indexer>,
     )->Self{
-        use super::pipeline;
+        Self::with_engine(registry,path,mirror,super::pipeline::Engine::Capture(builder),targets,index)
+    }
+
+    #[cfg(feature="native")]
+    pub fn language<V:triai_core::package::EvidenceVerifier+Send+Sync+'static>(
+        registry:Registry,path:PathBuf,mirror:triai_analysis::workspace::mirror::GitMirror,
+        installation:super::pipeline::language::Installation,
+        targets:super::pipeline::Targets<V>,index:Option<super::pipeline::Indexer>,
+    )->Result<Self,Error>{
+        let recipes=registry.recipes();
+        if recipes.is_empty() || recipes.iter().any(|recipe|!installation.accepts(&recipe.inputs)){
+            return Err(Error::Forbidden)
+        }
+        registry.authorize_sync(&path)?;
+        let engine=super::pipeline::Engine::Language(std::sync::Arc::new(installation));
+        Ok(Self::with_engine(registry,path,mirror,engine,targets,index))
+    }
+
+    #[cfg(feature="native")]
+    fn with_engine<V:triai_core::package::EvidenceVerifier+Send+Sync+'static>(
+        registry:Registry,path:PathBuf,mirror:triai_analysis::workspace::mirror::GitMirror,
+        engine:super::pipeline::Engine,
+        targets:super::pipeline::Targets<V>,index:Option<super::pipeline::Indexer>,
+    )->Self{
+        // A missing semantic host cannot silently serve the syntax-only
+        // producer under a semantic recipe, even on a restored branch.
+        let mismatched=matches!(&engine,super::pipeline::Engine::Capture(_))
+            && registry.recipes().iter().any(|recipe|recipe.inputs.producer=="git-language/1");
         // All target Arcs stay alive in the factories during preflight.
         let destinations=targets.values().map(|d|std::sync::Arc::as_ptr(&d.store) as usize).collect();
-        let mut startup=Self::new(registry,path,move|manager,auth|match index{
-            Some(adapter)=>pipeline::start_indexed(manager,mirror,builder,targets,auth,adapter),
-            None=>pipeline::start(manager,mirror,builder,targets,auth),
+        let readers=routes::readers(&targets);
+        let mut startup=Self::new(registry,path,move|manager,auth|{
+            if mismatched{return Err(Error::Forbidden)}
+            super::pipeline::start_inner(manager,mirror,engine,targets,auth,index)
         });
         startup.destinations=destinations;
+        startup.readers=readers;
         startup
     }
 }
@@ -54,6 +114,8 @@ struct Member {
     registry:Registry,
     path:PathBuf,
     host:Host,
+    #[cfg(feature="native")]
+    readers:routes::Readers,
 }
 
 #[must_use = "retain the fleet until service shutdown"]
@@ -62,6 +124,23 @@ pub struct Fleet {
 }
 
 impl Fleet {
+    #[cfg(feature="native")]
+    pub(crate) fn desktop_handle(&self,repository:&str)->Result<DesktopHandle,Error>{
+        let member=self.members.iter().find(|m|m.registry.repository()==repository)
+            .ok_or(Error::Forbidden)?;
+        member.registry.authorize_sync(&member.path)?;
+        member.host.desktop_handle()
+    }
+
+    /// The caller authenticates the independent local user grant. The live
+    /// check runs under the scheduler lock and must not re-enter the fleet.
+    #[cfg(feature="native")]
+    pub(crate) fn desktop_dispatch(&self,repository:&str,request:&crate::protocol::Request,
+        live:&dyn Fn()->Result<(),Error>)->Result<crate::protocol::Response,Error>{
+        live()?;
+        self.desktop_handle(repository)?.dispatch(request,live)
+    }
+
     /// Start in registration order. On failure stop all previously started
     /// workers and release their store locks. Already committed releases stand.
     pub fn start(root:&Path,workspace:&str,entries:Vec<Startup>)->Result<Self,Error>{
@@ -84,7 +163,11 @@ impl Fleet {
             if let Some(check)=&entry.resources{check()?;}
         }
         let mut fleet=Self{members:Vec::with_capacity(entries.len())};
-        for Startup{registry,path,factory,resources,..} in entries{
+        for Startup{registry,path,factory,resources,
+            #[cfg(feature="native")]
+            readers,
+            ..
+        } in entries{
             registry.authorize_sync(&path)?;
             let host=Host::start_checked(root,&path,resources,desktop_policy.clone(),|manager,authorize|{
                 let status=manager.status()?;
@@ -95,7 +178,10 @@ impl Fleet {
                 authorize()?;
                 factory(manager,authorize)
             })?;
-            fleet.members.push(Member{registry,path,host});
+            fleet.members.push(Member{registry,path,host,
+                #[cfg(feature="native")]
+                readers,
+            });
         }
         // An earlier authority may have been withdrawn while opening a later
         // catalog. Never report a partially live set as ready.
@@ -107,8 +193,19 @@ impl Fleet {
         Ok(fleet)
     }
 
+    #[cfg(target_os="linux")]
     fn member(&mut self,repository:&str)->Result<&mut Member,Error>{
         self.members.iter_mut().find(|m|m.registry.repository()==repository).ok_or(Error::Forbidden)
+    }
+
+    #[cfg(target_os="linux")]
+    pub fn open_desktop_with_bindings(&mut self,repository:&str,image:&Path,
+        instance:&crate::instance::Instance,grant:super::port::editor::Grant)->Result<(),Error>{
+        let member=self.member(repository)?;
+        member.registry.authorize(&member.path)?;
+        let authorize=grant.authorize.clone();
+        let editor=grant.bind(instance.root(),member.registry.workspace(),repository)?;
+        member.host.launch_window(image,Some(instance),None,None,None,Some((editor,authorize)))
     }
 
     pub fn running(&self,repository:&str)->bool{
@@ -122,17 +219,19 @@ impl Fleet {
         result
     }
 
+    #[cfg(target_os="linux")]
     pub fn open_desktop(&mut self,repository:&str,executable:&Path)->Result<(),Error>{
         self.open_desktop_for(repository,executable,None)
     }
 
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn terminal(&mut self,repository:&str)->Result<super::host::Terminal,Error>{
         let member=self.member(repository)?;
         member.registry.authorize_sync(&member.path)?;
         member.host.terminal()
     }
 
+    #[cfg(target_os="linux")]
     pub(crate) fn open_desktop_for(&mut self,repository:&str,executable:&Path,instance:Option<&crate::instance::Instance>)->Result<(),Error>{
         let member=self.member(repository)?;
         member.registry.authorize(&member.path)?;
@@ -140,7 +239,7 @@ impl Fleet {
     }
 
     /// Source access must be explicitly attached by the trusted read service.
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn open_desktop_with_source(&mut self,repository:&str,image:&Path,
         instance:&crate::instance::Instance,source:crate::repository_sync::port::SourceReader)->Result<(),Error>{
         let member=self.member(repository)?;
@@ -149,7 +248,7 @@ impl Fleet {
     }
 
     /// Directory listings and original source are independent desktop grants.
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn open_desktop_with_directory(&mut self,repository:&str,image:&Path,
         instance:&crate::instance::Instance,source:Option<super::port::SourceReader>,
         directory:super::port::DirectoryReader)->Result<(),Error>{
@@ -158,7 +257,7 @@ impl Fleet {
         member.host.launch_desktop(image,Some(instance),source,Some(directory),None)
     }
 
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn call_permits(&mut self,repository:&str)->Result<&[super::registry::CallPermit],Error>{
         let member=self.member(repository)?;
         member.registry.authorize(&member.path)?;
@@ -167,35 +266,43 @@ impl Fleet {
 
     /// History and directory listings are independently approved.
     /// Neither authorizes reading the original files.
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn open_desktop_with_publications(&mut self,repository:&str,image:&Path,
         instance:&crate::instance::Instance,read:super::port::PublicationReader,
-        directory:Option<super::port::DirectoryReader>,source:Option<super::port::SourceReader>)->Result<(),Error>{
+        (directory,source):(Option<super::port::DirectoryReader>,Option<super::port::SourceReader>),
+        bindings:Option<super::port::editor::Grant>)->Result<(),Error>{
         if source.is_some() && directory.is_some(){return Err(Error::Forbidden)}
         let member=self.member(repository)?;
         member.registry.authorize(&member.path)?;
-        member.host.launch_desktop(image,Some(instance),source,directory,Some(read))
+        let editor=bindings.map(|grant|{
+            let check=grant.authorize.clone();
+            grant.bind(instance.root(),member.registry.workspace(),repository).map(|reader|(reader,check))
+        }).transpose()?;
+        member.host.launch_window(image,Some(instance),source,directory,Some(read),editor)
     }
 
+    #[cfg(target_os="linux")]
     pub fn desktop_pid(&self,repository:&str)->Result<u32,Error>{
         let member=self.members.iter().find(|m|m.registry.repository()==repository).ok_or(Error::Forbidden)?;
         member.registry.authorize(&member.path)?;
         member.host.desktop_pid()
     }
 
-    #[cfg(all(feature="native",target_arch="x86_64"))]
+    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
     pub(crate) fn desktop_read_coverage(&self,repository:&str)->Result<serde_json::Value,Error>{
         let member=self.members.iter().find(|m|m.registry.repository()==repository).ok_or(Error::Forbidden)?;
         member.registry.authorize(&member.path)?;
         member.host.desktop_read_coverage()
     }
 
+    #[cfg(target_os="linux")]
     pub fn close_desktop(&mut self,repository:&str)->Result<(),Error>{
         self.member(repository)?.host.close_desktop()
     }
 
     /// Observe an already launched child even after management was revoked.
     /// Waiting never opens a port or renews a desktop grant.
+    #[cfg(target_os="linux")]
     pub fn wait_desktop(&mut self,repository:&str,timeout:std::time::Duration)
         ->Result<std::process::ExitStatus,Error>{
         self.member(repository)?.host.wait_desktop(timeout)
@@ -216,7 +323,7 @@ impl Drop for Fleet {
     fn drop(&mut self){let _=self.stop();}
 }
 
-#[cfg(test)]
+#[cfg(all(test,target_os="linux"))]
 mod tests{
     use super::*;
     use crate::repository_sync::Selection;

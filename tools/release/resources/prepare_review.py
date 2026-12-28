@@ -146,6 +146,35 @@ def link_appindicator_notices(report):
     }
 
 
+# These archives supply a license expression but no standalone library
+# license. Keep the published declaration distinct from the reference text.
+def declared_library(row, include):
+    pins = {
+        "htmlescape": ("0.3.1", "e9025058dae765dee5070ec375f591e2ba14638c63feff74f13805a72e523163",
+            "https://github.com/veddan/rust-htmlescape", "Apache-2.0 / MIT / MPL-2.0",
+            "Apache-2.0", "Viktor Dahl", ROOT, "LICENSE",
+            "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            "https://www.apache.org/licenses/LICENSE-2.0"),
+        "random_word": ("0.5.3", "a624195e0ebed209339a96296c5cee20400354f834b49cc5a7da4f4c38b14d88",
+            "https://github.com/MitchellRhysHall/random_word", "MIT", "MIT",
+            "MitchellRhysHall/random_word", SOURCES / "cargo", "MIT.txt",
+            "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
+            "https://github.com/spdx/license-list-data/blob/67703f3a37fea2bb626dd88c4ac8adb7f8113209/text/MIT.txt"),
+    }
+    if row["name"] not in pins:
+        return
+    version, checksum, repo, declared, selected, credit, folder, path, sha, source = pins[row["name"]]
+    require((row["version"], row["checksum"], row.get("repository"), row.get("declared_license"))
+            == (version, checksum, repo, declared) and not row["errors"],
+            "unrecognized library license declaration: " + row["name"])
+    text = read(folder, path, sha, MIB)
+    row["library_declaration"] = dict(member="Cargo.toml", declaration=declared,
+        selected=selected, reference=source, reference_sha256=sha, attribution=credit)
+    header = (f'{credit} / {repo}\n{row["source_url"]} / SHA-256 {checksum}\n'
+              f'Cargo.toml: license = "{declared}"\n{selected} reference text: {source}\n\n')
+    include(row, "Cargo.toml / " + selected, header.encode() + text)
+
+
 def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, gaps):
     from cargo_notices import scan
 
@@ -189,6 +218,7 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
     for row in report["packages"]:
         if row["errors"] or "missing_root_license" not in row["gaps"]:
             continue
+        declared_library(row, include)
         # The pinned selectors declaration explicitly names this license.
         # Record its published terms separately from the archive evidence.
         if row["name"] == "selectors" and row["version"] == "0.36.1":
@@ -290,9 +320,10 @@ def cargo_files(homes, inputs, files, native, grammar, runner_lock, fragments, g
 
 def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None, npm_cache=None,
             tauri_cli=None, tauri_version=None, tauri_sha256=None,
-            openssl_root=None, openssl_license=None):
+            openssl_root=None, openssl_license=None, frontend_scope=None):
     require(not destination.exists() and not destination.is_symlink(), "destination exists")
     require(npm_cache is None or frontend is not None, "--npm-cache requires --frontend")
+    require(frontend_scope is None or frontend is not None, "--frontend-scope requires --frontend")
     supplied = [v is not None for v in (tauri_cli, tauri_version, tauri_sha256)]
     require(all(supplied) or not any(supplied), "supply Tauri CLI archive, version and SHA-256 together")
     require((openssl_root is None) == (openssl_license is None), "supply OpenSSL root and license together")
@@ -344,6 +375,15 @@ def prepare(target, destination, *, cargo=None, frontend=None, runner_lock=None,
             frontend_files(checked, inputs, files, native, gaps, verified=True)
     else:
         frontend_files(frontend, inputs, files, native, gaps)
+    if frontend_scope is None:
+        gaps.append("未核对桌面生产包的虚拟模块、样式与静态资产。")
+    else:
+        from frontend_scope import FILENAME, MARKER, inventory as delivery_inventory
+        raw = read(frontend_scope.parent, frontend_scope.name, limit=16 * MIB)
+        links = delivery_inventory(raw, unpack(files["frontend.json"]), gaps)
+        native.append(("Desktop output / input / license SHA-256", encode(links)))
+        files[FILENAME] = raw
+        native.append((MARKER.decode().rstrip("\n"), hashlib.sha256(raw).hexdigest().encode()))
     if cargo is None:
         gaps.append("未导入 Cargo 依赖许可清单。")
     else:
@@ -386,6 +426,7 @@ if __name__ == "__main__":
     parser.add_argument("--openssl-root", type=Path)
     parser.add_argument("--openssl-license", type=Path)
     parser.add_argument("--frontend", type=Path)
+    parser.add_argument("--frontend-scope", type=Path, help="desktop-delivery/2 report for the current dist")
     parser.add_argument("--npm-cache", type=Path, help="verify all locked frontend archives offline")
     parser.add_argument("--cargo", type=Path, action="append", help="Cargo home for the wider lock scan; repeat as needed")
     parser.add_argument("--runner-lock", type=Path)

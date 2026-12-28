@@ -37,67 +37,106 @@ impl<I: Ord + Clone> Horn<I> {
         heads: impl IntoIterator<Item = (I, I)>,
         premises: impl IntoIterator<Item = (I, I)>,
     ) -> Self {
-        let positive: BTreeSet<_> = supports.into_iter().collect();
-        let mut bodies: BTreeMap<I, BTreeSet<I>> = BTreeMap::new();
-        for (rule, atom) in premises {
-            bodies.entry(rule).or_default().insert(atom);
-        }
-        let mut result = Self {
-            known: positive.clone(),
-            positive,
-            negative: refutations.into_iter().collect(),
-            heads: heads.into_iter().collect(),
-            bodies,
-            trace: Vec::new(),
-        };
-        result.saturate();
-        result
+        Self::try_new(supports, refutations, heads, premises, || {
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .unwrap()
     }
 
-    fn saturate(&mut self) {
+    /// Charge before retaining each input and before expanding each ground
+    /// rule. An interruption drops the entire partial closure and its trace.
+    pub fn try_new<E>(
+        supports: impl IntoIterator<Item = I>,
+        refutations: impl IntoIterator<Item = I>,
+        heads: impl IntoIterator<Item = (I, I)>,
+        premises: impl IntoIterator<Item = (I, I)>,
+        mut charge: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
+        let mut result = Self {
+            known: BTreeSet::new(),
+            positive: BTreeSet::new(),
+            negative: BTreeSet::new(),
+            heads: BTreeSet::new(),
+            bodies: BTreeMap::new(),
+            trace: Vec::new(),
+        };
+        for atom in supports {
+            charge()?;
+            result.known.insert(atom.clone());
+            result.positive.insert(atom);
+        }
+        for atom in refutations {
+            charge()?;
+            result.negative.insert(atom);
+        }
+        for head in heads {
+            charge()?;
+            result.heads.insert(head);
+        }
+        for (rule, atom) in premises {
+            charge()?;
+            result.bodies.entry(rule).or_default().insert(atom);
+        }
+        result.saturate(&mut charge)?;
+        charge()?;
+        Ok(result)
+    }
+
+    fn saturate<E>(&mut self, charge: &mut impl FnMut() -> Result<(), E>) -> Result<(), E> {
         // Match Lean ground order (rule, head). After each step an earlier
         // rule may become ready, taking priority over already pending rules.
-        let rules: Vec<_> = self.heads.iter().collect();
+        let mut rules = Vec::new();
         let mut waiting: BTreeMap<&I, Vec<usize>> = BTreeMap::new();
-        let mut missing = vec![0usize; rules.len()];
+        let mut missing = Vec::new();
         let mut ready = BTreeSet::new();
-        for (i, (rule, head)) in rules.iter().copied().enumerate() {
+        for (rule, head) in &self.heads {
+            charge()?;
             if self.known.contains(head) {
                 continue;
             }
+            let i = rules.len();
+            rules.push((rule, head));
+            missing.push(0usize);
             for atom in self.bodies.get(rule).into_iter().flatten() {
+                charge()?;
                 if !self.known.contains(atom) {
+                    charge()?;
                     waiting.entry(atom).or_default().push(i);
                     missing[i] += 1;
                 }
             }
             if missing[i] == 0 {
+                charge()?;
                 ready.insert(i);
             }
         }
         while let Some(i) = ready.pop_first() {
+            charge()?;
             let (rule, head) = rules[i];
             if !self.known.insert(head.clone()) {
                 continue; // Another justification already supplied this head.
             }
+            let mut body = Vec::new();
+            for atom in self.bodies.get(rule).into_iter().flatten() {
+                charge()?;
+                body.push(atom.clone());
+            }
+            charge()?;
             self.trace.push(Step {
                 rule: rule.clone(),
                 head: head.clone(),
-                body: self
-                    .bodies
-                    .get(rule)
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-                    .collect(),
+                body,
             });
             for j in waiting.remove(head).into_iter().flatten() {
+                charge()?;
                 missing[j] -= 1;
                 if missing[j] == 0 {
+                    charge()?;
                     ready.insert(j);
                 }
             }
         }
+        Ok(())
     }
 
     /// R45 checks the full body even if another rule proved this head.
@@ -135,19 +174,46 @@ impl<I: Ord + Clone> Horn<I> {
     /// from its conclusion and retain only the steps on which it depends.
     /// None denotes no proof; an empty vector denotes direct support.
     pub fn certificate(&self, claim: &I) -> Option<Vec<Step<I>>> {
+        self.try_certificate(claim, || Ok::<(), std::convert::Infallible>(()))
+            .unwrap()
+    }
+
+    /// Bound the reverse proof walk as well as the copies of selected bodies.
+    pub fn try_certificate<E>(
+        &self,
+        claim: &I,
+        mut charge: impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Vec<Step<I>>>, E> {
+        charge()?;
         if !self.proved(claim) {
-            return None;
+            return Ok(None);
         }
         let mut required = BTreeSet::from([claim.clone()]);
         let mut trace = Vec::new();
         for step in self.trace.iter().rev() {
+            charge()?;
             if required.remove(&step.head) {
-                required.extend(step.body.iter().cloned());
-                trace.push(step.clone());
+                let mut body = Vec::new();
+                for atom in &step.body {
+                    charge()?;
+                    required.insert(atom.clone());
+                    body.push(atom.clone());
+                }
+                charge()?;
+                trace.push(Step {
+                    rule: step.rule.clone(),
+                    head: step.head.clone(),
+                    body,
+                });
             }
         }
-        trace.reverse();
-        Some(trace)
+        for i in 0..trace.len() / 2 {
+            charge()?;
+            let other = trace.len() - i - 1;
+            trace.swap(i, other);
+        }
+        charge()?;
+        Ok(Some(trace))
     }
 
     fn replay(&self, trace: &[Step<I>]) -> Option<BTreeSet<I>> {

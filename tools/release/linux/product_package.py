@@ -13,6 +13,7 @@ import tempfile
 from build_identity import load
 from internal_archives import format_header
 from resources import AGENT_FILES, integration_index, regular, require, verify_resources
+from resources.bundled_model import native_assets
 from stage_bundle import COMPLETE_PROGRAMS, binary
 from verify_artifacts import digest, snapshot
 from . import pair_preflight as elf
@@ -25,6 +26,7 @@ ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
 CLIENT_FILES = {name.removeprefix("clients/") for name in AGENT_FILES if name.startswith("clients/")}
 STAGED = Path("usr/lib") / PRODUCT / "staged"
 GRAMMAR = STAGED / "assets/grammar/triai-syntax"
+MODEL_WORKER = STAGED / "assets/model/triai-embed-worker"
 PROGRAMS = tuple(Path("usr/bin") / name for name in (HOST, *COMPLETE_PROGRAMS))
 OPENSSL = {"libssl.so.3", "libcrypto.so.3"}
 SYSTEM_RUNTIME = OPENSSL | {elf.CPP}
@@ -61,6 +63,8 @@ def debian_dependencies(tree):
             "Source: triai\nSection: utils\nPriority: optional\nMaintainer: triAI\n\n"
             "Package: triai\nArchitecture: amd64\nDescription: triAI desktop\n")
         paths = [(tree / name).absolute() for name in (*PROGRAMS, GRAMMAR)]
+        model = native_assets(tree / STAGED / "assets", load(tree / STAGED / "resources.json"))
+        paths.extend(path.absolute() for path in model.values())
         line = subprocess.check_output(
             ["/usr/bin/dpkg-shlibdeps", "-O", *("-e" + str(path) for path in paths)],
             cwd=tmp, env=ENV, text=True, timeout=180).strip()
@@ -122,7 +126,7 @@ def stage_tree(tree, stage, host, icon, skill):
     require("grammar/triai-syntax" in paths, "missing grammar executable")
     for name in sorted(paths):
         install(regular(stage / "assets", name), prefix + "assets/" + name,
-                name == "grammar/triai-syntax")
+                name in ("grammar/triai-syntax", "model/triai-embed-worker"))
     # The input and installation directories have the same relative layout.
     integrations = skill.parents[1]
     snapshot(integrations, folder=True)
@@ -294,8 +298,15 @@ def _dependencies(tree, programs):
     parser = regular(tree, GRAMMAR.as_posix())
     require(stat.S_IMODE(parser.stat().st_mode) == 0o755, "invalid grammar executable mode")
     grammar = {"sha256": digest(parser)}
-    for name, row in [*programs.items(), (GRAMMAR.name, grammar)]:
-        image = elf.inspect(parser if name == GRAMMAR.name else tree/"usr/bin"/name, True)
+    images = [(tree/"usr/bin"/name, row, True) for name, row in programs.items()]
+    images.append((parser, grammar, True))
+    model = native_assets(tree / STAGED / "assets", load(tree / STAGED / "resources.json"))
+    for role, path in model.items():
+        require(role != "launcher" or path == tree / MODEL_WORKER, "wrong worker location")
+        images.append((path, {"sha256": digest(path)}, role == "launcher"))
+    for path, row, executable in images:
+        name = path.name
+        image = elf.inspect(path, executable)
         linked = set(image.dependencies)
         pending = [(name, image)]
         closure = set()
@@ -315,6 +326,8 @@ def _dependencies(tree, programs):
                             for dep in closure), "GUI dependency in "+name)
         row["needed"] = sorted(linked)
         row["closure"] = sorted(closure)
+        if path in model.values():
+            programs[path.relative_to(tree).as_posix()] = row
     return grammar
 
 

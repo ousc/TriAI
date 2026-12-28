@@ -81,8 +81,18 @@ pub struct Private {
 
 impl Private {
     pub fn new() -> Result<Self> {
+        Self::descriptor("")
+    }
+
+    // A cache writer creates descendants through third-party libraries.
+    // Only this directory passes the same owner-only grant to children.
+    pub(crate) fn cache() -> Result<Self> {
+        Self::descriptor("OICI")
+    }
+
+    fn descriptor(flags: &str) -> Result<Self> {
         let sid = current_sid()?;
-        let sddl: Vec<u16> = format!("O:{sid}D:P(A;;FA;;;{sid})").encode_utf16().chain([0]).collect();
+        let sddl: Vec<u16> = format!("O:{sid}D:P(A;{flags};FA;;;{sid})").encode_utf16().chain([0]).collect();
         let mut raw = null_mut();
         // SAFETY: sddl is terminated and contains only a system-generated SID.
         if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(

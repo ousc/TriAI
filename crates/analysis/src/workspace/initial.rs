@@ -4,7 +4,7 @@ use super::{
     capture::{self, Capture, File},
     sync::{Failure, Mode, Plan},
     sync_build::Builder,
-    sync_language::Languages,
+    sync_language::{Languages, Symbol},
 };
 use crate::{git::repository::{self, Registry}, grammar::Tool};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -15,6 +15,8 @@ use triai_core::{
 
 mod verify;
 mod direct;
+pub use crate::production::s02::pipeline::source_semantics;
+pub use super::sync_language::SourceIndex;
 
 const PRODUCER: &str = "triai-syntax";
 const COVERAGE: &[u8] = b"tracked-languages/1";
@@ -245,7 +247,41 @@ pub fn build(
     registry:&Registry,workspace:&str,release:&str,root:&Selected,dependency:Option<&Selected>,
     tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
 )->Result<Initial,Failure>{
-    prepare(Profile::Syntax,registry,workspace,release,root,dependency,tool,cancelled)
+    build_with_index(registry,workspace,release,root,dependency,tool,cancelled)
+        .map(|(initial,_)|initial)
+}
+
+/// The default syntax build and its release-local symbol view share the
+/// verification pass. No extra checkout or parser run is required.
+pub fn build_with_symbols(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependency:Option<&Selected>,
+    tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+)->Result<(Initial,Vec<Symbol>),Failure>{
+    build_with_index(registry,workspace,release,root,dependency,tool,cancelled)
+        .map(|(initial,index)|(initial,index.symbols))
+}
+
+/// Source-only relationships share the snapshot and release of their anchors.
+pub fn build_with_index(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependency:Option<&Selected>,
+    tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+)->Result<(Initial,SourceIndex),Failure>{
+    let (initial,index)=prepare(Profile::Syntax,registry,workspace,release,root,dependency,tool,cancelled)?;
+    Ok((initial,index.ok_or(Failure::Build)?))
+}
+
+/// Explicit document grant, independent from syntax discovery. Keep the
+/// returned index pin with the release for subsequent offline replay.
+pub fn build_with_documents(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependency:Option<&Selected>,
+    tool:Arc<Tool>,documents:&[File],cancelled:&dyn Fn()->bool,
+)->Result<(Initial,super::sync_language::documents::Index),Failure>{
+    use super::sync_language::documents;
+    let pins=observe(registry,root,dependency,cancelled)?;
+    let mut result=build(registry,workspace,release,root,dependency,tool,cancelled)?;
+    let index=documents::attach(&mut result.package,&result.publication,registry,documents,cancelled)?;
+    if observe(registry,root,dependency,cancelled)?!=pins{return Err(Failure::Cancelled)}
+    Ok((result,index))
 }
 
 /// Opt-in for a host that explicitly binds the bare 'api' module to the
@@ -257,12 +293,13 @@ pub fn build_api_slot(
 )->Result<Initial,Failure>{
     if dependency.is_none(){return Err(Failure::Invalid)}
     prepare(Profile::ApiSlot,registry,workspace,release,root,dependency,tool,cancelled)
+        .map(|(initial,_)|initial)
 }
 
 fn prepare(
     profile:Profile,registry:&Registry,workspace:&str,release:&str,root:&Selected,
     dependency:Option<&Selected>,tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
-)->Result<Initial,Failure>{
+)->Result<(Initial,Option<SourceIndex>),Failure>{
     check(cancelled)?;
     if release.is_empty() || release.trim()!=release || release.len()>255 || release.chars().any(char::is_control)
         || dependency.is_some_and(|dep|dep.repository==root.repository){
@@ -299,16 +336,23 @@ fn prepare(
         release:release.into(), review_manifest:"empty/1".into(), runs:Default::default(),
         target:Target{generation:plan.generation,fingerprint:plan.snapshot.fingerprint()},
     };
-    let mut builder=Builder::new(Languages::new(tool.clone(),files.clone()));
+    let (languages, empty)=Languages::first(tool.clone(),files.clone());
+    let mut builder=Builder::new(languages);
     let package=builder.build(&plan,registry,&History::default(),release,cancelled)?;
     let mut result=Initial{package,publication,files};
-    verify::check(&result,tool.clone(),profile,cancelled)?;
-    if profile==Profile::ApiSlot {
+    let symbols=verify::first(&result,tool.clone(),profile,cancelled,
+        (profile==Profile::Syntax).then_some(&empty))?;
+    let index=if profile==Profile::ApiSlot {
         let input=Capture::from_snapshot(registry,plan.snapshot).map_err(|_|Failure::Build)?;
         result.package=direct::derive(&input,&result,tool,cancelled)?;
-    }
+        None
+    }else{
+        let index=SourceIndex::derive(&result.package,symbols,None,cancelled)?;
+        if index.snapshot!=result.publication.target.fingerprint{return Err(Failure::Build)}
+        Some(index)
+    };
     if observe(registry,root,dependency,cancelled)?!=pins{return Err(Failure::Cancelled)}
-    Ok(result)
+    Ok((result,index))
 }
 
 #[cfg(test)]

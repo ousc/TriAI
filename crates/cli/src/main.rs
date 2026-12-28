@@ -14,9 +14,12 @@ fn usage() -> String {
         "Usage: triai <version|self-check|mcp|offline>\ntriai <{}> --json JSON\nSet TRIAI_STORE to the absolute store directory of the local service.\ntriai offline ask FILE RELEASE JSON\ntriai offline <select|explain> FILE RELEASE RULE ARGS\ntriai offline replay HONEY",
         TOOLS.join("|")
     );
-    #[cfg(target_os = "linux")]
+    let help = format!(
+        "{help}\ntriai <search|references|calls|trace|impact> --all-pages --json JSON  (merged items)\ntriai query --all-pages --json JSON    (select or source_symbols, merged rows)\ntriai explain --all-pages --json JSON  (replay, verified Honey JSON)\nStart without a cursor. --all-pages follows continuations on one connection."
+    );
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     return format!("{help}\ntriai mcp --desktop WORKSPACE\ntriai <tool> --desktop WORKSPACE --json JSON");
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     help
 }
 
@@ -24,12 +27,19 @@ fn run_tool(op: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> Exi
     let invalid = ClientError::Tool(triai_daemon::protocol::Error::BadQuery);
     let result = (|| {
         let flag = args.next().ok_or(invalid)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (desktop, flag) = if flag == "--desktop" {
             let id = args.next().and_then(|s| s.into_string().ok())
                 .filter(|id| local::desktop_workspace(id)).ok_or(invalid)?;
             (Some(id), args.next().ok_or(invalid)?)
         } else { (None, flag) };
+        let collect = flag == "--all-pages";
+        let flag = if collect {
+            if op == "context" {
+                return Err(invalid);
+            }
+            args.next().ok_or(invalid)?
+        } else { flag };
         let (Some(payload), None) = (args.next(), args.next()) else {
             return Err(invalid);
         };
@@ -37,15 +47,32 @@ fn run_tool(op: &str, mut args: impl Iterator<Item = std::ffi::OsString>) -> Exi
             return Err(invalid);
         }
         let json: serde_json::Value = serde_json::from_str(payload.to_str().ok_or(invalid)?).map_err(|_| invalid)?;
-        #[cfg(target_os = "linux")]
-        if let Some(id) = desktop {
+        // No invocation inherits a previous process's live session. Only
+        // the page collector may add a cursor it just received on this peer.
+        if json.get("cursor").is_some() || json["request"].get("cursor").is_some() {
+            return Err(invalid);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let mut io = if let Some(id) = desktop {
             if !json.is_object() || (op != "context" || json.get("workspace").is_some())
                 && json["workspace"].as_str() != Some(&id) {
                 return Err(invalid);
             }
-            return local::dispatch(&mut local::Local(Some(local::connect_desktop(&id)?)), op, json);
+            let (connection, context) = local::connect_desktop_context(&id)?;
+            if op == "context" && json.as_object().is_some_and(|fields| {
+                fields.keys().all(|key| key == "workspace")
+            }) {
+                return Ok(context.to_string());
+            }
+            local::Local(Some(connection))
+        } else { local::Local::default() };
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let mut io = local::Local::default();
+        if collect {
+            local::collect_pages(&mut io, op, json)
+        } else {
+            local::dispatch(&mut io, op, json).map(|out| out.to_string())
         }
-        local::dispatch(&mut local::Local::default(), op, json)
     })();
     match result {
         Ok(value) => {
@@ -69,7 +96,7 @@ fn main() -> ExitCode {
     if command.as_deref() == Some(std::ffi::OsStr::new("mcp")) {
         let result = match (args.next(), args.next(), args.next()) {
             (None, None, None) => mcp::run(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             (Some(flag), Some(id), None) if flag == "--desktop"
                 && id.to_str().is_some_and(local::desktop_workspace)
                 && std::env::var_os("TRIAI_STORE").is_none() =>

@@ -45,19 +45,19 @@ def verify_reader(reader, pin, pin_sha256, team, target):
     return observed, before
 
 
-def checkout(commit, env):
+def checkout(commit, env, *, root=ROOT):
     check_commit(commit)
 
     def git(*args):
         return subprocess.check_output(
-            ["/usr/bin/git", "--no-optional-locks", *args], cwd=ROOT,
+            ["/usr/bin/git", "--no-optional-locks", *args], cwd=root,
             stdin=subprocess.DEVNULL, env=env, timeout=60,
         )
 
     require(git("rev-parse", "HEAD").strip() == commit.encode()
             and not git("status", "--porcelain=v1", "--untracked-files=all", "--ignored"),
             "expected a clean, dedicated checkout of the approved commit")
-    return digest(ROOT / "Cargo.lock")
+    return digest(root / "Cargo.lock")
 
 
 def verify_comparison(path, expected_sha256, signed, commit, lock):

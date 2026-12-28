@@ -38,7 +38,8 @@ def review(handoff, handoff_sha256, manifest, inspection, report, daemon_build, 
             and observed["schema"] == "triai-windows-installed-check/1"
             and observed["file_count"] == len(files)
             and all(observed[k] is True for k in
-                    ("pair_verified", "reader_started", "empty_input_refused")),
+                    ("pair_verified", "reader_started", "empty_input_refused",
+                     "dedicated_reader_started")),
             "installation probe does not cover the approved package")
     receipt = next(r for r in signed["result"]["components"] if r["path"] == "triai-reader.exe")
     require(pin["schema"] == "triai-windows-reader-pin/1"

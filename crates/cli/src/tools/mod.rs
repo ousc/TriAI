@@ -112,16 +112,37 @@ impl Tools {
             op: op.into(),
             args,
         };
-        request
-            .validate(
+        if let Err(error) = request.validate(
                 &Scope {
                     workspace: &workspace,
                     permissions,
                 },
                 |_, _| true,
                 &self.plan,
-            )
-            .map_err(ClientError::Tool)?;
+            ) {
+            // The local shape check cannot know which releases exist. On an
+            // invalid expression, check the exact version before reporting a
+            // syntax error. Never forward the rejected payload or consult Head.
+            if error == Error::BadQuery && matches!(op, "query" | "explain")
+                && text(&request.args["workspace"]) && text(&request.args["release"])
+            {
+                let scope = serde_json::json!({
+                    "workspace": workspace,
+                    "release": request.args["release"],
+                });
+                let context = connection.send("context", scope.clone())?;
+                let fields = &CATALOG.operations.get("context").ok_or(BAD)?.output;
+                if !shape(&context, fields.len())
+                    || !fields.iter().all(|key| context.get(key).is_some())
+                    || context["workspace"] != scope["workspace"]
+                    || context["release"] != scope["release"]
+                    || !discovery::valid("context", &scope, &context)
+                {
+                    return Err(BAD);
+                }
+            }
+            return Err(ClientError::Tool(error));
+        }
         let args = &request.args;
         let out = connection.send(op, args.clone())?;
         let fields = &CATALOG.operations.get(op).ok_or(BAD)?.output;
@@ -156,8 +177,10 @@ impl Tools {
             return Err(BAD);
         }
         if op == "context" {
+            // An explicit read of another revision does not move the session default.
             self.pinned
-                .insert(workspace, out["release"].as_str().ok_or(BAD)?.to_owned());
+                .entry(workspace)
+                .or_insert(out["release"].as_str().ok_or(BAD)?.to_owned());
         }
         Ok(out)
     }

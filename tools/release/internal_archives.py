@@ -3,10 +3,11 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 from build_identity import bind, check, load
-from verify_artifacts import digest, validate_rows
+from verify_artifacts import digest, snapshot, validate_rows
 
 
 def require(ok, message):
@@ -15,17 +16,27 @@ def require(ok, message):
 
 
 def directory(root, names):
+    snapshot(root, folder=True)
     require(root.is_dir() and not root.is_symlink() and {p.name for p in root.iterdir()} == names,
             "unexpected, missing or redirected archive directory entry")
 
 
-def plan(root, commit, version, run_id, attempt):
+def plan(root, commit, version, run_id, attempt, *, inventory_id=None):
+    snapshot(root, folder=True)
     folder = root/"internal"
     directory(folder,{"inventory.json","builds.json"})
     inventory, builds = load(folder/"inventory.json"), load(folder/"builds.json")
     validate_rows(inventory,commit,version)
     bind(inventory,builds,"internal",run_id,attempt)
     require(all(row["artifact_id"] < 2**53 for row in builds), "unsafe artifact ID for JavaScript")
+    if inventory_id is not None:
+        require(type(inventory_id) is int and 0 < inventory_id < 2**53
+                and all(row["artifact_id"] != inventory_id for row in builds),
+                "inventory and installer uploads must have separate IDs")
+        for row in builds:
+            suffix = Path(row["name"]).suffix
+            require(row["name"] == f"triai-internal-{version}-{row['target']}{suffix}",
+                    "unsigned producer filename mismatch")
     return sorted(builds,key=lambda row:row["artifact_id"])
 
 
@@ -55,8 +66,8 @@ def format_header(path):
         require(valid, "incorrect installer container")
 
 
-def collect(root, commit, version, run_id, attempt):
-    builds = plan(root,commit,version,run_id,attempt)
+def collect(root, commit, version, run_id, attempt, *, inventory_id=None):
+    builds = plan(root,commit,version,run_id,attempt,inventory_id=inventory_id)
     downloads = root/"by-id"
     directory(downloads,{str(r["artifact_id"]) for r in builds})
     with tempfile.TemporaryDirectory(dir=root) as tmp:
@@ -69,24 +80,61 @@ def collect(root, commit, version, run_id, attempt):
             folder = downloads/str(row["artifact_id"])
             directory(folder,{row["name"]})
             path = folder/row["name"]
+            before = snapshot(path)
             require(path.is_file() and not path.is_symlink() and path.stat().st_size==row["size"]
                     and digest(path)==row["sha256"],"artifact content mismatch")
             format_header(path)
             shutil.copyfile(path,target/"installers"/path.name)
+            require(snapshot(path) == before, "archive changed during transfer")
         count = check(Path(tmp),"internal",commit,version,run_id,attempt)
-        require(plan(root,commit,version,run_id,attempt)==builds,"records changed during validation")
+        require(plan(root,commit,version,run_id,attempt,inventory_id=inventory_id)==builds,
+                "records changed during validation")
         (target/"installers").rename(root/"internal/installers")
     return count
 
 
+def native_inputs(target, tree, built=None):
+    """Use the same pinned OpenSSL and isolated archive checks as the native build."""
+    release = Path(__file__).resolve().parent
+    sys.path.insert(0, str(release.parent / "ci"))
+    from native_deps import check_isolated_archive, check_source, isolation_toolchain
+    from resources.inventory import check_native_ssl
+    from resources import static_ssl
+
+    require(target in static_ssl.TARGETS and target == os.environ["TARGET"],
+            "unexpected static build target")
+    require(Path(os.environ["CMAKE_TOOLCHAIN_FILE"]).resolve(strict=True)
+            == Path(isolation_toolchain()), "unexpected native toolchain")
+    check_source(target, (release.parents[1] / "Cargo.lock").read_text(encoding="utf-8"),
+                 tree.read_text(encoding="utf-8"), os.environ)
+    approved = release / "resources" / "approved" / target
+    staged = Path(os.environ["OPENSSL_DIR"]).resolve(strict=True)
+    require(staged == Path(os.environ["OPENSSL_ROOT_DIR"]).resolve(strict=True),
+            "inconsistent native OpenSSL roots")
+    if target == static_ssl.WINDOWS:
+        check_native_ssl(approved, target, staged)
+    else:
+        prefix = (staged / "include/openssl").resolve(strict=True).parents[1]
+        check_native_ssl(approved, target, prefix, staged)
+    if built is not None:
+        check_isolated_archive(built, target)
+
+
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["native-inputs"]:
+        parser.add_argument("target")
+        parser.add_argument("tree", type=Path)
+        parser.add_argument("--built", type=Path)
+        native_inputs(**vars(parser.parse_args(sys.argv[2:])))
+        sys.exit(0)
     parser.add_argument("command",choices=["plan","collect"])
     parser.add_argument("root",type=Path)
     parser.add_argument("commit")
     parser.add_argument("version")
     parser.add_argument("run_id",type=int)
     parser.add_argument("attempt",type=int)
+    parser.add_argument("--inventory-id",type=int)
     args = vars(parser.parse_args())
     if args.pop("command") == "plan":
         for i,row in enumerate(plan(**args)):

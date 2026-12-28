@@ -5,6 +5,8 @@ use super::{Error, Nat, Report, Row};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
+pub mod wire;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -34,7 +36,9 @@ struct Fields {
 /// Each row is attributable to this exact declaration excerpt. Independently
 /// sourced protocol, mapping and read reports can supply empty sibling lists.
 pub fn project(report: &Report) -> Result<Vec<Row>, Error> {
-    let fields: Fields = report.declaration()?;
+    let Ok(fields) = report.declaration::<Fields>() else {
+        return wire::project(report);
+    };
     let mut rows = BTreeSet::new();
     for record in fields.records {
         rows.insert((
@@ -123,7 +127,9 @@ mod tests {
                 routes::project(&declaration(json!({
                     "contexts":[[0,1]], "emits":[[0,0]], "accepts":[[1,0]],
                     "routes":[{"operation":0,"sender":0,"receiver":1,"gate":0}],
-                    "gates":[{"gate":0,"context":0,"enabled":case!="closed","evidence":"policy"}]
+                    "inputs":[{"deployment":1,"build":1,"context":0,"key":"active","value":case!="closed"}],
+                    "gates":[{"gate":0,"context":0,"evidence":{"deployment":1,"build":1,"context":0,"gate":0,
+                        "routes":[[0,0,1]],"when":{"flag":"active"}}}]
                 })))
                 .unwrap(),
             );

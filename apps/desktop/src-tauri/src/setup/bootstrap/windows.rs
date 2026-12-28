@@ -8,6 +8,10 @@ use triai_daemon::windows_policy::{pin_parent, private_guard, private_stamped};
 mod assets;
 mod process;
 mod receipt;
+#[cfg(installed_bootstrap)]
+mod launch;
+#[cfg(installed_bootstrap)]
+pub(crate) use launch::{after_build, start};
 
 const DENY: &str = "FORBIDDEN";
 static ROOTS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
@@ -28,14 +32,14 @@ pub(crate) fn installed_build_available() -> Result<bool, &'static str> {
 }
 
 #[cfg(installed_bootstrap)]
-pub(super) fn verify_published_selection(expected: &Value, workspace: &str) -> Result<(), &'static str> {
+pub(super) fn verify_published_selection(expected: &Value) -> Result<bool, &'static str> {
     let (resources, data) = ROOTS.get().ok_or(DENY)?;
     // Validate the original data path before verbatim Windows joins. Never
     // create a missing parent or resolve a path recorded in the selection.
     if crate::setup::initial_available(data)? { return Err("STALE"); }
     let (_, _, digest, _assets) = assets::pin(resources)?;
     let store = data.join("initial").join("knowledge");
-    receipt::verify_binding(&store, expected, workspace, &digest)
+    receipt::published(&store, expected, &digest).map(|(_, api_slot, _)| api_slot)
 }
 
 // Called under the selection lock, before the final publication check.
@@ -51,7 +55,7 @@ pub(super) fn enabled() -> bool {
 }
 
 pub(super) fn run(
-    dir: &Path, expected: &Value, roots: &[PathBuf], active: impl Fn() -> bool,
+    dir: &Path, expected: &Value, roots: &[PathBuf], api_slot: bool, active: impl Fn() -> bool,
 ) -> Result<Value, &'static str> {
     let (resources, data) = ROOTS.get().ok_or(DENY)?;
     let rows = expected["repositories"].as_array().ok_or(DENY)?;
@@ -60,8 +64,16 @@ pub(super) fn run(
     }) {
         return Err(DENY);
     }
-    let workspace = super::workspace(expected, None)?;
+    if api_slot && (roots.len() != 2 || roots[0] == roots[1]) { return Err(DENY); }
     let (exe, grammar, digest, _assets) = assets::pin(resources)?;
+    // Keep this build's authorized resources fixed until the published
+    // receipt is checked. No model pin means no model directory access.
+    let _model = if option_env!("TRIAI_INSTALLED_MODEL_SHA256").is_some() {
+        Some(assets::model(&grammar)?)
+    } else {
+        None
+    };
+    let workspace = super::workspace(expected, api_slot.then_some(digest.as_str()))?;
     let profile = dir.join("profile.json");
     let (bytes, stamp, _guard) = private_guard(&profile).map_err(|_| DENY)?;
     if bytes.len() > 32768 || serde_json::from_slice::<Value>(&bytes).as_ref().ok() != Some(expected) {
@@ -76,6 +88,7 @@ pub(super) fn run(
         "--release".into(), "first".into(), "--grammar".into(), grammar.into_os_string(),
         "--sha256".into(), digest.as_str().into(),
     ];
+    if api_slot { args.push("--api-slot".into()); }
     for root in roots {
         args.push("--allow".into());
         args.push(root.as_os_str().into());
@@ -84,5 +97,5 @@ pub(super) fn run(
     if !active() || private_stamped(&profile).map_err(|_| DENY)? != (bytes, stamp) {
         return Err("STALE");
     }
-    receipt::verify(&store, expected, &workspace, &digest, &output)
+    receipt::verify(&store, expected, &workspace, &digest, api_slot, &output)
 }

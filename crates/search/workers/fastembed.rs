@@ -27,10 +27,23 @@ fn infer(spec:&Installation,text:&str)->io::Result<Vec<f32>>{
 }
 
 fn main()->io::Result<()>{
-    triai_search::embedding::verify_worker_isolation()?;
-    if env::args_os().nth(1).as_deref()!=Some(std::ffi::OsStr::new("--triai-offline-embed")){
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
+    let mut args=env::args_os().skip(1);
+    let flag=args.next().ok_or(io::ErrorKind::InvalidInput)?;
+    if args.next().is_some(){return Err(io::ErrorKind::InvalidInput.into())}
     let key=env::var("TRIAI_MODEL_MANIFEST").map_err(|_|io::ErrorKind::PermissionDenied)?;
+    if flag=="--triai-offline-embed"{
+        triai_search::embedding::verify_worker_isolation()?;
+    }else if flag=="--triai-installed-embed"{
+        // The trusted host selected this installed image after checking local
+        // consent. Verify the fixed resource layout and pinned bytes before
+        // accepting input. The wire request cannot choose another manifest.
+        let root=env::current_dir()?.canonicalize()?;
+        let offline=Some(std::ffi::OsStr::new("1"));
+        if env::var_os("HF_HUB_OFFLINE").as_deref()!=offline
+            || env::var_os("TRANSFORMERS_OFFLINE").as_deref()!=offline{
+            return Err(io::ErrorKind::PermissionDenied.into())
+        }
+        triai_search::embedding::verify_installed_worker(&root,&key)?;
+    }else{return Err(io::ErrorKind::InvalidInput.into())}
     serve(&env::current_dir()?,&key,io::stdin().lock(),io::stdout().lock(),infer)
 }

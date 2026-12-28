@@ -30,6 +30,14 @@ from verify_artifacts import check_commit, digest, snapshot
 
 
 def signing_info(path, expected_leaf):
+    return _signing_info(path, expected_leaf, disk_image=False)
+
+
+def image_signing_info(path, expected_leaf):
+    return _signing_info(path, expected_leaf, disk_image=True)
+
+
+def _signing_info(path, expected_leaf, *, disk_image):
     # SecCode.h: kSecCodeInfoTimestamp is the TSA-certified date.
     # kSecCodeInfoTime is chosen by the signer and cannot substitute for it.
     cf = ct.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -57,7 +65,7 @@ def signing_info(path, expected_leaf):
 
         raw = os.fsencode(path)
         url = own(api(cf, "CFURLCreateFromFileSystemRepresentation", ref, ref, ct.c_char_p,
-                      index, ct.c_ubyte)(None, raw, len(raw), 0))
+                      index, ct.c_ubyte)(None, raw, len(raw), int(path.is_dir())))
         code, info = ref(), ref()
         require(api(sec, "SecStaticCodeCreateWithPath", status, ref, ct.c_uint32, ct.POINTER(ref))(
             url, 0, ct.byref(code)) == 0, "static code unavailable")
@@ -78,8 +86,13 @@ def signing_info(path, expected_leaf):
         require(api(cf, "CFNumberGetValue", ct.c_ubyte, ref, index, ref)(
             typed(attribute("Flags"), "CFNumber"), 4, ct.byref(flags)), "missing signature flags")
         # CS_RUNTIME is mandatory. Exclude CS_ADHOC and CS_LINKER_SIGNED.
-        require(0 <= flags.value <= 0xffffffff and flags.value & 0x30002 == 0x10000,
-                "hardened Developer ID runtime required")
+        if disk_image:
+            require(path.suffix == ".dmg" and path.is_file()
+                    and 0 <= flags.value <= 0xffffffff and not flags.value & 0x20002,
+                    "Developer ID disk image required")
+        else:
+            require(0 <= flags.value <= 0xffffffff and flags.value & 0x30002 == 0x10000,
+                    "hardened Developer ID runtime required")
         rights = attribute("EntitlementsDict")
         # SecCode.h permits a raw entitlement blob without a decoded dictionary.
         # An unreadable blob is not evidence that the reader has no privileges.

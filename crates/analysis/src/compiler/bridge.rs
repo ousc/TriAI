@@ -7,8 +7,9 @@
 //! # Producer contract
 //!
 //! 1. The build coordinator prepares a Manifest. Set producer to the same
-//!    name and version as Input, joined by @ or /. Store the pinned SDK under
-//!    external["sdk"] and every declaration under external["declaration:NAME"].
+//!    name and version as Input, joined by @ or /. If the report uses an
+//!    external SDK, pin its identity in external["sdk"]. Pin every declaration
+//!    under external["declaration:NAME"].
 //!    The build target is options["target"]. The ordered roots are the JSON
 //!    string array in options["moduleRoots"]. Arguments retain duplicates.
 //! 2. Call the language-specific compiler::request and give the authorized
@@ -23,6 +24,9 @@
 //!    Request::accept alone supports offline inspection and diagnostics.
 //! 5. Recheck the coordinator's generation at delivery. An accepted report
 //!    does not authorize a release or issue a completeScope certificate.
+//! 6. The optional git-language/1 route binds a set of these same manifests
+//!    in one snapshot. Its outer producer never substitutes for an exporter.
+pub(crate) mod reports;
 use super::{Archive,Invocation};
 use crate::{contract::{Input,Language},workspace::manifest::Manifest};
 use sha2::{Digest,Sha256};
@@ -102,17 +106,25 @@ pub(crate) fn request<'s>(language:Language,input:&Input<'s>,manifest:&Manifest)
     }
     let locked=w.inputs();
     let prepared=manifest.prepare(locked.workspace.clone(),locked.root.clone(),locked.dependencies.clone()).map_err(|_|Error::Manifest)?;
-    if locked.producer!=prepared.inputs.producer || locked.coverage!=prepared.inputs.coverage ||
-       !configuration_matches(input,&prepared.inputs.configuration) ||
-       manifest.options.get("target").map(String::as_str)!=Some(input.target) ||
+    let matches = if locked.producer == reports::PRODUCER {
+        reports::contains(locked, language, input.producer, input.version, &prepared.inputs)
+    } else {
+        locked.producer == prepared.inputs.producer && locked.coverage == prepared.inputs.coverage
+            && configuration_matches(input, &prepared.inputs.configuration)
+    };
+    if !matches || manifest.options.get("target").map(String::as_str)!=Some(input.target) ||
        input.target.trim().is_empty() || input.version.trim().is_empty() || input.producer.trim().is_empty() ||
-       ![format!("{}@{}",input.producer,input.version),format!("{}/{}",input.producer,input.version)].contains(&locked.producer){
+       ![format!("{}@{}",input.producer,input.version),format!("{}/{}",input.producer,input.version)].contains(&prepared.inputs.producer){
         return Err(Error::Manifest)
     }
     let module_roots:Vec<String>=serde_json::from_str(manifest.options.get("moduleRoots").ok_or(Error::Manifest)?).map_err(|_|Error::Manifest)?;
     if module_roots.iter().any(|s|s.trim().is_empty() || s.contains('\0')){return Err(Error::Manifest)}
     let sdk=manifest.external.get("sdk").cloned();
-    if language==Language::ArkTs && sdk.is_none(){return Err(Error::Manifest)}
+    // An unobserved request remains in prepared.uncovered. An assertion of
+    // coverage must bind the external identity into this invocation.
+    if manifest.covered.iter().any(|name|
+        (name == "sdk" || name.starts_with("declaration:")) && !manifest.external.contains_key(name)
+    ){return Err(Error::Manifest)}
     let declarations:BTreeMap<_,_>=manifest.external.iter().filter_map(|(name,version)|{
         name.strip_prefix("declaration:").map(|key|(key.to_owned(),version.clone()))
     }).collect();

@@ -1,5 +1,6 @@
 //! Offline worker boundary. The trusted installation manifest pins all model
-//! files and the authorized launcher. Apply kernel restrictions before exec.
+//! files and the authorized launcher. Only a host-bound installed worker in
+//! explicit local mode can run without the default kernel restrictions.
 //! The host supplies a trusted, immutable installation directory.
 mod isolation;
 use crate::digest;
@@ -129,13 +130,43 @@ pub fn serve(
     Ok(())
 }
 
+/// Bind the on-disk installed manifest to this process before reading input.
+/// serve() then verifies every asset against the same raw manifest digest.
+pub fn verify_installed_worker(root:&Path,pin:&str)->io::Result<()>{
+    if !root.ends_with("staged/assets/model"){return Err(io::ErrorKind::PermissionDenied.into())}
+    let path=root.join("installation.json");
+    let meta=path.symlink_metadata()?;
+    if !meta.is_file() || meta.len()>1<<20{return Err(io::ErrorKind::PermissionDenied.into())}
+    let mut bytes=Vec::new();
+    fs::File::open(path)?.take(1_048_577).read_to_end(&mut bytes)?;
+    if bytes.len() as u64!=meta.len() || digest(&bytes)!=pin{return Err(io::ErrorKind::PermissionDenied.into())}
+    let spec:Installation=serde_json::from_slice(&bytes)?;
+    let expected=if cfg!(windows){"triai-embed-worker.exe"}else{"triai-embed-worker"};
+    if spec.launcher.file!=Path::new(expected)
+        || std::env::current_exe()?.canonicalize()?!=root.join(expected).canonicalize()?{
+        return Err(io::ErrorKind::PermissionDenied.into())
+    }
+    Ok(())
+}
+
 impl Asset {
     fn path(&self,root:&Path)->io::Result<PathBuf>{
         let mut path=root.to_owned();
         for part in self.file.components(){
             let Component::Normal(name)=part else{return Err(io::ErrorKind::InvalidInput.into())};
             path.push(name);
-            if fs::symlink_metadata(&path)?.is_symlink(){
+            let meta=fs::symlink_metadata(&path)?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                // Reject reparse points (including junctions), alternate data
+                // streams and Win32 path aliases before the next component.
+                let name=name.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+                if meta.file_attributes() & 0x400 != 0 || name.contains(':') || name.ends_with([' ','.']){
+                    return Err(io::ErrorKind::PermissionDenied.into())
+                }
+            }
+            if meta.is_symlink(){
                 return Err(io::ErrorKind::PermissionDenied.into())
             }
         }
@@ -225,8 +256,27 @@ pub fn embed_guarded(
     timeout: Duration,
     authorized: impl Fn() -> bool,
 ) -> io::Result<Vec<f32>> {
+    encode(root,manifest,trusted_key,text,timeout,&authorized,None)
+}
+
+/// The installed host retains the asset locks for the entire native session.
+/// Per-store consent is checked separately on every request. This capability
+/// is never deserialized from a user request, selection or repository.
+pub trait InstalledWorker: Send + Sync {
+    fn authorized(&self, root:&Path, manifest:&str)->bool;
+}
+
+/// Both the built-in restricted launcher and native transports use the same
+/// pinned model, request digest, byte limits and response validation.
+pub fn encode(
+    root:&Path, manifest:&[u8], trusted_key:&str, text:&str, timeout:Duration,
+    authorized:&dyn Fn()->bool, worker:Option<&dyn InstalledWorker>,
+) -> io::Result<Vec<f32>> {
     if text.trim().is_empty() || text.len() > 1_048_576 || timeout.is_zero() {
         return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if !authorized() || worker.is_some_and(|host|!host.authorized(root,trusted_key)){
+        return Err(io::ErrorKind::PermissionDenied.into())
     }
     let root = root.canonicalize()?;
     let spec = preflight(&root, manifest, trusted_key)?;
@@ -235,8 +285,12 @@ pub fn embed_guarded(
     let payload = serde_json::to_vec(&serde_json::json!({"format":"triai-embed/1","text":text,
         "request":request,"installation":original}))?;
     if payload.len()>8_388_608{return Err(io::ErrorKind::InvalidInput.into())}
+    let authorized=||authorized() && worker.is_none_or(|host|host.authorized(&root,trusted_key));
+    if worker.is_some() && (!root.ends_with("staged/assets/model") || !authorized()){
+        return Err(io::ErrorKind::PermissionDenied.into())
+    }
     let mut command=Command::new(root.join(&spec.launcher.file));
-    command.arg("--triai-offline-embed")
+    command.arg(if worker.is_some(){"--triai-installed-embed"}else{"--triai-offline-embed"})
         .env_clear()
         .current_dir(&root)
         .env("HF_HUB_OFFLINE", "1")
@@ -246,7 +300,12 @@ pub fn embed_guarded(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    isolation::restrict(&mut command)?;
+    if worker.is_none(){isolation::restrict(&mut command)?}
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
     if !authorized() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -269,7 +328,17 @@ pub fn embed_guarded(
     });
     let mut next_check = Duration::from_millis(100);
     loop {
-        if let Some(status) = child.try_wait()? {
+        let status=match child.try_wait(){
+            Ok(status)=>status,
+            Err(error)=>{
+                let _=child.kill();
+                let _=child.wait();
+                let _=writer.join();
+                let _=reader.join();
+                return Err(error);
+            }
+        };
+        if let Some(status) = status {
             if !status.success() {
                 let _=writer.join();
                 let _=reader.join();

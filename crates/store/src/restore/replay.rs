@@ -17,6 +17,8 @@ pub struct Step {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Mismatch {
+    /// Zero-based within the submitted replay plan. For a `prefix.*`
+    /// field this is instead the index in the retained committed chain.
     pub position: usize,
     pub field: &'static str,
 }

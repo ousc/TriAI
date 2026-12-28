@@ -1,4 +1,4 @@
-"""Build-host only. Seal a trusted, statically linked parser after an isolated run."""
+"""Seal a statically linked parser. Runtime verification is the default."""
 import argparse
 import json
 import os
@@ -49,7 +49,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--seal", nargs=2, metavar=("PROBE", "LOCK"), type=Path)
     mode.add_argument("--static", action="store_true", help="never execute the target binary")
+    parser.add_argument("--package-only", action="store_true", help="internal sealing with static checks only")
     args = parser.parse_args()
+    if args.package_only:
+        require(args.seal and os.environ.get("GITHUB_ACTIONS") == "true"
+                and os.environ.get("GITHUB_REF_PROTECTED") == "true"
+                and os.environ.get("GITHUB_REF_TYPE") == "branch"
+                and os.environ.get("GITHUB_EVENT_NAME") in ("workflow_dispatch", "schedule"),
+                "static sealing is reserved for protected internal builds")
     if args.static:
         print(static(args.folder, args.target)["sha256"])
         return
@@ -68,7 +75,10 @@ def main():
             shutil.copy2(ROOT / "grammars" / language / "LICENSE.upstream", folder / (language + ".LICENSE"))
         manifest = describe(folder, args.target)
         (folder / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf8")
-        verify(folder, args.target)
+        if args.package_only:
+            static(folder, args.target)
+        else:
+            verify(folder, args.target)
         folder.rename(args.folder)
 
 

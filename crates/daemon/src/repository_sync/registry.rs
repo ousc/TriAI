@@ -1,4 +1,4 @@
-//! Linux host-only authority for one workspace and repository. The supervisor
+//! Host-only authority for one workspace and repository. The supervisor
 //! supplies an absolute registry path outside any checkout. No MCP/desktop
 //! request, environment lookup, repository hook or default location selects it.
 //! The host separately grants each Git mirror and selects executable paths.
@@ -8,25 +8,55 @@
 //! recipes array of {profile, dependencies, inputs}. Inputs uses the core wire
 //! format. A recipe authorizes that exact pair, not the Cartesian product.
 use super::{backend::Recipe,identity,port::DesktopGrant,valid_interval,Error};
+#[cfg(unix)]
 use rustix::fs::{Mode,OFlags,open,openat};
 use serde::{Deserialize,Deserializer,de::{MapAccess,Visitor,Error as _}};
 use std::{
     collections::{BTreeMap,BTreeSet},
-    fmt,fs::File,io::Read,
-    os::unix::fs::MetadataExt,
-    path::{Component,Path,PathBuf},
+    fmt, path::{Path,PathBuf},
 };
+#[cfg(unix)]
+use std::{fs::File,io::Read,os::unix::fs::MetadataExt,path::Component};
 use triai_core::workspace::{Inputs,Mount,Selection};
 
 const LIMIT:u64=4*1024*1024;
 
 fn forbidden<T>(_:T)->Error{Error::Forbidden}
+#[cfg(all(windows,target_arch="x86_64"))]
+pub(crate) fn private_file(path:&Path)->Result<Vec<u8>,Error>{
+    // The same pinned NT chain and protected, owner-only ACL as the daemon
+    // policy. Release the guard after each read so revocation can replace it.
+    let (bytes, _, _guard) = crate::windows_policy::private_guard(path).map_err(forbidden)?;
+    if bytes.is_empty() || bytes.len() as u64 > LIMIT { return Err(Error::Forbidden); }
+    Ok(bytes)
+}
+
+#[cfg(target_os="macos")]
+fn exact_path(file:&File, path:&Path)->Result<(),Error>{
+    use std::os::{fd::AsRawFd,unix::ffi::OsStrExt};
+    // Case-insensitive lookup may succeed under a different spelling. Match
+    // the opened descriptor, without following the original path a second time.
+    let mut buffer=[0u8;libc::PATH_MAX as usize];
+    // SAFETY: file is borrowed for the call; F_GETPATH writes at most PATH_MAX bytes.
+    if unsafe { libc::fcntl(file.as_raw_fd(),libc::F_GETPATH,buffer.as_mut_ptr()) } != 0
+        || std::ffi::CStr::from_bytes_until_nul(&buffer).map_err(forbidden)?.to_bytes() != path.as_os_str().as_bytes()
+    {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 pub(crate) fn private_file(path:&Path)->Result<Vec<u8>,Error>{
     let mut components=path.components();
     if components.next()!=Some(Component::RootDir){return Err(Error::Forbidden)}
     let Some(Component::Normal(name))=components.next_back() else{return Err(Error::Forbidden)};
     let uid=rustix::process::geteuid().as_raw();
-    let flags=OFlags::DIRECTORY|OFlags::NOFOLLOW|OFlags::CLOEXEC|OFlags::PATH;
+    let flags=OFlags::DIRECTORY|OFlags::NOFOLLOW|OFlags::CLOEXEC;
+    #[cfg(target_os="linux")]
+    let flags=flags|OFlags::PATH;
+    #[cfg(target_os="macos")]
+    let flags=flags|OFlags::RDONLY;
     let mut dir=File::from(open("/",flags,Mode::empty()).map_err(forbidden)?);
     let mut canonical=PathBuf::from("/");
     for part in components{
@@ -51,6 +81,8 @@ pub(crate) fn private_file(path:&Path)->Result<Vec<u8>,Error>{
     let m=file.metadata().map_err(forbidden)?;
     if !m.is_file()||m.uid()!=uid||m.nlink()!=1||!matches!(m.mode()&0o7777,0o400|0o600)
         ||m.len()==0||m.len()>LIMIT{return Err(Error::Forbidden)}
+    #[cfg(target_os="macos")]
+    exact_path(&file,path)?;
     let mut bytes=Vec::new();
     (&file).take(LIMIT+1).read_to_end(&mut bytes).map_err(forbidden)?;
     let after=file.metadata().map_err(forbidden)?;
@@ -58,6 +90,8 @@ pub(crate) fn private_file(path:&Path)->Result<Vec<u8>,Error>{
         ||after.len()!=m.len()||after.ctime()!=m.ctime()||after.ctime_nsec()!=m.ctime_nsec(){
         return Err(Error::Forbidden)
     }
+    #[cfg(target_os="macos")]
+    exact_path(&file,path)?;
     Ok(bytes)
 }
 
@@ -251,7 +285,7 @@ impl Registry{
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test,unix))]
 mod tests{
     use super::*;
     use crate::repository_sync::{Action,Binding,Selection as Selected,backend::Manager};

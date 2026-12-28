@@ -51,6 +51,24 @@ pub struct Sessions {
     releases: BTreeMap<String, Option<Arc<Revision>>>,
 }
 
+/// Validated restoration suffix. The exclusive borrow holds the same grant,
+/// parent and observed target stable until the coordinator commits or aborts.
+/// Dropping the preparation leaves all lookups and outstanding leases intact.
+#[must_use]
+pub struct Restored<'a> {
+    sessions: &'a mut Sessions,
+    head: String,
+    revisions: BTreeMap<String, Option<Arc<Revision>>>,
+}
+
+impl Restored<'_> {
+    /// Call only after the corresponding durable transaction has committed.
+    pub fn install(self) {
+        self.sessions.releases.extend(self.revisions);
+        self.sessions.head = Some(self.head);
+    }
+}
+
 impl Sessions {
     /// Live revision pins, including expired leases not yet released by
     /// their owners. The registry itself owns one reference per revision.
@@ -88,6 +106,44 @@ impl Sessions {
         self.releases
             .insert(revision.id.clone(), Some(Arc::new(revision)));
         Ok(())
+    }
+
+    /// Trusted replay only. Intermediate historical observations must never
+    /// become the live desired target, even temporarily. Ordinary publication
+    /// continues to use publish, including its exact target equality check.
+    pub fn prepare_recovery(
+        &mut self, grant: &Grant, parent: Option<&str>, chain: Vec<Revision>,
+    ) -> Result<Restored<'_>> {
+        self.authorize(grant)?;
+        if parent != self.head.as_deref() {
+            return Err(SessionError::StaleParent);
+        }
+        let last = chain.last().ok_or(SessionError::NoRelease)?;
+        if self.desired.as_ref() != Some(&last.target) {
+            return Err(SessionError::StaleTarget);
+        }
+        let head = last.id.clone();
+        let mut previous = match parent {
+            Some(id) => Some(self.releases.get(id).and_then(Option::as_ref)
+                .ok_or(SessionError::NoRelease)?.target.clone()),
+            None => None,
+        };
+        let mut revisions = BTreeMap::new();
+        for revision in chain {
+            if previous.as_ref().is_some_and(|old| old != &revision.target &&
+                old.generation >= revision.target.generation)
+            {
+                return Err(SessionError::StaleTarget);
+            }
+            previous = Some(revision.target.clone());
+            let id = revision.id.clone();
+            if self.releases.contains_key(&id)
+                || revisions.insert(id, Some(Arc::new(revision))).is_some()
+            {
+                return Err(SessionError::DuplicateRelease);
+            }
+        }
+        Ok(Restored { sessions: self, head, revisions })
     }
 
     /// Only removes the local lookup entry. Historical retention, pending builds

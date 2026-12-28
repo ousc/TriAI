@@ -114,7 +114,7 @@ def clean_suffix(value):
     return all(part not in ("", ".", "..") for part in value.split("/"))
 
 
-def resolve_images(contents, images):
+def resolve_images(contents, images, *, model=None):
     """Resolve direct and inherited rpaths without consulting the host filesystem."""
     def local(name, loader, executable, *, directory=False):
         anchor, slash, suffix = name.partition("/")
@@ -136,6 +136,10 @@ def resolve_images(contents, images):
         if record["kind"] != "executable":
             continue
         work = [(executable, ())]
+        if model and executable == model["launcher"]:
+            # The offline encoder loads its exact ORT runtime by absolute
+            # path after verifying its manifest, not via a Mach load command.
+            work.append((model["runtime"], ()))
         seen = set()
         while work:
             loader, inherited = work.pop()
@@ -168,7 +172,7 @@ def resolve_images(contents, images):
     require(reached == set(images), "unresolved plugin or unreferenced Mach-O")
 
 
-def inspect_app(app, target, expected_sha256):
+def inspect_app(app, target, expected_sha256, *, model=None):
     require(target in TARGETS, "unsupported target")
     config = load(HERE.parents[2] / "apps/desktop/src-tauri/tauri.conf.json")
     minimum = load(HERE / "bundle.json")["macOS"]["minimumSystemVersion"]
@@ -217,6 +221,7 @@ def inspect_app(app, target, expected_sha256):
                 require(not mode & 0o111 and path.suffix.lower() not in (".dylib", ".so", ".node")
                         and path.parent != contents / "MacOS", "non-native executable or library")
                 continue
+            require(not mode & 0o6022, "unsafe Mach-O permissions: " + path.name)
             item = inspect_image(path, target, 14 << 16)
             install_name = item["install_name"]
             if install_name:
@@ -226,7 +231,11 @@ def inspect_app(app, target, expected_sha256):
             images[path] = item
     require(main in images and images[main]["kind"] == "executable" and
             images[main]["sha256"] == expected_sha256, "wrong production host")
-    resolve_images(contents, images)
+    if model:
+        require(images.get(model["launcher"], {}).get("kind") == "executable"
+                and images.get(model["runtime"], {}).get("kind") == "dylib",
+                "wrong model launcher or runtime image")
+    resolve_images(contents, images, model=model)
     require(snapshot(root, folder=True) == top and snapshot(plist) == before and
             all(snapshot(path, folder=path.is_dir()) == stamp
             for path, stamp in stamps.items()), "bundle changed during inspection")

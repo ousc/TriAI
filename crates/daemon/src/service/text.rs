@@ -2,7 +2,7 @@
 //! policy-selected intervals, never fetching their raw bytes. The daemon
 //! authenticates the whole policy again before delivering a reply.
 //!
-//! Build the Linux x86_64 daemon and its reader with native,search-text.
+//! Build the desktop daemon with native,search-text.
 //! In the owner-only TRIAI_STORE/policy.json, next to workspace, replay and
 //! approved, set text_search to an array of selections like
 //! [{"release":"a","build":"linux-debug","spans":[{"entity":256,
@@ -10,7 +10,8 @@
 //! Each selection references an approved, published package, a dictionary
 //! entity and a half-open UTF-8 byte range in an archived object. No filesystem
 //! paths are accepted. Restart after editing policy. Omit the array to disable
-//! indexing. The private search-text directory may retain old generations.
+//! indexing. Unix keeps generations in the private search-text directory.
+//! Windows rebuilds the same index in memory, leaving the store read-only.
 //! A selection may pin a local model installation using vector_manifest
 //! (lowercase SHA-256). Without a registered backend it remains text-only.
 use super::{Error,Policy,RULES,SearchProvider,Service,TTL,digest,failure};
@@ -18,8 +19,10 @@ use crate::{protocol::{Request,Scope},retrieval::Search};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use sha2::{Digest,Sha256};
+#[cfg(unix)]
+use std::{fs,os::unix::fs::{DirBuilderExt,MetadataExt}};
 use std::{
-    collections::{BTreeMap,BTreeSet},fs,os::unix::fs::{DirBuilderExt,MetadataExt},
+    collections::{BTreeMap,BTreeSet},
     path::{Path,PathBuf},sync::{Arc,OnceLock,Weak,atomic::{AtomicBool,Ordering}},
     thread::JoinHandle,time::Instant,
 };
@@ -50,12 +53,29 @@ pub trait VectorPartition: Send + Sync {
               authorized:&dyn Fn()->bool) -> Result<search::Batch,Error>;
 }
 
-static VECTOR: OnceLock<Arc<dyn VectorBackend>> = OnceLock::new();
+pub type InstalledLoader = fn(&Path,&str,&str)->Result<(Arc<dyn VectorBackend>,Option<Catalog>),Error>;
+enum Registered {
+    Isolated(Arc<dyn VectorBackend>),
+    Installed{pin:&'static str,load:InstalledLoader},
+}
+static VECTOR: OnceLock<Registered> = OnceLock::new();
 
 /// Register before opening services. Existing generations never gain a new
 /// channel from a late registration, and a live adapter cannot be replaced.
 pub fn register_vector(backend:Arc<dyn VectorBackend>) -> Result<(),Error> {
-    VECTOR.set(backend).map_err(|_| Error::Forbidden)
+    // Only writable hosts have a default per-store catalogue.
+    if !cfg!(unix) {return Err(Error::Forbidden)}
+    VECTOR.set(Registered::Isolated(backend)).map_err(|_| Error::Forbidden)
+}
+
+/// Register the trusted launcher, not a model supplied by a query. The
+/// factory is called only after authenticating this store and local consent.
+pub fn register_installed(pin:&'static str,load:InstalledLoader)->Result<(),Error>{
+    if pin.len()!=64 || pin.bytes().all(|b|b==b'0')
+        || !pin.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f')){
+        return Err(Error::Forbidden)
+    }
+    VECTOR.set(Registered::Installed{pin,load}).map_err(|_| Error::Forbidden)
 }
 
 #[derive(Clone,Deserialize,Serialize,PartialEq,Eq)]
@@ -85,6 +105,8 @@ pub(super) fn validate(policy:&Policy)->Result<(),Error>{
 struct Generation{
     corpus:Corpus,
     config:TextConfig,
+    #[cfg(windows)]
+    text:Option<Text<'static>>,
     vector:OnceLock<Prepared>,
 }
 struct Prepared{
@@ -106,6 +128,7 @@ impl Authority {
     }
 }
 struct Local{
+    #[cfg(unix)]
     catalog:Catalog,
     generations:Arc<BTreeMap<String,Generation>>,
     authority:Arc<Authority>,
@@ -122,6 +145,7 @@ impl Drop for Local {
     }
 }
 
+#[cfg(unix)]
 fn catalog(root:&Path)->Result<Catalog,Error>{
     let path=root.join("search-text");
     match fs::DirBuilder::new().mode(0o700).create(&path){
@@ -145,31 +169,74 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
         let generations=generations?;
         // Validate the complete policy before indexing the first selection.
         self.initial_policy()?;
+        #[cfg(unix)]
         let catalog=catalog(&self.root)?;
+        #[cfg(windows)]
+        let mut generations=generations;
         for selection in &self.policy.text_search{
             self.initial_policy()?;
+            #[cfg(unix)]
             let generation=generations.get(&selection.release).ok_or(Error::Forbidden)?;
+            #[cfg(windows)]
+            let generation=generations.get_mut(&selection.release).ok_or(Error::Forbidden)?;
             let c=&generation.corpus;
             let cfg=&generation.config;
+            #[cfg(windows)]
+            {
+                // The Windows root is pinned read-only. Never create a temporary
+                // catalogue under a user-controlled directory or index all objects.
+                // Re-reading the whole policy per document would make indexing
+                // quadratic. Check its epoch between documents and its on-disk
+                // identity on both sides of this entirely private staging step.
+                generation.text=Text::in_memory_checked(c,cfg,||self.watch.active(0).is_ok()).ok();
+                self.initial_policy()?;
+                if generation.text.is_none(){eprintln!("triAI: text index unavailable");}
+            }
             // A damaged immutable generation must not be overwritten. A
             // missing generation can be built; failed builds remain unavailable.
+            #[cfg(unix)]
             if Text::open(&catalog,c,cfg).is_err() && Text::build(&catalog,c,cfg).is_err(){
                 eprintln!("triAI: text index unavailable");
             }
         }
         let authority=Arc::new(Authority{watch:Arc::downgrade(&self.watch),root:self.root.clone(),
             policy:self.policy.clone(),stopping:AtomicBool::new(false)});
-        let mut local=Local{catalog,generations:Arc::new(generations),authority,worker:None};
-        if let Some(backend)=VECTOR.get().filter(|_|self.policy.text_search.iter()
+        let mut local=Local{
+            #[cfg(unix)]
+            catalog,
+            generations:Arc::new(generations),authority,worker:None,
+        };
+        if let Some(registration)=VECTOR.get().filter(|_|self.policy.text_search.iter()
                 .any(|s|s.vector_manifest.is_some())){
             // The desktop must be able to query text while a large model is
             // still indexing. One builder per service, one publication per
             // generation. Previously issued cursors retain their frozen rank.
             let authority=Arc::clone(&local.authority);
             let generations=Arc::clone(&local.generations);
-            let catalog=local.catalog.clone();
+            #[cfg(unix)]
+            let default_cache=Some(local.catalog.clone());
+            #[cfg(windows)]
+            let default_cache:Option<Catalog>=None;
+            let installed=matches!(registration,Registered::Installed{..});
+            if installed && self.watch.1.is_none(){return Ok(self.with_search(Arc::new(local)))}
             let build=move || -> Result<(),Error>{
-                let authorized=||authority.valid();
+                // PolicyWatch::initial also verifies the exact consent stamp.
+                // A transition through isolated, even back to local, retires this worker.
+                let authorized=||authority.valid() && (!installed ||
+                    authority.watch.upgrade().is_some_and(|watch|watch.1.is_some()));
+                if !authorized(){return Err(Error::Forbidden)}
+                let (backend,cache)=match registration{
+                    Registered::Isolated(backend)=>(Arc::clone(backend),None),
+                    Registered::Installed{pin,load}=>{
+                        if !authority.policy.text_search.iter().any(|s|s.vector_manifest.as_deref()==Some(*pin)){
+                            return Ok(())
+                        }
+                        let loaded=load(&authority.root,&authority.policy.workspace,pin)?;
+                        if !authorized(){return Err(Error::Forbidden)}
+                        loaded
+                    }
+                };
+                let catalog=cache.or(default_cache).ok_or(Error::IndexNotReady)?;
                 for selection in &authority.policy.text_search {
                     let Some(pin)=&selection.vector_manifest else{continue};
                     if !authorized(){return Err(Error::Forbidden)}
@@ -192,7 +259,7 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
                 }
                 Ok(())
             };
-            if std::env::var_os("TRIAI_OWNER_PID").is_some(){
+            if installed || std::env::var_os("TRIAI_OWNER_PID").is_some(){
                 local.worker=Some(std::thread::Builder::new().name("vector-index".into()).spawn(move ||{
                     if build().is_err(){eprintln!("triAI: vector preparation stopped");}
                 }).map_err(|_|Error::Internal)?);
@@ -226,17 +293,41 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
             let bytes=serde_json::to_vec(selection).map_err(|_|Error::Internal)?;
             let config=TextConfig{tokenizer:TOKENIZER.into(),chunker:corpus.chunker().into(),
                 generation:format!("{:x}",Sha256::digest(bytes))};
-            generations.insert(p.release,Generation{corpus,config,vector:OnceLock::new()});
+            generations.insert(p.release,Generation{corpus,config,vector:OnceLock::new(),
+                #[cfg(windows)]
+                text:None,
+            });
         }
         Ok(generations)
     }
 }
 
+#[cfg(all(target_os="linux",feature="repository-sync"))]
+pub struct DesktopIndex<'a>{
+    pub(super) corpus:&'a Corpus,
+    pub(super) text:Option<&'a TextConfig>,
+    pub(super) vector:Option<&'a VectorConfig>,
+}
+
 impl SearchProvider for Local{
+    #[cfg(all(target_os="linux",feature="repository-sync"))]
+    fn desktop_index(&self,workspace:&str,release:&str)->Option<DesktopIndex<'_>>{
+        let generation=self.generations.get(release)?;
+        let scope=generation.corpus.scope();
+        if scope.workspace!=workspace || scope.release!=release || !self.authority.valid(){return None}
+        Some(DesktopIndex{corpus:&generation.corpus,
+            text:self.text_ready(workspace,release).then_some(&generation.config),
+            vector:generation.vector.get().map(|v|&v.config)})
+    }
     fn text_ready(&self,workspace:&str,release:&str)->bool{
-        workspace==self.authority.policy.workspace && self.authority.policy.approved.contains_key(release) &&
-            self.generations.get(release).is_some_and(|generation|
-                Text::open(&self.catalog,&generation.corpus,&generation.config).is_ok())
+        if workspace!=self.authority.policy.workspace || !self.authority.policy.approved.contains_key(release){
+            return false
+        }
+        let Some(generation)=self.generations.get(release) else{return false};
+        #[cfg(unix)]
+        {Text::open(&self.catalog,&generation.corpus,&generation.config).is_ok()}
+        #[cfg(windows)]
+        {generation.text.is_some()}
     }
     fn search(&self,p:&Package,scope:&Scope<'_>,req:&Request,authorization:&str)->Result<Value,Error>{
         let policy=&self.authority.policy;
@@ -253,8 +344,11 @@ impl SearchProvider for Local{
             limit:u8::try_from(req.args["limit"].as_u64().unwrap_or(100)).map_err(|_|Error::BadQuery)?,
         };
         let generation=self.generations.get(&p.release);
-        let reader=generation.filter(|_|matches!(mode,Mode::Text|Mode::Hybrid))
-            .and_then(|g|Text::open(&self.catalog,&g.corpus,&g.config).ok());
+        let requested=generation.filter(|_|matches!(mode,Mode::Text|Mode::Hybrid));
+        #[cfg(unix)]
+        let reader=requested.and_then(|g|Text::open(&self.catalog,&g.corpus,&g.config).ok());
+        #[cfg(windows)]
+        let reader=requested.and_then(|g|g.text.as_ref());
         // Releases outside the allowlist have dictionary lookup only.
         let dictionary=search::Scope{workspace:policy.workspace.clone(),release:p.release.clone(),
             rules:p.schema.clone(),build:"dictionary".into(),

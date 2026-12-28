@@ -80,6 +80,14 @@ impl Manager{
     }
 
     pub fn state(&self)->&State{self.scheduler.state()}
+    #[cfg(all(feature="native",any(target_os="linux",target_os="macos",windows)))]
+    pub(super) fn pristine(&self)->bool{
+        let state=self.state();
+        !self.store.restored() && self.bindings.is_empty() && self.store.metadata().is_empty()
+            && state.revision==1 && state.generation==0 && state.enabled && !state.paused
+            && !state.running && !state.manual_pending && state.default.is_none()
+            && state.branches.is_empty()
+    }
     fn live(&self)->Result<(),Error>{
         if let Some(reason)=self.stopped{return Err(reason)}
         Ok(())
@@ -131,8 +139,11 @@ impl Manager{
         self.status()
     }
     pub fn begin(&mut self,now:u64)->Result<Option<Job>,Error>{
+        self.begin_on_change(now,false)
+    }
+    pub(super) fn begin_on_change(&mut self,now:u64,dirty:bool)->Result<Option<Job>,Error>{
         self.live()?;
-        let job=self.scheduler.begin(now).map_err(error)?;
+        let job=self.scheduler.begin_on_change(now,dirty).map_err(error)?;
         if job.is_some(){self.persist()?}
         Ok(job)
     }

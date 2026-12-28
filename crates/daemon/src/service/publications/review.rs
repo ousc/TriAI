@@ -36,6 +36,8 @@ struct PolicyFile {
     revision: String,
     reviewer: Option<String>,
     import_sha256: Option<String>,
+    #[serde(default)]
+    withdrawals: BTreeMap<String,String>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -156,9 +158,10 @@ pub(super) struct Window {
     positions: BTreeMap<String, Position>,
 }
 
-fn vote(value: &str) -> Result<(&str, bool), Error> {
+fn vote(value: &str) -> Result<(&str, Option<bool>), Error> {
     match value.split_once(':') {
-        Some((id, action @ ("confirm" | "reject"))) if hex(id) => Ok((id, action == "confirm")),
+        Some((id, action @ ("confirm" | "reject"))) if hex(id) => Ok((id, Some(action == "confirm"))),
+        Some((id, "withdraw")) if hex(id) => Ok((id, None)),
         _ => Err(Error::BadQuery),
     }
 }
@@ -223,7 +226,6 @@ impl Window {
         {
             return Err(Error::Forbidden);
         }
-        drop(package);
         check()?;
         let rights = BTreeSet::from([Permission::Manage]);
         let scope = Scope { workspace: &policy.workspace, permissions: &rights };
@@ -242,11 +244,15 @@ impl Window {
             LocalInput::ReviewDecide { workspace, release, revision, decision } => {
                 let reviewer = policy.reviewer.as_deref().ok_or(Error::Forbidden)?;
                 let (proposal, accept) = vote(&decision)?;
-                let original = ticket(policy, reviewer, proposal, accept)?;
                 let mut session = Session::open(&dir, &heads, &workspace, &release, &revision,
                     Actor::Human(reviewer), &service.plan)?;
                 // The persistent writer also calls check before switching its protected head.
-                let job_id = session.decide(&scope, proposal, accept, original, &check)?;
+                let job_id = match (accept,policy.withdrawals.get(proposal)) {
+                    (Some(accept),None) => session.decide(&scope,proposal,accept,
+                        ticket(policy,reviewer,proposal,accept)?,&check)?,
+                    (None,Some(previous)) => session.withdraw(&scope,proposal,previous,&package,&check)?,
+                    _ => return Err(Error::Forbidden),
+                };
                 self.positions.clear();
                 LocalOutput::ReviewDecide { job_id }
             }
@@ -279,15 +285,19 @@ fn page(
     for (proposal, row, status) in &rows[offset..end] {
         if !hex(proposal) || row.revision != policy.revision
             || [&row.task, &row.fragment, &row.claim, &row.item].iter().any(|s| !valid(s))
-            || !matches!(status.as_str(), "pending" | "confirmed" | "rejected" | "conflict")
+            || !matches!(status.as_str(), "pending" | "confirmed" | "rejected" | "conflict" | "withdrawn")
         {
             return Err(Error::BadSource);
         }
-        candidates.push(serde_json::json!({
+        let mut candidate=serde_json::json!({
             "proposal":proposal, "revision":row.revision, "fragment":row.fragment,
             "claim":row.claim, "item":row.item, "task":row.task, "status":status,
             "writable":policy.reviewer.is_some() && status == "pending",
-        }).to_string());
+        });
+        if let Some(previous)=policy.withdrawals.get(proposal) {
+            candidate["withdrawal"]=serde_json::Value::String(previous.clone());
+        }
+        candidates.push(candidate.to_string());
     }
     let next_cursor = if end < rows.len() {
         if positions.len() >= MAX_CURSORS {

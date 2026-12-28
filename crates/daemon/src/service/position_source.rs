@@ -1,4 +1,4 @@
-//! Host-only R04 and R18 excerpts. Neither a text-search match nor a public
+//! Host-only excerpts. Neither a text-search match nor a public
 //! honey handle grants byte access. The public socket has no such operation.
 use super::{BUDGET, BTreeSet, DEADLINE, Error, Grant, Instant, Nat, Package, Policy, RULES, Service, catalog, failure, wire};
 use triai_core::{
@@ -10,6 +10,187 @@ use triai_store::honey::{
     call_source::{self, Error as SourceError, Excerpt},
     position_source as store_position,
 };
+
+// The trusted launcher pins typed object identity and two half-open ranges.
+// None of these bounds, the kind, or the origin row come from a read request.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ArchiveGrant {
+    pub relation: String,
+    pub args: Vec<String>,
+    pub honey_id: String,
+    object: String,
+    revision: String,
+    start: String,
+    end: String,
+    from: String,
+    to: String,
+}
+
+enum Origin<'a> { Code(&'a Nat,&'a Nat), Fragment(&'a Nat), Write(&'a Nat, &'a Nat) }
+
+impl ArchiveGrant {
+    fn origin<'a>(&self, args: &'a [Nat]) -> Result<Origin<'a>, Error> {
+        match (self.relation.as_str(), args) {
+            ("R04", [file,pos]) => Ok(Origin::Code(file,pos)),
+            ("R36", [frag, _]) | ("R38", [frag, _, _])
+            | ("R56" | "R57" | "R64", [_, frag, _])
+            | ("R60" | "R61", [_, frag, _, _])
+            | ("R62", [_, _, _, _, _, frag]) | ("R80", [_, _, _, _, _, frag, _]) =>
+                Ok(Origin::Fragment(frag)),
+            ("R81" | "R82", [run, _, write, _]) => Ok(Origin::Write(run, write)),
+            _ => Err(Error::Forbidden),
+        }
+    }
+
+    fn bounds(&self) -> Result<[usize; 4], Error> {
+        let index = |raw: &str| raw.parse::<usize>().ok().filter(|n| n.to_string() == raw)
+            .ok_or(Error::Forbidden);
+        let from = index(&self.from)?;
+        let start = index(&self.start)?;
+        let end = index(&self.end)?;
+        let to = index(&self.to)?;
+        if from > start || start >= end || end > to || to - from > 65536 {
+            return Err(Error::Forbidden);
+        }
+        Ok([from, start, end, to])
+    }
+
+    pub(super) fn validate(&self, workspace: &str, release: &str) -> Result<Vec<Nat>, Error> {
+        if self.args.len() > 7 || !(3..=512).contains(&self.object.len())
+            || self.object.chars().any(char::is_control)
+            || !(self.object.starts_with("s:") || self.object.starts_with("n:"))
+        { return Err(Error::Forbidden); }
+        let parse = |s: &str| -> Result<Nat, Error> {
+            if !(1..=128).contains(&s.len()) || (s.starts_with('0') && s.len()>1)
+                || !s.bytes().all(|b| b.is_ascii_digit()) { return Err(Error::Forbidden); }
+            serde_json::from_str(s).map_err(|_| Error::Forbidden)
+        };
+        if let Some(n) = self.object.strip_prefix("n:") { parse(n)?; }
+        parse(&self.revision)?;
+        self.bounds()?;
+        let args = self.args.iter().map(|s| parse(s)).collect::<Result<Vec<_>, _>>()?;
+        self.origin(&args)?;
+        if wire::handle(workspace,release,&self.relation,&args)? != self.honey_id {
+            return Err(Error::Forbidden);
+        }
+        Ok(args)
+    }
+}
+
+pub(super) struct Window {
+    pub kind: &'static str,
+    pub location: String,
+    pub object: String,
+    pub revision: String,
+    pub start: usize,
+    pub end: usize,
+    pub size: usize,
+    pub more: bool,
+    pub excerpt: Excerpt,
+}
+
+fn unique<T>(mut values: impl Iterator<Item=T>) -> Result<T,Error> {
+    let first = values.next().ok_or(Error::BadSource)?;
+    if values.next().is_some() { return Err(Error::BadSource); }
+    Ok(first)
+}
+
+impl Service<Policy> {
+    pub(super) fn archive_window(&self, release: &str, entry: &ArchiveGrant, pages: u8)
+        -> Result<Window, Error>
+    {
+        use triai_core::{honey, package::ObjectId};
+        if pages > 64 || !self.policy.approved.contains_key(release) { return Err(Error::Forbidden); }
+        let args = entry.validate(&self.policy.workspace,release)?;
+        let [from,start,end,to] = entry.bounds()?;
+        let grant = self.catalog.connect("desktop-archive-window".into()).map_err(failure)?;
+        let result = (|| {
+            self.authorize(&grant)?;
+            let snapshot = self.catalog.snapshot(&grant,release,RULES,Instant::now()+DEADLINE)
+                .map_err(archive_error)?;
+            let check = || {
+                self.authorize(&grant)?;
+                let rev = snapshot.lease().revision(&grant).map_err(failure)?;
+                if rev.id != release || rev.rules != RULES { return Err(Error::Forbidden); }
+                Ok(())
+            };
+            check()?;
+            let package = snapshot.package(&grant).map_err(archive_error)?;
+            if package.release != release || package.schema != RULES || !self.policy.allows(package)
+                || args.iter().any(|id| package.ids.binary_search(id).is_err())
+            { return Err(Error::Forbidden); }
+            let proof = honey::explain(package,&entry.relation,&args,BUDGET).map_err(|_|Error::BadSource)?;
+            let projection = proof.projection();
+            if !projection.member { return Err(Error::Forbidden); }
+            check()?;
+            // The projection includes whole input tables. Select only a
+            // mandatory witness at the bound endpoint, never an arbitrary row.
+            let (kind,location,fact) = match entry.origin(&args)? {
+                Origin::Code(file,pos) => {
+                    let exact = store_position::read(&snapshot,&grant,&[file.clone(),pos.clone()],BUDGET)
+                        .map_err(source_error)?;
+                    if (exact.start,exact.end)!=(start,end) {return Err(Error::Forbidden);}
+                    let fact = unique(projection.rows.iter().filter(|(table,fields)|
+                        table=="rangeAt" && fields.first()==Some(pos)))?;
+                    let binding = unique(projection.rows.iter().filter(|(table,fields)|
+                        table=="fileIn" && fields.get(1)==Some(file)))?;
+                    let [tree,_,_,_] = binding.1.as_slice() else {return Err(Error::BadSource)};
+                    let rev: Nat = serde_json::from_str(&entry.revision).map_err(|_|Error::Forbidden)?;
+                    let lookup = unique(package.rows.iter().filter(|(table,fields)|
+                        table=="treeOf" && fields.first()==Some(&rev)))?;
+                    if lookup.1.get(1)!=Some(tree) {return Err(Error::Forbidden);}
+                    ("code",format!("文件 {file} · 位置 {pos}"),fact)
+                }
+                Origin::Fragment(frag) => {
+                    let fact = unique(projection.rows.iter().filter(|(table,fields)|
+                        table=="rangeAtDoc" && fields.first()==Some(frag)))?;
+                    let [_,doc] = fact.1.as_slice() else { return Err(Error::BadSource) };
+                    if doc.to_string()!=entry.revision { return Err(Error::Forbidden); }
+                    ("document",format!("片段 {frag}"),fact)
+                }
+                Origin::Write(run,write) => {
+                    let fact = unique(projection.rows.iter().filter(|(table,fields)|
+                        table=="eventRow" && fields.first()==Some(run) && fields.get(1)==Some(write)))?;
+                    let [_,_,_,_,stage] = fact.1.as_slice() else { return Err(Error::BadSource) };
+                    if *stage!=Nat::from(2) || run.to_string()!=entry.revision { return Err(Error::Forbidden); }
+                    ("runtime",format!("写入事件 {write}"),fact)
+                }
+            };
+            let found = unique(honey::source::locate(package,release,fact)
+                .map_err(|_|Error::BadSource)?.into_iter())?;
+            let source = found.source;
+            let object = match &source.1 {
+                ObjectId::Name(name)=>format!("s:{name}"),
+                ObjectId::Number(id)=>format!("n:{id}"),
+            };
+            if object!=entry.object || found.range!=(start..end) { return Err(Error::Forbidden); }
+            let sources = snapshot.sources(&grant).map_err(archive_error)?;
+            let origin = unique(sources.origins(fact))?;
+            let stored = snapshot.objects(&grant).map_err(archive_error)?.get(&source.1).ok_or(Error::BadSource)?;
+            if projection.sources.binary_search(source).is_err() || origin.object!=source.1
+                || origin.lo!=source.2 || origin.hi!=source.3 || origin.producer!=source.4
+                || stored.size!=found.original.len() as u64
+            { return Err(Error::BadSource); }
+            let region = std::str::from_utf8(found.original.get(from..to).ok_or(Error::BadSource)?)
+                .map_err(|_|Error::BadSource)?;
+            if !region.is_char_boundary(start-from) || !region.is_char_boundary(end-from) {
+                return Err(Error::BadSource);
+            }
+            let radius = usize::from(pages)*1024;
+            let mut lo = start.saturating_sub(radius).max(from);
+            let mut hi = end.saturating_add(radius).min(to);
+            while !region.is_char_boundary(lo-from) { lo+=1; }
+            while !region.is_char_boundary(hi-from) { hi-=1; }
+            let bytes = found.original[lo..hi].to_vec();
+            check()?;
+            Ok(Window {kind,location,object,revision:entry.revision.clone(),start,end,
+                size:found.original.len(),more:lo>from || hi<to,excerpt:Excerpt{start:lo,end:hi,bytes}})
+        })();
+        self.catalog.revoke(&grant).map_err(failure)?;
+        result
+    }
+}
 
 fn archive_error(error: catalog::Error) -> Error {
     match error {

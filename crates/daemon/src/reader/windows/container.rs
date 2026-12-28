@@ -35,6 +35,7 @@ unsafe extern "system" {
 
 pub(super) struct Container {
     capabilities: SECURITY_CAPABILITIES,
+    nonce: [u8; 16],
     opt_out: u32,
 }
 
@@ -70,6 +71,18 @@ impl Container {
             }
             id = u128::from_str_radix(hex, 16).map_err(|_| denied())?.to_le_bytes();
         }
+        Self::derive(id)
+    }
+
+    pub(super) fn nonce(&self) -> [u8; 16] {
+        self.nonce
+    }
+
+    pub(super) fn sid(&self) -> PSID {
+        self.capabilities.AppContainerSid
+    }
+
+    fn derive(id: [u8; 16]) -> io::Result<Self> {
         let name: Vec<u16> = format!("triAI.reader.{:032x}", u128::from_le_bytes(id))
             .encode_utf16().chain([0]).collect();
         let mut sid = null_mut();
@@ -81,6 +94,7 @@ impl Container {
         }
         Ok(Self {
             capabilities: SECURITY_CAPABILITIES { AppContainerSid: sid, ..Default::default() },
+            nonce: id,
             opt_out: 1, // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
         })
     }
@@ -103,6 +117,13 @@ impl Container {
         }
         Ok(())
     }
+}
+
+// Retain the host-generated identity, never a pointer into a token query
+// buffer or a SID supplied by the child. Match it again after resume.
+pub(super) fn recheck(process: HANDLE, nonce: [u8; 16]) -> io::Result<()> {
+    let expected = Container::derive(nonce)?;
+    verify(process, Some(&expected))
 }
 
 pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Result<()> {

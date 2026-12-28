@@ -1,4 +1,4 @@
-({ packaged, protocol, workspace, generation, repository, sourceEnabled, directoryEnabled, publications, positionEnabled, callEnabled, desktopStore }) => {
+({ packaged, protocol, workspace, generation, repository, sourceEnabled, directoryEnabled, bindingsEnabled, publications, positionEnabled, callEnabled, archiveEnabled, desktopStore, portableManagement, revokeEnabled, mcpCheck }) => {
   if (window.top !== window || !workspace?.trim() || !generation?.trim()) return
   const url = new URL(window.location.href)
   const allowed = packaged
@@ -34,16 +34,42 @@
     listeners.clear()
   }
   const denied = code => code === 'UNAUTHORIZED' || code === 'FORBIDDEN'
-  async function dispatch(invoke) {
+  let revoking = false
+  function checkActive() {
     if (revoked) throw new Error('FORBIDDEN')
+    if (revoking) throw new Error('BUSY')
+  }
+  async function revokeWindow(...args) {
+    checkActive()
+    if (args.length) throw new Error('BAD_FRAME')
+    revoking = true
+    try {
+      let reply
+      try {
+        reply = await window.__TAURI_INTERNALS__.invoke('triai_revoke', {grant:{workspace,generation}})
+      } catch (code) {
+        throw new Error(denied(code) ? 'FORBIDDEN' : 'UNAVAILABLE')
+      }
+      const receipt = exactFields(reply, ['workspace','generation','disconnected'])
+      if (!receipt || receipt.workspace !== workspace || receipt.generation !== generation ||
+          receipt.disconnected !== true) throw new Error('BAD_FRAME')
+      revoke()
+    } finally {
+      revoking = false
+    }
+  }
+  async function dispatch(invoke) {
+    checkActive()
     let response
     try {
       response = await invoke()
     } catch (code) {
+      checkActive()
       if (denied(code)) revoke()
       if (code === 'UNAVAILABLE') resetPositions()
       throw new Error(revoked ? 'FORBIDDEN' : 'UNAVAILABLE')
     }
+    checkActive()
     if (denied(response?.error)) revoke()
     if (revoked) throw new Error('FORBIDDEN')
     return response
@@ -51,10 +77,19 @@
   // Only the native launch grant selects a subject schema. Never infer the
   // relation from request fields or fall back to the repository manager.
   const reader = packaged === true && repository == null
-  const positions = reader && positionEnabled === true && (callEnabled === undefined || callEnabled === false)
-  const calls = reader && callEnabled === true && positionEnabled === false
-  const hasExcerpt = positions || calls
-  const identifiers = calls ? ['target','site','callee'] : ['file','entity']
+  // A private sync port can coexist with the installed reader. It grants
+  // neither a desktop store nor an MCP check, which are pinned separately.
+  const installedReader = desktopStore === true && (reader || (
+    packaged === true && portableManagement === true && typeof repository === 'string' && repository.trim() &&
+    sourceEnabled === false && directoryEnabled === false && publications === false && bindingsEnabled === false &&
+    positionEnabled === false && callEnabled === false && archiveEnabled === false
+  ))
+  const ordinary = archiveEnabled === undefined || archiveEnabled === false
+  const positions = reader && ordinary && positionEnabled === true && (callEnabled === undefined || callEnabled === false)
+  const calls = reader && ordinary && callEnabled === true && positionEnabled === false
+  const archives = reader && archiveEnabled === true && positionEnabled === false && callEnabled === false
+  const hasExcerpt = positions || calls || archives
+  const identifiers = archives ? ['relation','args','context_pages'] : calls ? ['target','site','callee'] : ['file','entity']
   const fields = ['workspace','release',...identifiers,'honey_id']
   // Read only own JSON fields and pin their values once across the IPC await.
   function exactFields(value, keys) {
@@ -72,15 +107,23 @@
   }
   const decimal = value => typeof value === 'string' && /^(?:0|[1-9][0-9]{0,127})$/.test(value)
   let pendingEpoch
-  if (hasExcerpt) window.addEventListener?.('pagehide', revoke, {once:true})
+  if (hasExcerpt || mcpCheck === true) window.addEventListener?.('pagehide', revoke, {once:true})
   async function readExcerpt(...args) {
-    if (revoked) throw new Error('FORBIDDEN')
+    checkActive()
     if (pendingEpoch === positionEpoch) throw new Error('BUSY')
-    const subject = args.length === 1 && exactFields(args[0],fields)
+    let subject = args.length === 1 && exactFields(args[0],fields)
     if (!subject) throw new Error('BAD_FRAME')
+    if (archives) {
+      if (typeof subject.relation !== 'string' || !/^R(04|36|38|56|57|60|61|62|64|80|81|82)$/.test(subject.relation)
+          || !Number.isInteger(subject.context_pages) || subject.context_pages < 0 || subject.context_pages > 64
+          || !Array.isArray(subject.args) || subject.args.length < 2 || subject.args.length > 7) throw new Error('BAD_FRAME')
+      const ids = Array.from(subject.args)
+      if (!ids.every(decimal)) throw new Error('BAD_FRAME')
+      subject = Object.freeze({...subject,args:Object.freeze(ids)})
+    }
     const {release,honey_id} = subject
     if (subject.workspace !== workspace || typeof release !== 'string' || !release.trim() ||
-        /[\p{Cc}\p{Cs}]/u.test(release) || !identifiers.every(key => decimal(subject[key])) ||
+        /[\p{Cc}\p{Cs}]/u.test(release) || (!archives && !identifiers.every(key => decimal(subject[key]))) ||
         typeof honey_id !== 'string' || !/^[a-f0-9]{64}$/.test(honey_id) ||
         new TextEncoder().encode(JSON.stringify(subject)).length >= 4096) throw new Error('BAD_FRAME')
     const epoch = positionEpoch
@@ -89,6 +132,7 @@
     try {
       reply = await window.__TAURI_INTERNALS__.invoke('triai_position_source', {subject})
     } catch (code) {
+      checkActive()
       if (code === 'UNAUTHORIZED') revoke()
       if (revoked) throw new Error('FORBIDDEN')
       if (epoch !== positionEpoch) throw new Error('UNAVAILABLE')
@@ -98,10 +142,14 @@
     } finally {
       if (pendingEpoch === epoch) pendingEpoch = undefined
     }
-    if (revoked) throw new Error('FORBIDDEN')
+    checkActive()
     if (epoch !== positionEpoch) throw new Error('UNAVAILABLE')
-    const received = exactFields(reply,[...fields,'offset','chunk'])
-    if (!received || fields.some(key => received[key] !== subject[key])) {
+    const details = archives ? ['kind','object','revision','location','start','end','size','more'] : []
+    const received = exactFields(reply,[...fields,'offset','chunk',...details])
+    if (!received || fields.some(key => key==='args'
+      ? !Array.isArray(received.args) || received.args.length!==subject.args.length ||
+          subject.args.some((id,i)=>id!==received.args[i])
+      : received[key] !== subject[key])) {
       throw new Error('BAD_FRAME')
     }
     const {offset,chunk} = received
@@ -115,13 +163,44 @@
     } catch {
       throw new Error('BAD_FRAME')
     }
+    if (archives) {
+      const kind = subject.relation==='R04' ? 'code' : ['R81','R82'].includes(subject.relation) ? 'runtime' : 'document'
+      if (received.kind!==kind || typeof received.more!=='boolean' ||
+          !['size','revision','start','end'].every(key=>decimal(received[key])) ||
+          !['object','location'].every(key=>typeof received[key]==='string' && received[key].trim() &&
+            !/[\p{Cc}\p{Cs}]/u.test(received[key]))) throw new Error('BAD_FRAME')
+      return {...received,...subject}
+    }
     return {...subject,offset,chunk}
+  }
+  async function checkMcp(release) {
+    checkActive()
+    if (arguments.length !== 1 || typeof release !== 'string' || !release.trim() ||
+        /[\p{Cc}\p{Cs}]/u.test(release) || new TextEncoder().encode(release).length > 1024) throw new Error('BAD_FRAME')
+    if (window.navigator?.userActivation?.isActive === false) throw new Error('FORBIDDEN')
+    let result
+    try {
+      result = await window.__TAURI_INTERNALS__.invoke('triai_mcp_check', {grant:{workspace,generation,release}})
+    } catch (code) {
+      checkActive()
+      // A separate MCP peer can be denied without revoking the reader.
+      if (denied(code)) throw new Error('FORBIDDEN')
+      throw new Error(['BAD_FRAME','INSTALLATION','NO_RELEASE','BUSY','TIMEOUT'].includes(code) ? code : 'UNAVAILABLE')
+    }
+    checkActive()
+    const receipt = exactFields(result, ['workspace','generation','release','bundled'])
+    if (!receipt || receipt.workspace !== workspace || receipt.generation !== generation ||
+        receipt.release !== release || typeof receipt.bundled !== 'boolean') throw new Error('BAD_FRAME')
+    return receipt.bundled
   }
   Object.defineProperty(window, 'triAI', { value: Object.freeze({
     protocol, workspace, generation,
-    ...(packaged && reader && desktopStore === true ? {desktopStore:true} : {}),
+    ...(packaged === true && revokeEnabled === true ? {revoke:revokeWindow} : {}),
+    ...(installedReader ? {desktopStore:true} : {}),
+    ...(installedReader && mcpCheck === true ? {checkMcp} : {}),
     ...(positions ? {positionSource:readExcerpt,subscribePositionReset} : {}),
     ...(calls ? {callSource:readExcerpt,subscribePositionReset} : {}),
+    ...(archives ? {archiveSource:readExcerpt,subscribePositionReset} : {}),
     send: frame => dispatch(() => window.__TAURI_INTERNALS__.invoke('triai_read', {frame})),
     cancel: id => dispatch(() => window.__TAURI_INTERNALS__.invoke('triai_cancel', {id})),
     subscribe(listener) {
@@ -146,7 +225,7 @@
   }
   listeners.add(retire)
   window.addEventListener?.('triai:repositories-retired', retire, {once:true})
-  if (publications === true) window.addEventListener?.('pagehide', retire, {once:true})
+  if (publications === true || bindingsEnabled === true) window.addEventListener?.('pagehide', retire, {once:true})
   // Paths name archived entries only. The native boundary rechecks the
   // complete request and returned page, even for direct invoke calls.
   function directoryFrame(frame) {
@@ -161,15 +240,25 @@
     return encoder.encode(path).length<=4096 && path.split('/').every(name=>
       name && name!=='.' && name!=='..' && encoder.encode(name).length<=255)
   }
-  // Publications are pinned to the workspace. This channel never accepts a
-  // repository field, an implicit release, or a caller-selected command.
+  // Publications are pinned to the workspace. Only search can narrow its
+  // results by repository. The grant still fixes the actual repository.
   const releaseId = value => typeof value==='string' && !!value.trim() && !/[\p{Cc}\p{Cs}]/u.test(value)
   const hexId = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
   function publicationFrame(input) {
     const frame=exactFields(input,['id','op','args'])
     if (!frame || typeof frame.id!=='string' || !/^publication-[1-9][0-9]{0,115}$/.test(frame.id)) return
     let args
-    if (frame.op==='overview' || frame.op==='symbol') {
+    if (frame.op==='publication_search') {
+      if (!frame.args || typeof frame.args!=='object') return
+      const keys=['workspace','release','text','mode']
+      for (const optional of ['repository','origin','cursor']) if (Object.hasOwn(frame.args,optional)) keys.push(optional)
+      args=exactFields(frame.args,keys)
+      if (!args || !releaseId(args.release) || !releaseId(args.text) ||
+          new TextEncoder().encode(args.text).length>512 || !['exact','hybrid'].includes(args.mode) ||
+          (Object.hasOwn(args,'repository') && !releaseId(args.repository)) ||
+          (Object.hasOwn(args,'origin') && !['code','document','runtime'].includes(args.origin)) ||
+          (Object.hasOwn(args,'cursor') && !hexId(args.cursor))) return
+    } else if (frame.op==='overview' || frame.op==='symbol') {
       const keys=frame.op==='symbol'?['workspace','release','symbol']:['workspace','release']
       args=exactFields(frame.args,keys)
       if (!args || !releaseId(args.release)) return
@@ -177,7 +266,7 @@
     } else if (frame.op==='review_decide') {
       args=exactFields(frame.args,['workspace','release','revision','decision'])
       if (!args || !releaseId(args.release) || !releaseId(args.revision) ||
-          typeof args.decision!=='string' || !/^[a-f0-9]{64}:(?:confirm|reject)$/.test(args.decision)) return
+          typeof args.decision!=='string' || !/^[a-f0-9]{64}:(?:confirm|reject|withdraw)$/.test(args.decision)) return
     } else if (frame.op==='history' || frame.op==='compare' || frame.op==='review_queue') {
       const keys=frame.op==='compare'?['workspace','release','other_release']:
         frame.op==='review_queue'?['workspace','release']:['workspace']
@@ -196,6 +285,43 @@
     const reply=exactFields(input,['id','result']) ?? exactFields(input,['id','error'])
     if (!reply || reply.id!==frame.id) return
     if (Object.hasOwn(reply,'error')) return typeof reply.error==='string' ? reply : undefined
+    if (frame.op==='publication_search') {
+      const result=exactFields(reply.result,['workspace','release','channels','coverage','items','next_cursor'])
+      const channels=exactFields(result?.channels,['text','vector'])
+      if (!result || result.workspace!==workspace || result.release!==frame.args.release ||
+          !channels || (result.coverage!=='partial' &&
+            (result.coverage!=='unknown'||result.items?.length!==0||result.next_cursor!==null)) ||
+          !Array.isArray(result.items) || result.items.length>10 ||
+          (result.next_cursor!==null && (!hexId(result.next_cursor) || result.items.length!==10 ||
+          result.next_cursor===frame.args.cursor))) return
+      for (const channel of ['text','vector']) {
+        if (channels[channel]===null) continue
+        const desc=exactFields(channels[channel],['workspace','release','generation','tokenizer','chunker',
+          ...(channel==='vector'?['model','dimensions','distance']:[])])
+        if (frame.args.mode!=='hybrid' || !desc || desc.workspace!==workspace || desc.release!==result.release ||
+            !releaseId(desc.generation) || !releaseId(desc.tokenizer) || !releaseId(desc.chunker) ||
+            (channel==='vector' && (!releaseId(desc.model) || !releaseId(desc.distance) ||
+              !Number.isSafeInteger(desc.dimensions) || desc.dimensions<1))) return
+      }
+      const seen=new Set()
+      for (const raw of result.items) {
+        const hit=exactFields(raw,['workspace','release','repository','origin','entity','fragment',
+          'label','excerpt','reason','score','channel',...(raw?.channel==='exact'?[]:['generation'])])
+        if (!hit || hit.workspace!==workspace || hit.release!==result.release || hit.repository!==repository ||
+            (frame.args.repository && hit.repository!==frame.args.repository) ||
+            (frame.args.origin && hit.origin!==frame.args.origin) || !['code','document','runtime'].includes(hit.origin) ||
+            typeof hit.entity!=='string' || !/^(?:0|[1-9][0-9]*)$/.test(hit.entity) ||
+            !hexId(hit.fragment) || seen.has(hit.fragment) || !releaseId(hit.label) || !releaseId(hit.reason) ||
+            typeof hit.excerpt!=='string' || !hit.excerpt.trim() || !Number.isFinite(hit.score) || hit.score<=0 ||
+            new TextEncoder().encode(hit.excerpt).length>4096) return
+        if (hit.channel==='exact') {
+          if (!hit.excerpt.includes(frame.args.text) || hit.score!==1) return
+        } else if (!['text','vector'].includes(hit.channel) || !releaseId(hit.generation) ||
+                   channels[hit.channel]?.generation!==hit.generation) return
+        seen.add(hit.fragment)
+      }
+      return {id:frame.id,result}
+    }
     if (frame.op==='review_decide') {
       const result=exactFields(reply.result,['job_id'])
       if (!result || !hexId(result.job_id)) return
@@ -224,8 +350,27 @@
     return reply
   }
   async function manage(frame, channel) {
+      checkActive()
       if (closed || revoked) throw new Error('FORBIDDEN')
-      if (channel === 'publication') {
+      if (channel === 'bindings') {
+        const request=exactFields(frame,['id','op','args'])
+        const save=request?.op==='binding_save'
+        const args=exactFields(request?.args,save
+          ? ['workspace','repository','revision','profile','mounts'] : ['workspace','repository'])
+        if (bindingsEnabled!==true || !request || (!save && request.op!=='binding_read') ||
+            typeof request.id!=='string' || !/^binding-[1-9][0-9]{0,19}$/.test(request.id) ||
+            !args || args.workspace!==workspace || args.repository!==repository) throw new Error('BAD_FRAME')
+        if (save) {
+          if (typeof args.revision!=='string' || typeof args.profile!=='string' || !Array.isArray(args.mounts) ||
+              !args.mounts.length || args.mounts.length>128) throw new Error('BAD_FRAME')
+          const mounts=args.mounts.map(raw=>{
+            const m=exactFields(raw,['slot','repository','branch','commit'])
+            if (!m || Object.values(m).some(x=>typeof x!=='string')) throw new Error('BAD_FRAME')
+            return Object.freeze(m)
+          })
+          frame=Object.freeze({...request,args:Object.freeze({...args,mounts:Object.freeze(mounts)})})
+        } else frame=Object.freeze({...request,args})
+      } else if (channel === 'publication') {
         frame = publicationFrame(frame)
         if (publications !== true || !frame) throw new Error('BAD_FRAME')
       } else if (channel === 'directory') {
@@ -254,7 +399,9 @@
       }
       let reply
       try {
-        reply = channel === 'publication'
+        reply = channel === 'bindings'
+          ? await window.__TAURI_INTERNALS__.invoke('triai_repository_bindings', {frame})
+          : channel === 'publication'
           ? await window.__TAURI_INTERNALS__.invoke('triai_publication', {frame})
           : channel === 'directory'
           ? await window.__TAURI_INTERNALS__.invoke('triai_repository_directory', {frame})
@@ -264,6 +411,7 @@
           ? await window.__TAURI_INTERNALS__.invoke('triai_repository_task', {frame})
           : await window.__TAURI_INTERNALS__.invoke('triai_repository_sync', {frame})
       } catch (code) {
+        checkActive()
         if (closed || revoked) throw new Error('FORBIDDEN')
         if (code === 'BUSY' || (code === 'BAD_FRAME' && channel !== 'source')) return {id: frame.id, error: code}
         if (code === 'NO_RELEASE' && (channel === 'publication' || channel === 'directory'))
@@ -273,6 +421,7 @@
       }
       // Only a matched business refusal can leave the other capabilities live.
       // A rejected invoke, invalid reply or lost grant still retires the port.
+      checkActive()
       if (closed || revoked) throw new Error('FORBIDDEN')
       if (channel === 'source') {
         const failure=exactFields(reply,['id','error'])
@@ -282,7 +431,8 @@
         retire()
         throw new Error(denied(failure?.error) ? 'FORBIDDEN' : 'BAD_FRAME')
       }
-      const scopedRead=channel==='directory' || (channel==='publication' && frame.op==='review_queue')
+      const scopedRead=channel==='directory' || (channel==='publication' &&
+        (frame.op==='review_queue'||frame.op==='publication_search'))
       if (scopedRead && reply?.error==='FORBIDDEN') {
         const refusal=exactFields(reply,['id','error'])
         if (refusal?.id===frame.id && refusal.error==='FORBIDDEN') return refusal
@@ -306,6 +456,7 @@
     protocol, workspace, generation, repositories: Object.freeze([repository]),
     send: frame => manage(frame, 'sync'),
     task: frame => manage(frame, 'task'),
+    ...(packaged === true && bindingsEnabled === true ? {bindings: frame => manage(frame, 'bindings')} : {}),
     ...(packaged === true && publications === true ? {publication: frame => manage(frame, 'publication')} : {}),
     ...(sourceEnabled === true ? {source: frame => manage(frame, 'source')} : {}),
     ...(directoryEnabled === true ? {directory: frame => manage(frame, 'directory')} : {}),

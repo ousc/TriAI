@@ -8,7 +8,7 @@ use std::{
     ptr::null_mut,
 };
 use triai_analysis::workspace::initial::Initial;
-use triai_core::{session::Target, workspace::Snapshot};
+use triai_core::{session::Target, workspace::{Selection, Snapshot}};
 use triai_daemon::{
     selection_binding, service::Policy,
     windows_policy::{self, security::{Private, current_sid}},
@@ -218,6 +218,28 @@ fn discard(dir: &File) {
     }
 }
 
+// The public policy parser validates all other fields. Check the installation
+// grant independently before creating a cache or making a publication visible.
+fn installed_model(policy: &[u8], release: &str) -> Reply<Option<Vec<File>>> {
+    #[derive(serde::Deserialize)]
+    struct Grants { text_search: Vec<Grant> }
+    #[derive(serde::Deserialize)]
+    struct Grant { release: String, vector_manifest: Option<String> }
+    const MODEL: &str = "STORE_MODEL";
+    if std::env::var_os("TRIAI_INSTALLED_MODEL_SHA256").is_some() { return Err(MODEL); }
+    let grants: Grants = serde_json::from_slice(policy).map_err(|_| MODEL)?;
+    if grants.text_search.is_empty() { return Ok(None); }
+    let [grant] = grants.text_search.as_slice() else { return Err(MODEL) };
+    let expected = option_env!("TRIAI_INSTALLED_MODEL_SHA256");
+    if grant.release != release || grant.vector_manifest.as_deref() != expected {
+        return Err(MODEL);
+    }
+    let Some(pin) = expected else { return Ok(None) };
+    let exe = std::env::current_exe().map_err(|_| MODEL)?;
+    let model = exe.parent().ok_or(MODEL)?.join("staged").join("assets").join("model");
+    windows_policy::pin_model(&model, pin).map(Some).map_err(|_| MODEL)
+}
+
 pub(super) fn install(
     destination: &Path,
     initial: &Initial,
@@ -240,6 +262,23 @@ pub(super) fn install(
     if anchors.next().is_some() { return Err("STORE_PACKAGE"); }
     let raw = &p.objects.iter().find(|(id, _)| id == manifest).ok_or("STORE_PACKAGE")?.1;
     let snapshot = Snapshot::restore(raw, publication).map_err(|_| "STORE_PACKAGE")?;
+    if api_slot {
+        // Bind ordered, independently granted roots to the actual pinned
+        // snapshot. The public import name is a slot, not a repository ID.
+        let rows = profile["repositories"].as_array().ok_or("STORE_PACKAGE")?;
+        let [primary, dependency] = rows.as_slice() else { return Err("STORE_PACKAGE") };
+        let inputs = snapshot.inputs();
+        let api = inputs.dependencies.get("api").ok_or("STORE_PACKAGE")?;
+        if inputs.dependencies.len() != 1 || inputs.root.repository != "root"
+            || api.repository != "dependency"
+            || !matches!(&inputs.root.selection, Selection::Commit(id)
+                if primary["commit"].as_str() == Some(id.as_str()))
+            || !matches!(&api.selection, Selection::Commit(id)
+                if dependency["commit"].as_str() == Some(id.as_str()))
+        {
+            return Err("STORE_PACKAGE");
+        }
+    }
     let workspace = &snapshot.inputs().workspace;
     let digest = selection_binding::digest_for(profile, workspace, &publication.release,
         grammar, policy, api_slot)?;
@@ -253,6 +292,7 @@ pub(super) fn install(
     if !matches!(fs::symlink_metadata(destination), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
         return Err("STORE_EXISTS");
     }
+    let model = installed_model(policy, &publication.release)?;
     let private = Private::new().map_err(|_| "STORE_PARENT")?;
     let mut stage = Stage::create(parent, parent_id.0, &private)?;
     let dir = stage.lock(WRITE_DAC | FILE_LIST_DIRECTORY)?;
@@ -325,6 +365,12 @@ pub(super) fn install(
     // identity, and hold this exact directory until rename has completed.
     let source = stage.lock(DELETE)?;
     private.check(&source).map_err(|_| CHANGED)?;
+    let _cache = if model.is_some() {
+        recheck()?;
+        Some(windows_policy::prepare_vector_cache(destination, workspace).map_err(|_| "STORE_MODEL")?)
+    } else {
+        None
+    };
     recheck()?;
     let checked = windows_policy::pin_parent(parent).map_err(|_| CHANGED)?;
     if identity(checked.last().ok_or(CHANGED)?, true)? != parent_id { return Err(CHANGED); }

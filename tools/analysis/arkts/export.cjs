@@ -48,10 +48,10 @@ function sourceLocation(input, file) {
   };
 }
 
-function collect({ ts, program, file, invocation, observed, identify, annotationIds,
-                   callIds, methodIds, generated }) {
-  for (const lookup of [callIds, methodIds]) {
-    requireInput(lookup === undefined || typeof lookup === 'function', 'invalid call ID provider');
+function collect({ ts, program, file, invocation, observed, identify, annotationIds, typeIds,
+                   callIds, methodIds, generated, control, flow, importIds, entries }) {
+  for (const lookup of [callIds, methodIds, annotationIds, typeIds, importIds]) {
+    requireInput(lookup === undefined || typeof lookup === 'function', 'invalid ID provider');
   }
   requireInput(Buffer.isBuffer(invocation), 'expected exact Rust Invocation bytes');
   const call = JSON.parse(invocation.toString('utf8'));
@@ -320,7 +320,7 @@ function collect({ ts, program, file, invocation, observed, identify, annotation
       if (!name.trim()) gap(range, 'missing identifier');
       else report.symbols.push({ name, span: range, resolved_type: resolved });
     }
-    if (annotationIds && node.type && node.name && ts.isIdentifier(node.name) &&
+    if (!typeIds && annotationIds && node.type && node.name && ts.isIdentifier(node.name) &&
         (ts.isParameter(node) || ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node))) {
       const type = checker.getTypeFromTypeNode(node.type);
       const range = span(node.type);
@@ -366,6 +366,11 @@ function collect({ ts, program, file, invocation, observed, identify, annotation
   // Imports may occur after a call. Check the entire module inventory first.
   const complete = report.success && report.issues.length === 0 &&
     report.expansions.every(item => item.source !== null);
+  if (typeIds && complete) {
+    native.types = require('./types.cjs').project({
+      ts, file, checker, span, typeText, typeIds, annotationIds, events, natural, requireInput,
+    });
+  }
   if (methodIds && complete) for (const decl of methods) projectMethod(decl);
   for (const node of callNodes) {
     const resolved = recordCall(node, complete);
@@ -376,14 +381,46 @@ function collect({ ts, program, file, invocation, observed, identify, annotation
       gap(record.span, record.gap);
     }
   }
+  const cfg = control && complete
+    ? require('./control.cjs').project({ ts, program, file, span, whole, control, natural, requireInput })
+    : null;
+  // Respect suspension inferred by the SDK adapter as well as explicit
+  // lowering markers. Never mutate the compiler host's operation objects.
+  const suspended = new Set(cfg?.receipt.gaps.map(gap => gap.id));
+  const flowResult = cfg && flow
+    ? require('./flow.cjs').project({
+      ts, program, file, checker, span, whole, flow, calls: callEvents, natural, requireInput,
+      control: {
+        ...control, complete: cfg.receipt.complete,
+        operations: control.operations.map(op => suspended.has(op.id) ? { ...op, suspends: true } : op),
+      },
+    }) : null;
+  if (flow && !cfg) native.flowGap = 'missing authorized control graph';
+  // Resolve forwarding modules before hashing the shared normalized report.
+  // Even an incomplete collection may have attributable import gaps.
+  const routes = importIds && report.success
+    ? require('./imports.cjs').project({
+      ts, program, file, checker, identify, sourceLocation, report, native, call, importIds, entries,
+      span, whole, pin, natural, requireInput, complete,
+    }) : null;
   const bytes = json(report);
+  const digest = [...hash(bytes)];
+  const sidecar = events => json({ invocation: report.invocation, report: digest, events });
+  const controlBytes = cfg ? sidecar(cfg.events) : null;
+  const flowBytes = flowResult ? sidecar(flowResult.events) : null;
+  const importBytes = routes ? sidecar(routes.events) : null;
+  if (cfg) native.control = { ...cfg.receipt, sidecar: [...hash(controlBytes)] };
+  if (flowResult) native.flow = { ...flowResult.receipt, sidecar: [...hash(flowBytes)] };
+  if (routes) native.importSidecar = [...hash(importBytes)];
   return {
     file: { slot: input.slot, path: [...input.path] }, source: Buffer.from(input.bytes),
     native: json(native), export: bytes, generated: outputs,
-    types: annotationIds && complete
-      ? json({ invocation: report.invocation, report: [...hash(bytes)], events }) : null,
-    calls: complete && callEvents.length
-      ? json({ invocation: report.invocation, report: [...hash(bytes)], events: callEvents }) : null,
+    control: controlBytes,
+    flow: flowBytes,
+    imports: importBytes,
+    importGaps: routes?.importGaps ?? [],
+    types: (typeIds || annotationIds) && complete ? sidecar(events) : null,
+    calls: complete && callEvents.length ? sidecar(callEvents) : null,
   };
 }
 

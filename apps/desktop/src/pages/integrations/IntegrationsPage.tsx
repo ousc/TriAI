@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { Copy,FileCode2,Monitor } from 'lucide-react'
+import { useEffect,useRef,useState } from 'react'
+import { Cable,Copy,FileCode2,Monitor } from 'lucide-react'
+import type { NativeBridge } from '../../api/native'
 import type { Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
 import { BrandScene } from '../../ui/brand'
@@ -52,14 +53,61 @@ function ClientPanel({client,access,host,workspace}:{
     {access ? <><p>{access.configured?'已配置':'未配置'} · {status}</p>
     <p>原文{access.source && access.connection!=='denied'?'已授权':'未授权'}</p>
     <p>Skill · {{user:'用户',workspace:'工作区',absent:'未安装'}[access.skill]}</p></> :
-      <Notice>连接未确认</Notice>}
+      <Notice>{workspace?template.label+' · ':''}连接未确认</Notice>}
     <h2><BrandScene variant="sync" staticFrame style={{width:60}}/> MCP · {template.file}</h2>
     <pre>{config}</pre>
+    {workspace&&<p>若客户端找不到 triai，请将 command 改为随包 CLI 的绝对路径。</p>}
     <button type="button" onClick={()=>void copy()}><Copy aria-hidden="true" size={16}/>复制模板</button>
     <p role="status">{message}</p>
   </div>
 }
-export function ClientTemplates({desktopWorkspace}:{desktopWorkspace?:string}={}) {
+function EndpointCheck({bridge,release}:{bridge:NativeBridge;release:string}){
+  const [result,setResult]=useState<boolean|string>()
+  const current=useRef(0)
+  const active=useRef(true)
+  useEffect(()=>{
+    active.current=true
+    const off=bridge.subscribe(event=>{
+      active.current=event==='connected'
+      current.current++
+      setResult(active.current?undefined:event==='revoked'?'FORBIDDEN':'UNAVAILABLE')
+    })
+    return ()=>{off();active.current=false;current.current++}
+  },[bridge,release])
+  async function check(){
+    if(!bridge.checkMcp||!active.current||result==='pending')return
+    const token=++current.current
+    setResult('pending')
+    try{
+      const bundled=await bridge.checkMcp(release)
+      if(token===current.current)setResult(typeof bundled==='boolean'?bundled:'BAD_FRAME')
+    }catch(error){
+      if(token===current.current)setResult(error instanceof Error?error.message:'UNAVAILABLE')
+    }
+  }
+  const failures:Record<string,string>={
+    FORBIDDEN:'MCP 权限不足',UNAVAILABLE:'MCP 连接已断开',TIMEOUT:'MCP 检查超时',
+    INSTALLATION:'命令行程序校验失败',BAD_FRAME:'MCP 响应不匹配',
+    NO_RELEASE:'MCP 无法读取当前发布',BUSY:'MCP 正忙',
+  }
+  return <section className="aux-card" aria-label="桌面 MCP 自检">
+    <div className="aux-line">
+      <strong>桌面 MCP · 发布 {release}</strong>
+      {bridge.checkMcp&&<button type="button" disabled={result==='pending'} onClick={()=>void check()}>
+        <Cable size={16} aria-hidden/>检查连接</button>}
+    </div>
+    <div role="status" aria-live="polite">
+      {!bridge.checkMcp?'当前安装未提供自检':result==='pending'?'正在核对 MCP 连接…':
+        typeof result==='boolean'?<>
+          <p>握手成功 · 8 项只读工具 · 发布已核对</p>
+          <p>{result?'随包 Skill 已核验':'随包 Skill 校验失败'}</p>
+        </>:result?(Object.hasOwn(failures,result)?failures[result]:'MCP 检查失败'):'尚未检查'}
+    </div>
+  </section>
+}
+export function ClientTemplates({desktopWorkspace,release,bridge}:{
+  desktopWorkspace?:string;release?:string;bridge?:NativeBridge
+}={}) {
   const [client,choose]=useState<Client>('codex')
   const [original,setOriginal]=useState(false)
   const workspace=desktopId(desktopWorkspace)?desktopWorkspace:undefined
@@ -75,6 +123,8 @@ export function ClientTemplates({desktopWorkspace}:{desktopWorkspace?:string}={}
         </button>
       </div>
     </>}
+    {selected&&release&&bridge?.desktopStore&&bridge.workspace===selected&&
+      <EndpointCheck key={JSON.stringify([selected,bridge.generation,release])} release={release} bridge={bridge}/>}
     <div className="aux-line">
       {(Object.keys(templates) as Client[]).map(id=><button key={id} aria-pressed={client===id}
         onClick={()=>choose(id)}>{templates[id].label}</button>)}

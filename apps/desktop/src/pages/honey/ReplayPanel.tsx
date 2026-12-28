@@ -3,6 +3,7 @@ import type { Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
 import { same } from '../pinned'
 import { useRevoked } from './grant'
+import { Download,RotateCcw,X } from 'lucide-react'
 
 type Action = 'export'|'replay'
 export type Binding = Release & {
@@ -89,10 +90,14 @@ function Session({binding,tables,host}:Props) {
       else if (result.comparedToRelease!==true) setStatus('包内复算一致，未比对可信发布')
       else if (tables.length && !result.tables) setStatus('未核对读取表')
       else setStatus('复算与发布一致')
-    } catch {
+    } catch(error) {
       if (current()) {
         setReport(undefined)
-        setStatus(action==='export'?'导出失败':'回放失败')
+        const code=error instanceof Error?error.message:''
+        setStatus(code==='CANCELLED'?'已取消':code==='EXISTS'?'文件已存在，请选择新文件':
+          code==='INCOMPLETE'?'归档缺块或乱序':code==='BAD_SOURCE'?'归档损坏或不可读':
+          code==='REPLAY_MISMATCH'?'与原记录不符':code==='BUSY'?'已有文件操作进行中':
+          code==='FORBIDDEN'?'未获授权':action==='export'?'导出失败':'回放失败')
       }
     } finally {
       if (active.current===controller) {active.current=null;setCount(undefined)}
@@ -103,10 +108,10 @@ function Session({binding,tables,host}:Props) {
     <h2>导出与回放</h2>
     <p>规则 {binding.rule_version} · 读取表 {tables.join('、') || '无'}</p>
     <div className="aux-line">
-      {host.export && <button disabled={count!==undefined} onClick={()=>void start('export')}>导出蜜</button>}
-      {host.replay && <button disabled={count!==undefined} onClick={()=>void start('replay')}>离线回放</button>}
+      {host.export && <button disabled={count!==undefined} onClick={()=>void start('export')}><Download aria-hidden/>导出蜜</button>}
+      {host.replay && <button disabled={count!==undefined} onClick={()=>void start('replay')}><RotateCcw aria-hidden/>离线回放</button>}
       {!host.export && !host.replay && <small>仅限摘要</small>}
-      {count!==undefined && <>已接收 {count} 块<button onClick={cancel}>取消</button></>}
+      {count!==undefined && <>已接收 {count} 块<button onClick={cancel}><X aria-hidden/>取消</button></>}
     </div>
     <p role="status">{status}</p>
     {report && <div>

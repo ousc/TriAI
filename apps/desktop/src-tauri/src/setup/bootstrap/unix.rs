@@ -4,7 +4,7 @@ use rustix::{
 };
 use serde::Deserialize;
 #[cfg(target_os = "linux")]
-use {serde::Serialize, std::collections::BTreeSet};
+use super::approvals::{Position, Call, ArchiveSource, archives, calls, positions};
 use serde_json::{Value, json};
 use triai_daemon::selection_binding::{MAX_POLICY, digest_for};
 use std::{
@@ -28,6 +28,9 @@ const LOCAL_GRAMMAR: bool = cfg!(all(target_os = "linux", feature = "local-gramm
 #[cfg(all(feature = "custom-protocol", not(feature = "offline-smoke")))]
 mod installed;
 
+#[cfg(all(installed_bootstrap, target_os = "macos"))]
+pub(super) mod macos_launch;
+
 #[cfg(installed_bootstrap)]
 pub(crate) use installed::installed_build_available;
 
@@ -43,63 +46,8 @@ pub(super) fn install_roots(resources: PathBuf, data: PathBuf) {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Position {
-    file: String,
-    entity: String,
-    honey_id: String,
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Call {
-    target: String,
-    site: String,
-    callee: String,
-    honey_id: String,
-}
-
-#[cfg(target_os = "linux")]
-fn decimal(id: &str) -> bool {
-    (1..=128).contains(&id.len()) && (id == "0" || !id.starts_with('0'))
-        && id.bytes().all(|b| b.is_ascii_digit())
-}
-
-#[cfg(any(target_os = "linux", all(feature = "custom-protocol", not(feature = "offline-smoke"))))]
-fn valid_handle(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-#[cfg(target_os = "linux")]
-fn positions(rows: &[Position]) -> Reply<()> {
-    if !(1..=64).contains(&rows.len()) { return Err(DENY); }
-    let mut pairs = BTreeSet::new();
-    let mut handles = BTreeSet::new();
-    for row in rows {
-        if !decimal(&row.file) || !decimal(&row.entity)
-            || !valid_handle(&row.honey_id)
-            || !pairs.insert((&row.file, &row.entity)) || !handles.insert(&row.honey_id)
-        { return Err(DENY); }
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn calls(rows: &[Call]) -> Reply<()> {
-    if !(1..=64).contains(&rows.len()) { return Err(DENY); }
-    let mut triples = BTreeSet::new();
-    let mut handles = BTreeSet::new();
-    for row in rows {
-        if !decimal(&row.target) || !decimal(&row.site) || !decimal(&row.callee)
-            || !valid_handle(&row.honey_id)
-            || !triples.insert((&row.target, &row.site, &row.callee)) || !handles.insert(&row.honey_id)
-        { return Err(DENY); }
-    }
-    Ok(())
-}
+#[cfg(installed_bootstrap)]
+use super::approvals::valid_handle;
 
 // A Mac build host can only be constructed from the verified installation.
 #[cfg_attr(target_os = "linux", derive(Deserialize), serde(deny_unknown_fields))]
@@ -121,6 +69,8 @@ pub(super) struct Host {
     position_sources: Option<Vec<Position>>,
     #[cfg(target_os = "linux")]
     call_sources: Option<Vec<Call>>,
+    #[cfg(target_os = "linux")]
+    archive_sources: Option<Vec<ArchiveSource>>,
     // Only the current native setup session supplies this receipt.
     #[cfg_attr(target_os = "linux", serde(skip))]
     expected: Option<Value>,
@@ -155,6 +105,11 @@ fn checked(path: &Path, directory: bool) -> Reply<Metadata> {
     absolute(path)?;
     for ancestor in path.ancestors().skip(1) {
         let meta = ancestor.symlink_metadata().map_err(|_| DENY)?;
+        #[cfg(all(installed_bootstrap, target_os = "macos"))]
+        if ancestor == Path::new("/Applications") && meta.mode() & 0o022 != 0 {
+            if !crate::macos_install::system_bundle_ancestor(path, ancestor, &meta) { return Err(DENY); }
+            continue;
+        }
         if !meta.is_dir() || !trusted(&meta, true) { return Err(DENY); }
     }
     let meta = path.symlink_metadata().map_err(|_| DENY)?;
@@ -228,7 +183,7 @@ fn parse_host(raw: &str) -> Reply<Host> {
     let host: Host = serde_json::from_str(raw).map_err(|_| DENY)?;
     let input: Value = serde_json::from_str(raw).map_err(|_| DENY)?;
     if !input.is_object() || !host.valid_roots() { return Err(DENY); }
-    for key in ["position_sources", "call_sources"] {
+    for key in ["position_sources", "call_sources", "archive_sources"] {
         if let Some(entries) = input.get(key) {
             if host.daemon.is_none() || !entries.as_array().is_some_and(|a| a.iter().all(Value::is_object)) {
                 return Err(DENY);
@@ -253,7 +208,7 @@ pub(super) fn configured(expected: &Value, roots: &[PathBuf]) -> Reply<Host> {
     Ok(host)
 }
 
-#[cfg(all(installed_bootstrap, target_os = "linux"))]
+#[cfg(installed_bootstrap)]
 pub(super) fn configured_api(expected: &Value, roots: &[PathBuf]) -> Reply<Host> {
     if roots.len() != 2 || std::env::var_os("TRIAI_INITIAL_HOST").is_some() {
         return Err(DENY);
@@ -289,6 +244,19 @@ pub(super) fn call_enabled() -> bool {
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn archive_enabled() -> bool {
+    matches!(published(None), Ok(Some(host)) if host.archive_sources.is_some())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn archive_allowed(request:&Value,response:Option<(&Value,u64)>)->bool {
+    let Ok(Some(host))=published(None) else {return false};
+    if request["workspace"]!=host.workspace || request["release"]!=host.release {return false;}
+    let Some(entries)=host.archive_sources else {return false};
+    super::approvals::archive_allowed(&entries,request,response)
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn after_build(expected: &Value, api_slot: bool) -> Reply<Option<Host>> {
     let host = published(Some(expected))?;
     if cfg!(installed_bootstrap) && std::env::var_os("TRIAI_INITIAL_HOST").is_none()
@@ -305,6 +273,10 @@ pub(super) fn reopen(expected: &Value) -> Reply<Host> {
 // Read publication files relative to the same directory handle. Reject
 // FIFOs, symlinks, hard links and oversized input before allocating.
 fn private_bytes(dir: &fs::File, name: &str, limit: usize) -> Reply<Vec<u8>> {
+    private_record(dir, name, limit).map(|(bytes, _)| bytes)
+}
+
+fn private_record(dir: &fs::File, name: &str, limit: usize) -> Reply<(Vec<u8>, Metadata)> {
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW
         | OFlags::NONBLOCK | OFlags::NOCTTY;
     let file = fs::File::from(openat(dir, name, flags, Mode::empty()).map_err(|_| "STALE")?);
@@ -318,7 +290,13 @@ fn private_bytes(dir: &fs::File, name: &str, limit: usize) -> Reply<Vec<u8>> {
     if bytes.len() as u64 != meta.len() || meta.ctime() != after.ctime()
         || meta.ctime_nsec() != after.ctime_nsec() || after.nlink() != 1
     { return Err("STALE"); }
-    Ok(bytes)
+    Ok((bytes, after))
+}
+
+#[cfg(all(installed_bootstrap, target_os = "macos"))]
+pub(super) fn grant_bytes(parent: &Path) -> Reply<(Vec<u8>, super::grant::Stamp)> {
+    let (bytes, meta) = private_record(&Host::private_directory(parent)?, "source-grant.json", MAX_INPUT)?;
+    Ok((bytes, (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())))
 }
 
 fn executable(path: &Path) -> Reply<()> {
@@ -327,7 +305,7 @@ fn executable(path: &Path) -> Reply<()> {
     Ok(())
 }
 
-#[cfg(all(target_os = "linux", feature = "local-grammar", not(feature = "offline-smoke")))]
+#[cfg(any(installed_bootstrap, all(target_os = "linux", feature = "local-grammar", not(feature = "offline-smoke"))))]
 fn check_model_policy(policy: &[u8], pin: Option<&str>, fresh: bool) -> Reply<()> {
     // Decode the fields that carry model authority separately. Serde rejects
     // duplicate fields, and a present pin must be a string, never JSON null.
@@ -370,11 +348,17 @@ impl Host {
 
     #[cfg(target_os = "linux")]
     fn has_sources(&self) -> bool {
-        self.position_sources.is_some() || self.call_sources.is_some()
+        self.position_sources.is_some() || self.call_sources.is_some() || self.archive_sources.is_some()
     }
 
     #[cfg(target_os = "linux")]
     fn validate_sources(&self) -> Reply<()> {
+        if let Some(rows)=&self.archive_sources {
+            if self.position_sources.is_some() || self.call_sources.is_some() || self.daemon.is_none() {
+                return Err(DENY);
+            }
+            return archives(rows,&self.workspace,&self.release);
+        }
         match (&self.position_sources, &self.call_sources) {
             (None, None) => Ok(()),
             (Some(rows), None) => positions(rows),
@@ -391,24 +375,23 @@ impl Host {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn check_binding(&self, expected: &Value) -> Reply<()> {
         self.check_publication(expected, false)
     }
 
-    fn check_publication(&self, expected: &Value, _fresh: bool) -> Reply<()> {
-        let selected = expected["repositories"].as_array().ok_or("STALE")?;
-        if selected.len() != self.allow.len() || selected.iter().zip(&self.allow).any(|(repo, root)| {
-            repo["path"].as_str().is_none_or(|path| root.to_str() != Some(path))
-        }) { return Err("STALE"); }
+    fn publication_directory(&self) -> Reply<fs::File> {
+        Self::private_directory(&self.store)
+    }
+
+    fn private_directory(path: &Path) -> Reply<fs::File> {
         let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         #[cfg(not(target_os = "macos"))]
-        let dir = fs::File::from(open(&self.store, flags, Mode::empty()).map_err(|_| "STALE")?);
+        let dir = fs::File::from(open(path, flags, Mode::empty()).map_err(|_| "STALE")?);
         #[cfg(target_os = "macos")]
         let dir = {
-            absolute(&self.store)?;
+            absolute(path)?;
             let mut dir = fs::File::from(open("/", flags, Mode::empty()).map_err(|_| "STALE")?);
-            for part in self.store.iter().skip(1) {
+            for part in path.iter().skip(1) {
                 if !trusted(&dir.metadata().map_err(|_| "STALE")?, true) { return Err("STALE"); }
                 dir = fs::File::from(openat(&dir, part, flags, Mode::empty()).map_err(|_| "STALE")?);
             }
@@ -417,7 +400,20 @@ impl Host {
         let meta = dir.metadata().map_err(|_| "STALE")?;
         if meta.uid() != geteuid().as_raw() || meta.mode() & 0o077 != 0 { return Err("STALE"); }
         #[cfg(target_os = "macos")]
-        if meta.mode() & 0o7777 != 0o700 || private_bytes(&dir, "workspace", 256)? != self.workspace.as_bytes() {
+        if meta.mode() & 0o7777 != 0o700 { return Err("STALE"); }
+        Ok(dir)
+    }
+
+    fn check_publication(&self, expected: &Value, _fresh: bool) -> Reply<()> {
+        let selected = expected["repositories"].as_array().ok_or("STALE")?;
+        if selected.len() != self.allow.len() || selected.iter().zip(&self.allow).any(|(repo, root)| {
+            repo["path"].as_str().is_none_or(|path| root.to_str() != Some(path))
+        }) { return Err("STALE"); }
+        let dir = self.publication_directory()?;
+        #[cfg(target_os = "macos")]
+        let meta = dir.metadata().map_err(|_| "STALE")?;
+        #[cfg(target_os = "macos")]
+        if private_bytes(&dir, "workspace", 256)? != self.workspace.as_bytes() {
             return Err("STALE");
         }
         let bound = private_bytes(&dir, "selection.sha256", 64)?;
@@ -434,6 +430,10 @@ impl Host {
         }
         #[cfg(all(target_os = "linux", feature = "local-grammar", not(feature = "offline-smoke")))]
         check_model_policy(&policy, installed::local_model(&self.program).map_err(|_| "STALE")?, _fresh)?;
+        #[cfg(all(installed_bootstrap, not(all(target_os = "linux", feature = "local-grammar"))))]
+        if let Some(pin) = option_env!("TRIAI_INSTALLED_MODEL_SHA256") {
+            check_model_policy(&policy, Some(pin), _fresh)?;
+        }
         Ok(())
     }
 
@@ -442,7 +442,7 @@ impl Host {
             || self.has_sources() || std::env::var_os("TRIAI_INITIAL_HOST").is_some())
         { return Err(DENY); }
         #[cfg(target_os = "macos")]
-        if !self.staged || self.libs.is_some() || self.api_slot || self.expected.is_some() {
+        if !self.staged || self.libs.is_some() {
             return Err(DENY);
         }
         if !self.valid_roots()
@@ -487,6 +487,8 @@ impl Host {
     }
 
     fn validate(&self) -> Reply<()> {
+        #[cfg(target_os = "macos")]
+        if self.expected.is_some() { return Err(DENY); }
         if self.has_sources() { return Err(DENY); }
         self.validate_settings()?;
         if !matches!(self.store.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound) {
@@ -513,7 +515,6 @@ impl Host {
 
     // The selection can be detached after publication. Never reopen its
     // checkouts or invoke the builder to connect a read-only service.
-    #[cfg(target_os = "linux")]
     fn validate_store(&self) -> Reply<()> {
         self.validate_settings()?;
         for path in [&self.store, &self.store.join("objects")] {
@@ -527,8 +528,13 @@ impl Host {
                 || (name == "workspace" && meta.len() != self.workspace.len() as u64)
             { return Err(DENY); }
         }
-        if fs::read(self.store.join("workspace")).map_err(|_| DENY)? != self.workspace.as_bytes()
-            || !matches!(self.store.join("initial.json").symlink_metadata(),
+        #[cfg(target_os = "linux")]
+        if fs::read(self.store.join("workspace")).map_err(|_| DENY)? != self.workspace.as_bytes() {
+            return Err(DENY);
+        }
+        #[cfg(target_os = "macos")]
+        self.check_publication(self.expected.as_ref().ok_or(DENY)?, false)?;
+        if !matches!(self.store.join("initial.json").symlink_metadata(),
                 Err(e) if e.kind() == ErrorKind::NotFound)
         { return Err(DENY); }
         Ok(())
@@ -545,7 +551,9 @@ impl Host {
             self.expected.as_ref().ok_or(DENY)?;
             self.validate_sources()?;
             let mut grant = json!({"workspace":self.workspace,"release":self.release});
-            if let Some(rows) = &self.call_sources {
+            if let Some(rows) = &self.archive_sources {
+                grant["archives"] = json!(rows);
+            } else if let Some(rows) = &self.call_sources {
                 grant["calls"] = json!(rows);
             } else {
                 grant["approved"] = json!(self.position_sources);
@@ -562,6 +570,15 @@ impl Host {
         self.validate_store()?;
         let expected = self.expected.as_ref().ok_or(DENY)?;
         self.check_binding(expected)?;
+        #[cfg(installed_bootstrap)]
+        if std::env::var_os("TRIAI_INITIAL_HOST").is_none() {
+            super::query_mode::choose(&self.store, &self.workspace, || {
+                active() && self.check_binding(expected).is_ok()
+            });
+            if !active() { return Err("STALE"); }
+            self.validate_store()?;
+            self.check_binding(expected)?;
+        }
         let mut worker = Worker(Some(launch(self.service_command()?, &active, Duration::from_secs(45),
             self.has_sources())?));
         self.check_binding(expected)?;
@@ -643,7 +660,6 @@ fn nonblocking(fd: &impl AsFd) -> Reply<()> {
 
 // READY identifies only process startup. The bridge must verify this child's
 // peer credentials and pinned workspace/release before installing a grant.
-#[cfg(target_os = "linux")]
 fn launch(mut command: Command, active: &dyn Fn() -> bool, timeout: Duration, positions: bool) -> Reply<Child> {
     if !active() { return Err("STALE"); }
     let start = Instant::now();

@@ -3,6 +3,7 @@
 use super::{Error, Result, identity::IdentityFrame, schema, sources::Sources};
 use crate::archive::{Archive, ObjectRef};
 use std::collections::{BTreeMap, BTreeSet};
+use triai_core::incremental::{Patch, Projection};
 use triai_core::package::{self, EvidenceVerifier, History, ObjectId, Package};
 
 type Ref = (String, u64);
@@ -125,8 +126,27 @@ impl Base<'_> {
     }
 }
 
-pub async fn stage(archive: &Archive, mut base: Base<'_>, input: &[u8]) -> Result<Staged> {
+pub async fn stage(archive: &Archive, base: Base<'_>, input: &[u8]) -> Result<Staged> {
+    stage_with_patch(archive, base, input, None).await
+}
+
+pub(super) async fn stage_with_patch(
+    archive: &Archive,
+    mut base: Base<'_>,
+    input: &[u8],
+    submitted: Option<Patch>,
+) -> Result<Staged> {
+    // Check the full package and provenance before interpreting the submitted
+    // patch. Persist only the canonical delta derived from the source sets.
     let checked = base.check(input)?;
+    if let Some(patch) = submitted {
+        let parent = base.parent.ok_or(package::Error::StaleParent)?;
+        let previous = Projection::new(parent.ids.clone(), parent.rows.clone())?;
+        let (applied, _) = previous.apply(patch)?;
+        if applied.ids() != checked.package.ids || applied.rows() != checked.package.rows {
+            return Err(Error::ReplayMismatch);
+        }
+    }
     let mut objects = BTreeMap::new();
     for (id, original) in &checked.package.objects {
         objects.insert(id.clone(), archive.put(original).await?);

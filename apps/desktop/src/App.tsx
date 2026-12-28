@@ -5,8 +5,9 @@ import { ServiceError, type Service, type ErrorCode } from './api/contracts'
 import { PageBoundary } from './ui/error-boundary/PageBoundary'
 import { Feedback } from './ui/feedback/Feedback'
 import { Announcement } from './ui/accessibility/Reading'
-import { ReadingScope } from './pages/reading'
-import { enabledPages, sidebarRoute } from './pages'
+import { ReadingScope,useWorkspaceLink } from './pages/reading'
+import { enabledPages } from './pages'
+import {ChangeLinks} from './pages/ReadingLinks'
 import { readPages, ServiceReader } from './pages/ServiceReader'
 import { nativeBridge, nativeSession } from './api/native'
 import { ManagedRepositories } from './pages/repositories/ManagedRepositories'
@@ -28,6 +29,7 @@ import { NativeCompare } from './pages/compare/NativeCompare'
 import { NativeReview } from './pages/review/NativeReview'
 import { ImpactPage, type ImpactHost } from './pages/impact/ImpactPage'
 import { ReadingPreferences, useReadingPreferences } from './pages/settings/SettingsPage'
+import { NativeSettings } from './pages/settings/NativeSettings'
 import { ClientTemplates } from './pages/integrations/IntegrationsPage'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
@@ -97,6 +99,7 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
   const [result, setResult] = useState<Context | ErrorCode | null | false>(null)
   const workspace = route.context?.workspace
   const release = route.context?.release
+  const link=useWorkspaceLink()
   // Management can be revoked independently of the read-only window.
   // Retire its history and overview immediately without dropping the reader.
   const retired=useRevoked(native?.management?.grant)
@@ -154,6 +157,7 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
   const commands=owner && commandSlot && (result===false || (result && typeof result==='object'))
     ? createPortal(<ActionSearchBar key={route.selection}
         available={workspaceHost?enabledPages(workspaceHost):readPages}
+        pageLink={native&&result?item=>link(route,item,verified.current):undefined}
         current={route} workspace={owner.workspace} context={result||undefined}
         service={native?.service} grant={owner.grant}
         management={native?.management}/>,commandSlot)
@@ -164,7 +168,7 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
     return <>
     {commands}
     <Notice>尚未发布首个版本</Notice>
-    {route.page==='settings' && <div className="aux"><ReadingPreferences/></div>}
+    {route.page==='settings' && (native?<NativeSettings session={native}/>:<div className="aux"><ReadingPreferences/></div>)}
     {route.page==='integrations' && <ClientTemplates/>}
     {route.page==='repositories' && native && <ManagedRepositories workspace={native.workspace} management={native.management}/>}
     {route.page==='tasks' && native && <ManagedTasks workspace={native.workspace} service={native.service} management={native.management}/>}
@@ -177,16 +181,24 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
   }
   const historyHost=native?publications?.history:workspaceHost?.workspace===workspace?workspaceHost?.history:undefined
   const history = historyHost && route.context &&
-    <ReleasePicker host={historyHost} route={{...route,context:route.context}} lazy={!!native}/>
+    <ReleasePicker host={historyHost} route={{...route,context:route.context}} lazy={!!native}
+      unavailable={result==='NO_RELEASE'}/>
   if (typeof result === 'string') return <>
     {result === 'NO_RELEASE' && history}
     <Feedback code={result} retry={() => {setResult(null);retry(attempt + 1)}}/>
+    {result==='FORBIDDEN'&&native&&workspace&&workspace!==native.workspace&&
+      <button onClick={()=>navigate({page:'overview'},true)}>返回已授权工作区</button>}
   </>
   if (!result) return <Loader title="正在核对工作区…" size="sm"/>
   if (native) return <>
     {commands}
     {recovery&&<Announcement text={recovery}/>}
     {history}
+    {['compare','impact','review'].includes(route.page)&&
+      <ChangeLinks context={result as ReadContext} page={route.page} selection={route.selection}/>}
+    {route.page==='review'&&!publications?.reviewQueue&&<Notice>仅可查询发布记录 · 未获审核队列授权</Notice>}
+    {route.page==='compare'&&(!publications?.compare||!publications.history)&&
+      <Notice>仅可查询发布内变更 · 未获跨发布比较授权</Notice>}
     {route.page==='repositories' && <ManagedRepositories workspace={result.workspace} release={result.release} management={native.management}/>}
     {route.page==='tasks' && <ManagedTasks workspace={result.workspace} release={result.release} service={native.service} management={native.management}/>}
     {route.page==='review'&&publications?.reviewQueue&&
@@ -194,9 +206,10 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
         context={{workspace:result.workspace,release:result.release}} management={publications}/>}
     {route.page==='compare'&&publications?.compare&&publications.history&&
       <NativeCompare key={JSON.stringify([result.workspace,result.release])}
-        context={{workspace:result.workspace,release:result.release}} management={publications}/>}
-    <ServiceReader service={native.service} context={result as ReadContext} route={route}
-      symbol={publications?.symbol} symbolGrant={publications?.grant} source={native.management?.source}/>
+        context={{workspace:result.workspace,release:result.release}} management={publications} service={native.service}/>}
+    {route.page==='settings'?<NativeSettings session={native} context={result as ReadContext}/>:<ServiceReader service={native.service} context={result as ReadContext} route={route}
+      search={publications?.search} repositories={publications?.repositories}
+      symbol={publications?.symbol} symbolGrant={publications?.grant} source={native.management?.source}/>}
     {route.page==='overview'&&publications?.overview&&
       <Overview context={{workspace:result.workspace,release:result.release}} read={publications.overview}
         ruleVersion={(result as ReadContext).rule_version}/>}
@@ -240,6 +253,7 @@ function WorkspaceNavigation({route,available,verified,native}:{
   route:Route;available:readonly Route['page'][];verified:VerifiedContext;native:Props['native']
 }) {
   const rail=useRef<HTMLDivElement>(null)
+  const link=useWorkspaceLink()
   useEffect(()=>{
     const container=rail.current
     const active=container?.querySelector<HTMLElement>('[aria-current="page"]')
@@ -278,7 +292,7 @@ function WorkspaceNavigation({route,available,verified,native}:{
       const Icon=pageIcons[page]
       return <button type="button" key={page} data-workspace-page={page}
         aria-current={page===route.page?'page':undefined}
-        onClick={()=>navigate(sidebarRoute(route,page,native?.status()==='connected'?verified.current:undefined))}>
+        onClick={()=>navigate(link(route,page,native?.status()==='connected'?verified.current:undefined))}>
         <Icon aria-hidden="true"/>{pages[page]}</button>
     })}
   </div>
@@ -298,12 +312,18 @@ function Workspace({service, ...props}: Props & {service?: Service}) {
     ? (context, signal) => service.call('context', context ?? (host ? {workspace: host.workspace} : {}), signal)
     : props.resolve, [service, props.resolve, host,native])
   const route = useRoute()
-  const revoked=useRevoked(host?.grant??native?.grant)
+  const revoked=useRevoked(native?.grant??host?.grant)
   const epoch=useSyncExternalStore(native?.subscribe??noSubscription,native?.epoch??initialEpoch)
   const status=native?.status()
   const confirmed=useRef(0)
   const verified=useRef<ReadContext|undefined>(undefined)
   const [commandSlot,setCommandSlot]=useState<HTMLDivElement|null>(null)
+  const [binding,setBinding]=useState({native,grant:host?.grant,epoch:0})
+  if(binding.native!==native||binding.grant!==host?.grant){
+    setBinding({native,grant:host?.grant,epoch:binding.epoch+1})
+    return null
+  }
+  if(native&&host)return <main aria-label="工作区"><Feedback code="FORBIDDEN"/></main>
   if (revoked || status==='revoked') return <main aria-label="工作区"><section><Notice tone="error">工作区授权已撤销。</Notice></section></main>
   const available=host?enabledPages(host):native?readPages:[]
   return <main className="workspace-shell" data-navigation={route&&available.length?'enabled':undefined}
@@ -314,24 +334,24 @@ function Workspace({service, ...props}: Props & {service?: Service}) {
       <button aria-label="前进" title="前进" onClick={() => history.forward()}><ArrowRight aria-hidden="true"/></button>
       <div className="command-slot" ref={setCommandSlot}/>
     </header>
+    <ReadingScope key={JSON.stringify([native?.workspace,host?.workspace,host?.generation,native?.generation,binding.epoch])}
+      release={route?.context?JSON.stringify([route.context.workspace,route.context.release]):undefined}>
     {route&&available.length>0&&<WorkspaceNavigation route={route} available={available} verified={verified} native={native}/>}
     <section>
       {route ? <>
         <h1>{pages[route.page]}</h1>
         <Announcement text={'已打开'+pages[route.page]}/>
-        <ReadingScope key={JSON.stringify([route.context?.workspace,host?.workspace,host?.generation,native?.generation])}
-          release={route.context?.release}>
         <PageBoundary key={JSON.stringify([route.page,route.context?.release])}>
         {status==='disconnected' ? <Notice tone="error">连接中断。</Notice> :
           <BoundPage {...props} resolve={resolve} route={route} confirmed={confirmed} commandSlot={commandSlot} verified={verified}
             key={JSON.stringify([route.page,route.context,host?.workspace,host?.generation,native?.workspace,native?.generation,epoch])} />}
         </PageBoundary>
-        </ReadingScope>
       </> : <>
         <Notice tone="error">链接无效。</Notice>
         <button onClick={() => navigate({page: 'overview'})}>返回概览</button>
       </>}
     </section>
+    </ReadingScope>
   </main>
 }
 

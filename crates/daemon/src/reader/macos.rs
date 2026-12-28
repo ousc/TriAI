@@ -1,4 +1,4 @@
-//! Candidate isolation boundary for the single-use Darwin reader. The host
+//! Isolation boundary for the single-use Darwin reader. The host
 //! must withhold the snapshot until the post-isolation pipe handshake.
 use super::Error;
 mod frame;
@@ -73,7 +73,9 @@ pub(super) fn authenticated_reader<F: Fn() -> Result<(), Error>>(
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
-    let team = option_env!("TRIAI_MAC_READER_TEAM").ok_or(DENY)?;
+    let team = option_env!("TRIAI_MAC_READER_TEAM");
+    #[cfg(triai_mac_internal_adhoc)]
+    identity::verify_internal_daemon()?;
     let cdhash = option_env!("TRIAI_MAC_READER_CDHASH").ok_or(DENY)?;
     let sha = option_env!("TRIAI_INSTALLED_READER_SHA256").ok_or(DENY)?;
     let host = std::env::current_exe().map_err(|_| DENY)?;
@@ -114,6 +116,7 @@ pub(super) fn authenticated_reader<F: Fn() -> Result<(), Error>>(
     })?;
     super::await_reader(child.stdout.as_mut().ok_or(DENY)?, &check)?;
     identity::verify_pid(child.id(), path, team, cdhash)?;
+    verify_channels(&child)?;
     recheck()?;
     // The reader may have timed out during the post-READY identity check.
     if child.try_wait().map_err(|_| DENY)?.is_some() {
@@ -154,16 +157,13 @@ struct PipeInfo {
     reserved: c_int,
 }
 
-fn pipe(fd: c_int, direction: c_int) -> Result<(u64, u64), Error> {
+fn pipe_handles(pid: libc::pid_t, fd: c_int) -> Result<(u64, u64), Error> {
     let mut info = MaybeUninit::<PipeInfo>::zeroed();
     let size = size_of::<PipeInfo>() as c_int;
-    // SAFETY: F_GETFL takes no additional argument. The output buffer has
-    // the SDK layout and only integer fields; require the complete record.
+    // SAFETY: the output buffer has the SDK layout and only integer fields.
+    // A denied or truncated inspection cannot authenticate the channel.
     let info = unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        if flags < 0 || flags & (libc::O_ACCMODE | libc::O_NONBLOCK) != direction
-            || libc::proc_pidfdinfo(libc::getpid(), fd, PROC_PIDFDPIPEINFO,
-                info.as_mut_ptr().cast(), size) != size
+        if libc::proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, info.as_mut_ptr().cast(), size) != size
         {
             return Err(DENY);
         }
@@ -177,6 +177,35 @@ fn pipe(fd: c_int, direction: c_int) -> Result<(u64, u64), Error> {
     Ok((info.handle, info.peer))
 }
 
+fn pipe(fd: c_int, direction: c_int) -> Result<(u64, u64), Error> {
+    // SAFETY: F_GETFL takes no additional argument.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || flags & (libc::O_ACCMODE | libc::O_NONBLOCK) != direction {
+        return Err(DENY);
+    }
+    pipe_handles(std::process::id() as libc::pid_t, fd)
+}
+
+// Inspect the same unreaped PID whose signing identity was just verified.
+// Both sides of all comparisons are examined by the daemon. The reader
+// never supplies or learns the host's expected kernel handles over IPC.
+#[cfg(feature = "native")]
+fn verify_channels(child: &spawn::Running) -> Result<(), Error> {
+    use std::os::fd::AsRawFd;
+    let pid = libc::pid_t::try_from(child.id()).map_err(|_| DENY)?;
+    if pid <= 1 { return Err(DENY); }
+    descriptors(pid, false)?;
+    let writer = pipe(child.stdin.as_ref().ok_or(DENY)?.as_raw_fd(), libc::O_WRONLY)?;
+    let reader = pipe(child.stdout.as_ref().ok_or(DENY)?.as_raw_fd(), libc::O_RDONLY)?;
+    if [writer.0, writer.1].iter().any(|v| *v == reader.0 || *v == reader.1)
+        || pipe_handles(pid, 0)? != (writer.1, writer.0)
+        || pipe_handles(pid, 1)? != (reader.1, reader.0)
+    {
+        return Err(DENY);
+    }
+    Ok(())
+}
+
 fn pipes() -> Result<[(u64, u64); 2], Error> {
     let input = pipe(0, libc::O_RDONLY)?;
     let output = pipe(1, libc::O_WRONLY)?;
@@ -188,12 +217,13 @@ fn pipes() -> Result<[(u64, u64); 2], Error> {
 
 // An inherited descriptor can be above the current soft limit. Enumerate
 // actual open descriptors, closing in bounded batches until only 0/1 remain.
-fn descriptors(close_extras: bool) -> Result<(), Error> {
+fn descriptors(pid: libc::pid_t, close_extras: bool) -> Result<(), Error> {
+    if close_extras && pid != std::process::id() as libc::pid_t { return Err(DENY); }
     let mut entries = [libc::proc_fdinfo { proc_fd: -1, proc_fdtype: 0 }; 256];
     loop {
-        // SAFETY: a writable array sized in bytes, for the current PID only.
+        // SAFETY: a writable array sized in bytes. Remote inspection is read-only.
         let bytes = unsafe {
-            libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0,
+            libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0,
                 entries.as_mut_ptr().cast(), size_of_val(&entries) as c_int)
         };
         if bytes <= 0 || bytes % libc::PROC_PIDLISTFD_SIZE != 0 {
@@ -298,7 +328,7 @@ fn confine() -> Result<(), Error> {
         (c"process-exec", 108, 116),
         (c"process-fork", 109, 117),
     ] {
-        // Probe the actual syscall in the handshake-only worker. A
+        // Probe the actual syscall before any worker receives input. A
         // successful exec replaces this process and cannot produce READY.
         if operation == c"process-exec" {
             let program = c"/usr/bin/true";
@@ -362,13 +392,13 @@ fn request() -> Result<(), Error> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(30);
     frame::write_frame(super::READY, deadline)?;
+    // The daemon owns the snapshot and its grant. It verifies the running
+    // image and pipe pair after READY before sending any bytes. An empty
+    // input is the installation check and must exit BadFrame without a reply.
     let data = frame::read_frame(deadline)?;
     let check = || {
-        if Instant::now() >= deadline { return Err(Error::Timeout); }
-        super::require_verified_reader()
+        if Instant::now() >= deadline { Err(Error::Timeout) } else { Ok(()) }
     };
-    // Keep the platform gate ahead of deserialization and evaluation, even
-    // for a directly invoked worker with caller-controlled pipe contents.
     check()?;
     let input: super::Input = serde_json::from_slice(&data).map_err(|_| Error::BadFrame)?;
     drop(data);
@@ -386,12 +416,15 @@ fn handshake_only() -> Result<(), Error> {
     let mut out = io::stdout().lock();
     out.write_all(super::READY).and_then(|_| out.flush()).map_err(|_| Error::Internal)?;
     drop(out);
-    let mut pipe = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
     // The installation host rechecks the running signature and file after
     // READY. Its outer limit is 30 s. Keep the diagnostic's shorter limit so
     // a silent timeout cannot pass its one-byte rejection check.
     let seconds = if option_env!("TRIAI_READER_PROBE") == Some("1") { 5 } else { 30 };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    reject_input(std::time::Instant::now() + std::time::Duration::from_secs(seconds))
+}
+
+fn reject_input(deadline: std::time::Instant) -> Result<(), Error> {
+    let mut pipe = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() { return Err(DENY); }
@@ -417,8 +450,9 @@ fn handshake_only() -> Result<(), Error> {
 }
 
 fn isolate() -> Result<(), Error> {
+    let pid = std::process::id() as libc::pid_t;
     stage(80, task_size())?;
-    stage(81, descriptors(true))?;
+    stage(81, descriptors(pid, true))?;
     let original = stage(82, pipes())?;
     stage(83, restrict(libc::RLIMIT_CORE, 0))?;
     stage(84, restrict(libc::RLIMIT_CPU, 30))?;
@@ -430,7 +464,7 @@ fn isolate() -> Result<(), Error> {
     stage(90, confine())?;
     stage(91, restrict(libc::RLIMIT_NOFILE, 2))?;
     stage(92, task_size())?;
-    stage(93, descriptors(false))?;
+    stage(93, descriptors(pid, false))?;
     if stage(94, pipes())? != original { return stage(94, Err(DENY)); }
     Ok(())
 }

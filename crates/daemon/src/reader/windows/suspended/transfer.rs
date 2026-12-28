@@ -4,8 +4,8 @@ use super::{Process, SuspendedReader};
 use crate::{
     protocol::Error,
     reader::{
-        Job, MAX_TRANSFER, Operation, Reply, map_store, require_verified_reader,
-        windows::{WindowsReader, available},
+        Job, MAX_TRANSFER, Operation, Reply, map_store,
+        windows::{WindowsReader, available, local},
     },
 };
 use std::{
@@ -22,6 +22,7 @@ use std::{
 use triai_core::session::Grant;
 use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Storage::FileSystem::FlushFileBuffers,
     System::Threading::{GetExitCodeProcess, WaitForSingleObject},
 };
 
@@ -29,7 +30,7 @@ const BLOCK: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(3);
 
 impl Process {
-    fn exit_code(&mut self) -> Result<Option<u32>, Error> {
+    pub(super) fn exit_code(&mut self) -> Result<Option<u32>, Error> {
         let process = self.handle.as_raw_handle();
         // SAFETY: original process handle, nonblocking wait. Exit codes are
         // meaningful only after the kernel signals this exact process.
@@ -63,7 +64,7 @@ enum ReadState {
     Eof,
 }
 
-// A synchronous anonymous pipe has exactly one host reader. Only issue a
+// The synchronous reply pipe has exactly one host reader. Only issue a
 // read for bytes already available; a stalled child must not own the clock.
 fn drain(pipe: &mut File, reply: &mut Vec<u8>) -> Result<ReadState, Error> {
     let count = match available(pipe.as_raw_handle()) {
@@ -120,24 +121,29 @@ impl WindowsReader {
         }
     }
 
-    // Kept private to reader until Job::run_checked can dispatch on Windows.
-    // Even an internal caller cannot enable this by accepting a handshake.
-    #[allow(dead_code)]
+    // A handshaken process is single-use and cannot substitute a different
+    // image, acquire replay access or override platform admission.
     pub(in crate::reader) fn run(
         self,
+        installed_worker: &std::path::Path,
         job: Job<'_>,
         grant: &Grant,
         check: impl Fn() -> Result<(), Error>,
     ) -> Result<Reply, Error> {
-        require_verified_reader()?;
+        if !self.0.local {
+            return Err(Error::Forbidden);
+        }
+        local::production()?;
         let deadline = Instant::now() + Duration::from_secs(30);
         let authorized = || {
-            require_verified_reader()?;
             check()?;
             job.lease.revision(grant).map_err(map_store)?;
             if Instant::now() >= deadline { Err(Error::Timeout) } else { Ok(()) }
         };
         authorized()?;
+        local::permitted(&job.input)?;
+        self.0.image.identity.check_path(installed_worker).map_err(|_| Error::Forbidden)?;
+        self.0.verify_running().map_err(|_| Error::Forbidden)?;
         let request = crate::reader::request::encode(&job.input, &authorized)?;
         self.0.verify_running().map_err(|_| Error::Forbidden)?;
         if available(self.0.reply.as_raw_handle()).ok() != Some(0) {
@@ -156,6 +162,7 @@ impl WindowsReader {
                 if value["workspace"] == job.input.workspace && value["release"] == job.input.release => {}
             _ => return Err(Error::BadFrame),
         }
+        authorized()?;
         Ok(reply)
     }
 
@@ -164,7 +171,7 @@ impl WindowsReader {
         bytes: Vec<u8>,
         authorized: &dyn Fn() -> Result<(), Error>,
     ) -> Result<Vec<u8>, Error> {
-        require_verified_reader()?;
+        authorized()?;
         let written = AtomicBool::new(false);
         let request_complete = &written;
         thread::scope(move |scope| {
@@ -180,6 +187,12 @@ impl WindowsReader {
                         waiting.send(()).map_err(|_| Error::Cancelled)?;
                         allowed.recv().map_err(|_| Error::Cancelled)?;
                         input.write_all(block).map_err(|_| Error::Internal)?;
+                    }
+                    // SAFETY: the server owns this sole directional writer.
+                    // Wait for the named-pipe client to consume every byte
+                    // before closing. The supervisor kills a stalled reader.
+                    if unsafe { FlushFileBuffers(input.as_raw_handle()) } == 0 {
+                        return Err(Error::Internal);
                     }
                     // Publish completion before closing the only writer so a
                     // reply triggered by EOF cannot race ahead of the flag.
@@ -228,6 +241,7 @@ fn supervise(
         }
         match requests.recv_timeout(POLL) {
             Ok(()) => {
+                child.verify_running().map_err(|_| Error::Forbidden)?;
                 authorized()?;
                 permit.send(()).map_err(|_| Error::Internal)?;
             }

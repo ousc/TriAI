@@ -233,9 +233,101 @@ Function TriAIInstallPath
     Pop $0
 FunctionEnd
 
+; Fixed prerequisite filename in $R1 and independently approved SHA-256 in $R2.
+; Hold the verified file without write/delete sharing through ExecWait.
+Function TriAIExecuteRuntime
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  StrCpy $8 -1
+  StrCpy $0 "$PLUGINSDIR\$R1"
+  StrCpy $1 -1
+  ClearErrors
+  ; GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, OPEN_REPARSE_POINT.
+  System::Call 'kernel32::CreateFileW(w r0,i 0x80000000,i 1,p 0,i 3,i 0x00200000,p 0)p.r1'
+  StrCmp $1 -1 triai_pin_done
+  StrCmp $1 0 triai_pin_done
+  System::Call 'kernel32::GetFileAttributesW(w r0)i.r9'
+  IntOp $9 $9 & 0x410
+  StrCmp $9 0 0 triai_pin_close
+  StrCpy $9 -1
+  System::Call '$SYSDIR\bcrypt.dll::BCryptOpenAlgorithmProvider(*p .r2,w "SHA256",p 0,i 0)i.r9'
+  StrCmp $9 0 0 triai_pin_close
+  StrCpy $9 -1
+  System::Call '$SYSDIR\bcrypt.dll::BCryptCreateHash(p r2,*p .r3,p 0,i 0,p 0,i 0,i 0)i.r9'
+  StrCmp $9 0 0 triai_pin_provider
+  System::Alloc 65536
+  Pop $4
+  StrCmp $4 0 triai_pin_hash
+  StrCmp $4 "" triai_pin_hash
+  triai_pin_read:
+    StrCpy $9 0
+    System::Call 'kernel32::ReadFile(p r1,p r4,i 65536,*i .r5,p 0)i.r9'
+    StrCmp $9 0 triai_pin_free
+    StrCmp $5 0 triai_pin_finish
+    StrCpy $9 -1
+    System::Call '$SYSDIR\bcrypt.dll::BCryptHashData(p r3,p r4,i r5,i 0)i.r9'
+    StrCmp $9 0 triai_pin_read triai_pin_free
+  triai_pin_finish:
+    StrCpy $9 -1
+    System::Call '$SYSDIR\bcrypt.dll::BCryptFinishHash(p r3,p r4,i 32,i 0)i.r9'
+    StrCmp $9 0 0 triai_pin_free
+    ; CRYPT_STRING_HEXRAW | CRYPT_STRING_NOCRLF
+    StrCpy $7 65
+    StrCpy $9 0
+    System::Call '$SYSDIR\crypt32.dll::CryptBinaryToStringW(p r4,i 32,i 0x4000000c,w .r6,*i r7)i.r9'
+    StrCmp $9 0 triai_pin_free
+    StrLen $5 $6
+    StrCmp $5 64 0 triai_pin_free
+    StrCmp $6 $R2 0 triai_pin_free
+    ClearErrors
+    FileWriteUTF16LE $R0 "Verified $R1 SHA256=$R2$\r$\n"
+    IfErrors triai_pin_free
+    StrCmpS $R1 "VC_redist.x64.exe" 0 triai_pin_webview
+    ExecWait '"$0" /install /quiet /norestart' $8
+    Goto triai_pin_executed
+  triai_pin_webview:
+    StrCmpS $R1 "MicrosoftEdgeWebView2RuntimeInstallerX64.exe" 0 triai_pin_free
+    ExecWait '"$0" /silent /install' $8
+  triai_pin_executed:
+    IfErrors 0 triai_pin_free
+    StrCpy $8 -1
+  triai_pin_free:
+    System::Free $4
+  triai_pin_hash:
+    System::Call '$SYSDIR\bcrypt.dll::BCryptDestroyHash(p r3)i.r9'
+  triai_pin_provider:
+    System::Call '$SYSDIR\bcrypt.dll::BCryptCloseAlgorithmProvider(p r2,i 0)i.r9'
+  triai_pin_close:
+    System::Call 'kernel32::CloseHandle(p r1)i.r9'
+  triai_pin_done:
+    StrCmp $8 -1 0 triai_pin_return
+    FileWriteUTF16LE $R0 "Offline runtime verification or launch failed: $R1$\r$\n"
+  triai_pin_return:
+    StrCpy $R1 $8
+    Pop $9
+    Pop $8
+    Pop $7
+    Pop $6
+    Pop $5
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+FunctionEnd
+
 !macro NSIS_HOOK_PREINSTALL
   Push $R0
   Push $R1
+  Push $R2
   StrCpy $R1 "$(TriAILogError)"
   ClearErrors
   CreateDirectory "$LOCALAPPDATA\triAI"
@@ -265,8 +357,10 @@ FunctionEnd
   DetailPrint "$(TriAIVC)"
   FileWriteUTF16LE $R0 "Installing Visual C++ x64$\r$\n"
   IfErrors triai_log_fail
-  ExecWait '"$PLUGINSDIR\VC_redist.x64.exe" /install /quiet /norestart' $R1
-  IfErrors triai_runtime_fail
+  StrCpy $R1 "VC_redist.x64.exe"
+  StrCpy $R2 "${TRIAI_VC_PIN}"
+  Call TriAIExecuteRuntime
+  StrCmp $R1 -1 triai_runtime_fail
   FileWriteUTF16LE $R0 "Visual C++ exit=$R1$\r$\n"
   StrCmp $R1 3010 triai_reboot
   IfErrors triai_log_fail
@@ -281,8 +375,10 @@ FunctionEnd
   DetailPrint "$(TriAIWeb)"
   FileWriteUTF16LE $R0 "Installing WebView2 x64$\r$\n"
   IfErrors triai_log_fail
-  ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe" /silent /install' $R1
-  IfErrors triai_runtime_fail
+  StrCpy $R1 "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+  StrCpy $R2 "${TRIAI_WEBVIEW_PIN}"
+  Call TriAIExecuteRuntime
+  StrCmp $R1 -1 triai_runtime_fail
   FileWriteUTF16LE $R0 "WebView2 exit=$R1$\r$\n"
   IfErrors triai_log_fail
   StrCmp $R1 0 0 triai_runtime_fail
@@ -332,6 +428,7 @@ FunctionEnd
     IfErrors triai_log_fail
     FileClose $R0
     ClearErrors
+    Pop $R2
     Pop $R1
     Pop $R0
 !macroend

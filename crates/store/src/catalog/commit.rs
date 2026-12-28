@@ -1,6 +1,7 @@
 //! Single writer per workspace database. ReleaseRecord and CatalogHead are
 //! authoritative; the in-process lease registry is rebuilt on every reopen.
 pub mod query;
+mod recovery;
 use super::{
     Candidate, Catalog, Error, ReadLease, Result,
     collect::{Collector, Owner, Pin},
@@ -8,6 +9,7 @@ use super::{
     staging::{self, Base, Staged},
 };
 use crate::archive::{Archive, ObjectRef};
+use crate::restore::promote;
 use lbug::{Connection, Database, Value};
 use std::{
     collections::BTreeMap,
@@ -16,6 +18,7 @@ use std::{
 };
 use tokio::runtime::{Builder, Runtime};
 use triai_core::{
+    incremental::Patch,
     package::{self, EvidenceVerifier, History, Package},
     session::{Binding, Grant, Revision, Sessions, Target},
 };
@@ -376,12 +379,23 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
         &self,
         rt: &Runtime,
         entries: &[Entry],
+        visit: impl FnMut(&Entry, &Staged) -> Result<()>,
+    ) -> Result<(History, Option<Package>)> {
+        self.replay_tracked(rt, entries, visit, &mut None)
+    }
+
+    fn replay_tracked(
+        &self,
+        rt: &Runtime,
+        entries: &[Entry],
         mut visit: impl FnMut(&Entry, &Staged) -> Result<()>,
+        position: &mut Option<usize>,
     ) -> Result<(History, Option<Package>)> {
         let c = Connection::new(&self.db)?;
         let mut history = History::default();
         let mut parent = None;
-        for e in entries {
+        for (index, e) in entries.iter().enumerate() {
+            *position = Some(index);
             let base = Base {
                 history: &history,
                 parent: parent.as_ref(),
@@ -394,6 +408,7 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
             }
             visit(e, &data)?;
             parent = Some(export::checked(&c, &data, &mut history)?);
+            *position = None;
         }
         Ok((history, parent))
     }
@@ -495,7 +510,7 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
         if data.package != package {
             return Err(Error::ReplayMismatch);
         }
-        let id = self.install_batch(grant, target, vec![data], |at| {
+        let id = self.install_batch(grant, target, vec![data], None, |at| {
             observe(at);
             Ok(())
         }, authorize)?;
@@ -505,38 +520,64 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
 
     pub(crate) fn recovery_prefix(
         &self, grant: &Grant, target: &Target, first: &Package,
-    ) -> Result<(History, Option<Package>)> {
+    ) -> std::result::Result<(History, Option<Package>), promote::Error> {
         let order = self.preflight(grant, first.parent.as_deref(), &first.release, target)?;
-        worker(|rt| self.replay(rt, &order, |_, _| Ok(())))
+        let mut position = None;
+        worker(|rt| self.replay_tracked(rt, &order, |_, _| Ok(()), &mut position))
+            .map_err(|e| promote::Error::prefix(e, position))
     }
 
     pub(crate) fn restore_suffix(
         &self, grant: &Grant, target: Target, plan: crate::restore::chain::Plan,
-        observe: impl FnMut(Boundary) -> Result<()>,
-    ) -> Result<String> {
+        historical: Vec<Target>,
+        mut observe: impl FnMut(Boundary) -> Result<()>,
+    ) -> std::result::Result<String, promote::Error> {
         let first = plan.entries().first().ok_or(Error::ReplayMismatch)?;
         let (mut history, mut parent) = self.recovery_prefix(grant, &target, &first.package)?;
-        // Block collection only while objects can exist without a manifest.
-        // On failure no catalogue entry or retained pin survives this call.
-        let _building = self.gc.building()?;
+        let building = self.gc.building()?;
+        let writer = self.archive.recovery_writer();
+        let mut index = 0;
+        let mut readback = false;
         let partitions = worker(|rt| {
             let mut partitions = Vec::new();
-            for pinned in plan.entries() {
+            for (position, pinned) in plan.entries().iter().enumerate() {
+                index = position;
+                readback = false;
                 let base = || Base {
                     history: &history,
                     parent: parent.as_ref(),
                     rules: &pinned.record.rules,
                     verifier: &self.verifier,
                 };
-                let staged = rt.block_on(staging::stage(&self.archive, base(), &pinned.raw))?;
+                let staged = rt.block_on(staging::stage(&writer, base(), &pinned.raw))?;
+                readback = true;
                 let data = rt.block_on(staging::restore(&self.archive, base(), staged.manifest()))?;
                 if data.package != pinned.package { return Err(Error::ReplayMismatch); }
                 parent = Some(history.accept(&pinned.raw)?);
                 partitions.push(data);
             }
             Ok(partitions)
-        })?;
-        self.install_batch(grant, target, partitions, observe, || Ok(()))
+        }).map_err(|e| promote::Error::staged(e, index, readback));
+        let mut commit_attempted = false;
+        let mut fault_injected = false;
+        let result = partitions.and_then(|data| {
+            self.install_batch(grant, target, data, Some(historical), |boundary| {
+                let outcome = observe(boundary);
+                fault_injected = outcome.is_err();
+                outcome
+            }, || {
+                // The database may make COMMIT durable even when its response
+                // is lost. From this point only restart reconciliation is safe.
+                commit_attempted = true;
+                Ok(())
+            }).map_err(promote::Error::from)
+        });
+        if result.is_err() && !commit_attempted && !fault_injected {
+            // Preserve the original error if cleanup is deferred by a race or
+            // I/O failure. Never scan unrelated files to compensate.
+            let _ = self.gc.discard_recovery(building, writer.into_created());
+        }
+        result
     }
 
     // Both regular commits and recovery publish through exactly this path.
@@ -544,24 +585,38 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
     // row. Only the last one can become Head, after the entire suffix exists.
     fn install_batch(
         &self, grant: &Grant, target: Target, partitions: Vec<Staged>,
+        historical: Option<Vec<Target>>,
         mut observe: impl FnMut(Boundary) -> Result<()>,
         authorize: impl FnOnce() -> Result<()>,
     ) -> Result<String> {
         let first = &partitions.first().ok_or(Error::ReplayMismatch)?.package;
         let mut state = self.lock()?;
         state.check(grant, first.parent.as_deref(), &first.release, &target)?;
+        if historical.as_ref().is_some_and(|v| v.len() != partitions.len() || v.last() != Some(&target)) {
+            return Err(Error::ReplayMismatch);
+        }
         let mut entries = Vec::with_capacity(partitions.len());
         let mut parent = first.parent.clone();
-        for data in &partitions {
+        for (index, data) in partitions.iter().enumerate() {
             if data.package.parent != parent { return Err(Error::ReplayMismatch); }
             let entry = Entry {
-                id: data.package.release.clone(), parent, target: target.clone(),
+                id: data.package.release.clone(), parent,
+                target: historical.as_ref().map_or(&target, |v| &v[index]).clone(),
                 rules: data.rules.clone(), manifest: data.manifest.clone(),
             };
             parent = Some(entry.id.clone());
             entries.push((entry, self.gc.pin(Owner::Release, data.references())?));
         }
         let last = parent.ok_or(Error::ReplayMismatch)?;
+        // No historical generation is observable as the live desired target.
+        // Validate the whole suffix while rollback is still possible.
+        let recovery = if historical.is_some() {
+            Some(state.sessions.prepare_recovery(
+                grant, first.parent.as_deref(), entries.iter().map(|(e, _)| e.revision()).collect(),
+            )?)
+        } else {
+            None
+        };
         let c = Connection::new(&self.db)?;
         c.query("BEGIN TRANSACTION")?;
         let transaction = (|| -> Result<()> {
@@ -571,6 +626,9 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
             schema::native::append(&c, &entry.id, &package.rows)?;
             identity::native::append(&c, &data.identity)?;
             sources::native::append(&c, &entry.id, &package.rows, &package.sources)?;
+            if historical.is_some() {
+                recovery::verify_partition(&c, data)?;
+            }
             observe(Boundary::Partition)?;
             let payload = serde_json::to_string(&(
                 &entry.parent,
@@ -608,22 +666,42 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
             let _ = c.query("ROLLBACK");
             return Err(e);
         }
-        for (entry, pin) in entries {
-            state.record(entry, pin)?;
+        if let Some(prepared) = recovery {
+            prepared.install();
+            state.committed.extend(entries);
+        } else {
+            for (entry, pin) in entries {
+                state.record(entry, pin)?;
+            }
         }
         Ok(last)
     }
-}
 
-impl<V: EvidenceVerifier + Send + Sync> Catalog for Native<V> {
-    type Staged = Prepared;
+    /// An incremental submission is bound to the exact parent and rule set
+    /// that the manager pinned. A lost race or expired lease cannot publish.
+    pub fn commit_incremental(
+        &self,
+        grant: &Grant,
+        lease: &ReadLease,
+        input: &[u8],
+        target: Target,
+        patch: Patch,
+    ) -> Result<String> {
+        let revision = lease.revision(grant)?;
+        let candidate = self.stage_submission(
+            grant, input, target, &revision.rules, Some((&revision.id, patch)),
+        )?;
+        lease.revision(grant)?;
+        self.publish_checked(grant, candidate, || lease.revision(grant).map(|_| ()))
+    }
 
-    fn stage(
+    fn stage_submission(
         &self,
         grant: &Grant,
         input: &[u8],
         target: Target,
         rules: &str,
+        submitted: Option<(&str, Patch)>,
     ) -> Result<Candidate<Prepared>> {
         self.lock()?.sessions.authorize(grant)?;
         let fields: BTreeMap<String, &serde_json::value::RawValue> =
@@ -634,10 +712,15 @@ impl<V: EvidenceVerifier + Send + Sync> Catalog for Native<V> {
                 .map(|r| r.get())
                 .ok_or(package::Error::BadPackage)
         };
-        let id: String =
-            serde_json::from_str(field("release")?).map_err(|_| package::Error::BadPackage)?;
         let parent: Option<String> =
             serde_json::from_str(field("parent")?).map_err(|_| package::Error::BadPackage)?;
+        if let Some((expected, _)) = &submitted {
+            if parent.as_deref() != Some(*expected) {
+                return Err(package::Error::StaleParent.into());
+            }
+        }
+        let id: String =
+            serde_json::from_str(field("release")?).map_err(|_| package::Error::BadPackage)?;
         let order = self.preflight(grant, parent.as_deref(), &id, &target)?;
         let _building = self.gc.building()?;
         let data = worker(|rt| {
@@ -648,7 +731,9 @@ impl<V: EvidenceVerifier + Send + Sync> Catalog for Native<V> {
                 rules,
                 verifier: &self.verifier,
             };
-            rt.block_on(staging::stage(&self.archive, base, input))
+            rt.block_on(staging::stage_with_patch(
+                &self.archive, base, input, submitted.map(|(_, patch)| patch),
+            ))
         })?;
         let pin = self.gc.pin(Owner::Staging, data.references())?;
         let package = data.package.clone();
@@ -664,6 +749,21 @@ impl<V: EvidenceVerifier + Send + Sync> Catalog for Native<V> {
             rules: rules.into(),
             staged,
         })
+    }
+
+}
+
+impl<V: EvidenceVerifier + Send + Sync> Catalog for Native<V> {
+    type Staged = Prepared;
+
+    fn stage(
+        &self,
+        grant: &Grant,
+        input: &[u8],
+        target: Target,
+        rules: &str,
+    ) -> Result<Candidate<Prepared>> {
+        self.stage_submission(grant, input, target, rules, None)
     }
 
     fn commit(&mut self, grant: &Grant, candidate: Candidate<Prepared>) -> Result<String> {

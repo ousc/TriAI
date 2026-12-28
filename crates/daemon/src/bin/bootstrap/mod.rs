@@ -1,6 +1,7 @@
 #[cfg_attr(windows, path = "install_windows.rs")]
 mod install;
 mod policy;
+mod source_index;
 #[cfg_attr(windows, path = "selection_windows.rs")]
 mod selection;
 
@@ -156,7 +157,7 @@ pub fn run() -> Result<(), &'static str> {
         Tool::bundle(&req.grammar, &req.digest).map_err(|_| "GRAMMAR")?
     };
     // Neither a second repository nor its filename selects an import rule.
-    let build = if req.api_slot { initial::build_api_slot } else { initial::build };
+    let build = if req.api_slot { initial::build_api_slot } else { source_index::build };
     let initial = build(&granted.registry, &req.workspace, &req.release, &granted.root,
         granted.dependency.as_ref(), Arc::new(tool), &|| false).map_err(|_| "BUILD")?;
     let (policy, spans) = policy::policy(&req.workspace, &initial, req.api_slot)?;

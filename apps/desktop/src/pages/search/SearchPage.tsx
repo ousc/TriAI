@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowUpRight, Search, X } from 'lucide-react'
+import AISources from '../../components/kokonutui/ai-sources'
 import { ServiceError, type Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
 import { useReadingFilter, useReturnFocus } from '../reading'
@@ -27,8 +28,7 @@ export type SearchResult = Release & {
 export type SearchHost = {
   repositories:readonly string[]
   search:(request:SearchRequest,signal:AbortSignal)=>Promise<SearchResult>
-  locate:(location:SearchLocation)=>void | {title:string; text:string}
-}
+} & ({inline:true} | {inline?:false; locate:(location:SearchLocation)=>void | {title:string; text:string}})
 type Props = {context:Release; host:SearchHost}
 
 function locationOf(hit:SearchHit):SearchLocation {
@@ -37,6 +37,38 @@ function locationOf(hit:SearchHit):SearchLocation {
 }
 
 type Window = SearchResult & { mode:Mode; seen:Set<string>; excluded:boolean }
+
+// The authorized excerpt is already in this page. Keep its original byte
+// range and line breaks, without requesting the entire file or log.
+function Fragment({hit,text}:{hit:SearchHit;text:string}){
+  const id=useId()
+  const trigger=useRef<HTMLButtonElement>(null)
+  const [open,setOpen]=useState(false)
+  const at=hit.excerpt.indexOf(text)
+  if(at<0&&hit.channel==='exact')return <Notice>片段与检索内容不符</Notice>
+  const left=Array.from(at<0?'':hit.excerpt.slice(0,at))
+  const right=Array.from(at<0?hit.excerpt:hit.excerpt.slice(at+text.length))
+  const highlight=at<0?null:<mark>{text}</mark>
+  const close=()=>{setOpen(false);trigger.current?.focus()}
+  return <>
+    <div className="lookup-line">
+      <small>{hit.repository} · {labels[hit.channel]} · {hit.reason} · 相关度 {hit.score.toLocaleString('zh-CN',{maximumSignificantDigits:4})}</small>
+      <button type="button" ref={trigger} aria-expanded={open} aria-controls={open?id:undefined}
+        aria-label={(open?'收起片段 ':'定位片段 ')+hit.label} onClick={()=>setOpen(value=>!value)}>
+        {open?'收起片段':'定位片段'}<ArrowUpRight aria-hidden/>
+      </button>
+    </div>
+    {!open&&<pre>{left.length>40?'…':''}{left.slice(-40).join('')}{highlight}
+      {right.slice(0,64).join('')}{right.length>64?'…':''}</pre>}
+    {open&&<div className="lookup-fragment" role="region" aria-label={hit.label+' · '+hit.reason}
+      id={id} tabIndex={-1} ref={node=>{if(node&&document.activeElement===trigger.current)node.focus()}}
+      onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();close()}}}>
+      <small>{hit.repository} · {hit.reason} · {hit.release}</small>
+      <pre>{left.join('')}{highlight}{right.join('')}</pre>
+      <button onClick={close}><X aria-hidden/>收起</button>
+    </div>}
+  </>
+}
 
 function merge(host:SearchHost, req:SearchRequest, result:SearchResult, previous?:Window):Window {
   const sameRelease = (x:Release) => x.workspace === req.workspace && x.release === req.release
@@ -143,11 +175,20 @@ function Results({host,request,restart,reset}:{
       {page.excluded && <Notice>已排除不匹配项</Notice>}
       {(page.items.length>0 || page.coverage!=='complete') && <p role="status">候选 · {page.items.length}
         {page.coverage==='unknown'?' · 覆盖范围未知':page.coverage==='partial'?' · 部分覆盖':''}</p>}
-      {!page.items.length && state==='ready' && page.coverage==='complete' && !page.next_cursor && !page.excluded && <div className="lookup-line">
-        <span role="status">无匹配结果</span>{reset && <button onClick={reset}>清除筛选</button>}
+      {!page.items.length && state==='ready' && !page.next_cursor && <div className="lookup-line">
+        {page.coverage==='complete' && !page.excluded && <span role="status">无匹配结果</span>}
+        {host.inline && page.coverage==='partial' && !page.excluded && <span>已检索片段中无命中</span>}
+        {host.inline && page.coverage==='unknown' && <span>当前范围没有可检索片段</span>}
+        {reset && <button onClick={reset}>清除筛选</button>}
       </div>}
       {Object.entries(groups).map(([origin,label]) => {
         const hits = page.items.filter(hit=>hit.origin===origin)
+        if(host.inline)return hits.length>0&&<div className="lookup-group lookup-native" key={origin}>
+          <AISources label={label} sources={hits.map(hit=>({
+            id:hit.fragment,kind:hit.origin,title:hit.label,
+            content:<Fragment hit={hit} text={request.text}/>,
+          }))}/>
+        </div>
         return hits.length > 0 && <div className="lookup-group" key={origin}>
           <h2>{label} <small>{hits.length}</small></h2>
           <ul>{hits.map(hit => <li key={JSON.stringify(locationOf(hit))}>
@@ -173,7 +214,7 @@ function Results({host,request,restart,reset}:{
           </li>)}</ul>
         </div>
       })}
-      {page.next_cursor && (state==='ready'||state==='cancelled') &&
+      {page.next_cursor && state==='ready' &&
         <button onClick={()=>{
           active.current?.abort()
           const controller = new AbortController()
@@ -189,19 +230,24 @@ function SearchForm({context,host}:Props) {
   const [composing,setComposing] = useState(false)
   const [repository,setRepository] = useReadingFilter('search.repository','')
   const [origin,setOrigin] = useReadingFilter<Origin|''>('search.origin','')
-  const [mode,setMode] = useReadingFilter<Mode>('search.mode','hybrid')
+  const [selected,setMode] = useReadingFilter<Mode>('search.mode','hybrid')
+  const mode=selected
   const [attempt,setAttempt] = useState(0)
   const restart = () => setAttempt(n=>n+1)
   const reset = () => { setOrigin(''); setRepository(''); setMode('hybrid') }
-  const request:SearchRequest = {...context,text:text.trim(),mode,repository:repository||undefined,origin:origin||undefined}
+  const unavailable=!!repository&&!host.repositories.includes(repository)
+  const request:SearchRequest = {workspace:context.workspace,release:context.release,
+    text:text.trim(),mode,repository:repository||undefined,origin:origin||undefined}
   return <div className="lookup">
     <p>发布 <code>{context.release}</code></p>
-    <form role="search" onSubmit={event=>{event.preventDefault(); if (!composing) restart()}}>
+    <form role="search" aria-label="跨来源检索" className={host.inline?'lookup-inline':undefined}
+      onSubmit={event=>{event.preventDefault(); if (!composing) restart()}}>
       <label>检索内容<input className="field" type="search" value={text}
         onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
         onChange={e=>setText(e.target.value)}/></label>
       <label>仓库<select className="field" value={repository} onChange={e=>setRepository(e.target.value)}>
         <option value="">所有仓库</option>
+        {unavailable&&<option value={repository} disabled>仓库不可用</option>}
         {host.repositories.map(id=><option key={id} value={id}>{id}</option>)}
       </select></label>
       <label>来源<select className="field" value={origin} onChange={e=>setOrigin(e.target.value as Origin|'')}>
@@ -211,9 +257,10 @@ function SearchForm({context,host}:Props) {
       <label>方式<select className="field" value={mode} onChange={e=>setMode(e.target.value as Mode)}>
         <option value="hybrid">混合</option><option value="exact">精确</option>
       </select></label>
-      <button className="primary" disabled={!request.text || composing}><Search aria-hidden="true"/>搜索</button>
+      <button className="primary" disabled={!request.text || composing || unavailable}><Search aria-hidden="true"/>搜索</button>
     </form>
-    {request.text && !composing && <Results key={JSON.stringify([request,attempt])} request={request}
+    {unavailable&&<Notice>请选择可访问的仓库</Notice>}
+    {request.text && !composing && !unavailable && <Results key={JSON.stringify([request,attempt])} request={request}
       host={host} restart={restart} reset={repository || origin || mode!=='hybrid'?reset:undefined}/>}
   </div>
 }

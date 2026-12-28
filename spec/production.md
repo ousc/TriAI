@@ -102,7 +102,7 @@ Agent 只能提出来源定位、允许的转换、约束和试验。宿主从�
 | 读取端点标注、协议声明、部署路由及字段消费 | `annotation`、`protocolTag`、`descriptor`、`endpointSpec`、`route`、`fieldSlot`、`fieldMapping` | 标注、部署、配置选择与字段号必须来自各自适用的证据 |
 | 将映射地址还原到资源坐标并解析运行事件 | `regionOwner`、`writeRegion`、`readRegion`、`eventRow`、`parentInput`、`observation` | 资源访问和实际事件分别采集，事件组全部必要输入齐备后才声明封闭 |
 | 定位原文、附着关系、显式条款与独立检查报告 | `rangeAtDoc`、`annotates`、`contractRow`、`subjectOf`、`verification` | 建议性解释不能充当已验证条款或检查结果 |
-| 固定比较两侧，记录求值中的点读和范围检索 | `baseline`、`proposed`、`manifestAt`、`queryStep`、`probe`、`rangeKey`、`diffKey` | 保留零命中范围，使未来新增记录能触发复核 |
+| 固定比较两侧，记录求值中的点读和范围检索 | `baseline`、`proposed`、`manifestAt`、`queryStep`、`probe`、`rangeKey`、`attributeAt` | 按两侧快照记录属性值，保留零命中范围。求值器在 R48 确定的快照对上比较同键值集合的对称差，推导 [`diffKey`](predicates.md#diffkey)。生产者不写入该派生谓词 |
 
 同一基础行可能要求多份材料共同成立。生产者将其组合证明、条件及材料摘要归档成一份可重放的验证报告，行来源指向报告的对应区间。任一必要材料失效即撤销整份支持。只有彼此独立且各自充分的报告才能作为可替代来源。
 

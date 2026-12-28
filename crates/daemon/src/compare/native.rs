@@ -3,6 +3,7 @@
 //! across independently built packages.
 use super::{Comparison, Difference, Error, Held, LocalInput, LocalOutput, Nat, Permission};
 use crate::overview::native::Viewer;
+mod anchors;
 use sha2::{Digest, Sha256};
 use std::{collections::{BTreeMap, BTreeSet}, time::Instant};
 use triai_core::{
@@ -307,7 +308,10 @@ impl Pages {
         };
         // Validate the baseline before opening the potentially large archive.
         // The lease, not the materialized package, stays alive across pages.
-        drop(read(0)?);
+        let baseline = read(0)?;
+        // R04 summaries require both Read grants, never a source grant.
+        let positions = anchors::baseline(&baseline, budget, &check)?;
+        drop(baseline);
         let archive = read(1)?;
         let plan = Plan::embedded().map_err(|_| Error::Internal)?;
         let mut remaining = budget;
@@ -317,10 +321,13 @@ impl Pages {
             .map_err(evaluation)?;
         project(&query, &archive.rows, binding, &mut rows, &check)?;
         check()?;
-        let links = match allowed {
+        let mut links = match allowed {
             Some(grants) => call_links(&query, &archive.rows, &rows, workspace, binding, grants)?,
             None => BTreeMap::new(),
         };
+        if !positions.is_empty() && rows.iter().any(|row| matches!(row, Difference::Judgement(_, _, true))) {
+            links.extend(anchors::pairs(&positions, &archive, &rows, workspace, binding, budget, &check)?);
+        }
         let inner = Comparison::from_rows(workspace, Held::Native(leases), rows);
         recheck(sides, workspace, binding, inner.leases.pair())?;
         Ok(Self { binding: binding.clone(), inner: Some(inner), links })

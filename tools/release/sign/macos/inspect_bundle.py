@@ -13,6 +13,7 @@ import stat
 import struct
 import subprocess
 import sys
+from uuid import UUID
 from xml.parsers.expat import ExpatError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -21,7 +22,7 @@ from macos.host_preflight import TARGETS, UniquePlist, inspect_app
 from macos.image_preflight import GRAMMAR, SIDECARS, installed, installed_resources, grammar_digest
 from sign.macos.checks import verify_binding, verify_result
 from sign.platform_common import fields, filename, inventory, metadata, require, sha, text
-from verify_artifacts import check_commit, digest, snapshot
+from verify_artifacts import check_commit, digest, snapshot, unique_object
 
 READER = "MacOS/triai-reader"
 READER_ID = "com.ousc.triai.reader"
@@ -221,10 +222,17 @@ def check_mount(app, image):
 
 
 def signature(path, identity, team, bundle=False, identifier=None):
+    require(re.fullmatch(r"[A-Z0-9]{10}", team), "invalid signing team")
+    requirement = (
+        'anchor apple generic '
+        'and certificate 1[field.1.2.840.113635.100.6.2.6] exists '
+        'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
+        f'and certificate leaf[subject.OU] = "{team}"'
+    )
     native("/usr/bin/codesign", "--verify", "--strict", "--all-architectures",
-           *(["--deep"] if bundle else []), str(path))
+           *(["--deep"] if bundle else []), "-R=" + requirement, str(path))
     stdout, stderr = native("/usr/bin/codesign", "--display", "--verbose=4", str(path))
-    lines = (stdout + stderr).decode("utf-8").splitlines()
+    lines = (stdout + b"\n" + stderr).decode("utf-8").splitlines()
     authorities = [line for line in lines if line.startswith("Authority=")]
     teams = [line for line in lines if line.startswith("TeamIdentifier=")]
     require(authorities and authorities[0] == "Authority=" + identity and
@@ -235,13 +243,43 @@ def signature(path, identity, team, bundle=False, identifier=None):
         require(identifiers[0] == identifier, "signed identifier mismatch")
     if identifier != READER_ID:
         require(identifiers[0] != READER_ID, "reserved reader identifier")
+    if path.suffix.lower() == ".dmg":
+        hashes = [line.removeprefix("CDHash=") for line in lines if line.startswith("CDHash=")]
+        require(len(hashes) == 1 and re.fullmatch("[0-9a-fA-F]{40}", hashes[0]),
+                "ambiguous image code directory")
+        return identifiers[0], hashes[0].lower()
 
 
-def verify(app, image, expected, handoff, pin, daemon_build, host_build):
+def check_submission(app, submitted, log, handoff):
+    for path in (submitted, log):
+        require(path.resolve(strict=True) == path and app.parent not in path.parents,
+                "external canonical notarization inputs required")
+    original, record = snapshot(submitted), snapshot(log)
+    notary = handoff["notary"]
+    require(submitted.suffix.lower() == ".dmg" and submitted.stat().st_nlink == 1
+            and digest(submitted) == notary["submitted_sha256"], "submitted image mismatch")
+    require(record[2] <= 16 * 1024 * 1024 and log.stat().st_nlink == 1, "invalid notary log")
+    with log.open("rb") as source:
+        raw = source.read(record[2] + 1)
+    require(len(raw) == record[2] and sha256(raw).hexdigest() == sha(handoff["notary_log_sha256"]),
+            "untrusted notary log")
+    report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    # The job ID in Apple's log may be uppercase even when the submission ID was lowercase.
+    job = text(report["jobId"]).lower()
+    require(job == str(UUID(job)) == notary["submission"].lower()
+            and report["status"] == notary["status"] == "Accepted"
+            and text(report["sha256"]).lower() == notary["submitted_sha256"],
+            "notary log does not bind the submitted image")
+    require(snapshot(submitted) == original and snapshot(log) == record, "notary inputs changed")
+    return original, record
+
+
+def verify(app, image, expected, handoff, pin, daemon_build, host_build, submitted, log):
     require(sys.platform == "darwin" and platform.machine() ==
             {"aarch64-apple-darwin": "arm64", "x86_64-apple-darwin": "x86_64"}[expected["target"]],
             "matching macOS verifier required")
-    fields(handoff, ["build", "identity", "team", "notary", "binding", "host_build_sha256"])
+    fields(handoff, ["build", "identity", "team", "notary", "binding", "host_build_sha256",
+                     "notary_log_sha256"])
     build = handoff["build"]
     identity, team = text(handoff["identity"]), text(handoff["team"])
     require(re.fullmatch(r"[A-Z0-9]{10}", team) and identity.startswith("Developer ID Application: ")
@@ -254,6 +292,7 @@ def verify(app, image, expected, handoff, pin, daemon_build, host_build):
             digest(image) == build["sha256"], "image bytes differ")
     binding = handoff["binding"]
     verify_binding(handoff["notary"], binding, build["sha256"])
+    original, record = check_submission(app, submitted, log, handoff)
     check_mount(app, image)
     files, order, preserved = inspect(app, expected, pin, daemon_build, mounted=True)
     check_host(app, expected, trusted(host_build, handoff["host_build_sha256"]), signed=True)
@@ -271,7 +310,8 @@ def verify(app, image, expected, handoff, pin, daemon_build, host_build):
         if step["kind"] == "bundle":
             signature(app / step["path"], identity, team, bundle=True)
     signature(app, identity, team, bundle=True, identifier=expected["bundle_id"])
-    signature(image, identity, team)
+    require(signature(submitted, identity, team) == signature(image, identity, team),
+            "disk image signature changed after submission")
     status, _ = native("/usr/sbin/spctl", "--status")
     require(status.strip() == b"assessments enabled", "Gatekeeper unavailable")
     native("/usr/sbin/spctl", "--assess", "--type", "execute", "--verbose=4", str(app))
@@ -280,7 +320,8 @@ def verify(app, image, expected, handoff, pin, daemon_build, host_build):
     native("/usr/bin/xcrun", "--no-cache", "stapler", "validate", str(image))
     check_mount(app, image)
     require(tree_digest(app) == expected["tree_sha256"] and digest(image) == build["sha256"]
-            and snapshot(image) == before, "verification input changed")
+            and snapshot(image) == before and snapshot(submitted) == original
+            and snapshot(log) == record, "verification input changed")
     nested = [dict(path=f["path"], sha256=f["sha256"], identity=identity, codesign=True) for f in files]
     result = dict(bundle_id=expected["bundle_id"], files=files, nested=nested,
                   application=dict(identity=identity, codesign=True, spctl=True, sha256=expected["tree_sha256"]),
@@ -306,6 +347,8 @@ def main(argv=None):
             sub.add_argument("--host-build-sha256", required=True)
         if name == "verify":
             sub.add_argument("--image", type=Path, required=True)
+            sub.add_argument("--submitted-image", type=Path, required=True)
+            sub.add_argument("--notary-log", type=Path, required=True)
             sub.add_argument("--handoff", type=Path, required=True)
             sub.add_argument("--handoff-sha256", required=True)
     args = parser.parse_args(argv)
@@ -332,7 +375,8 @@ def main(argv=None):
             image = args.image.absolute()
             require(image.resolve(strict=True) == image, "redirected image")
             handoff = trusted(args.handoff, args.handoff_sha256)
-            result = verify(app, image, expected, handoff, args.pin, args.daemon_build, args.host_build)
+            result = verify(app, image, expected, handoff, args.pin, args.daemon_build, args.host_build,
+                            args.submitted_image.absolute(), args.notary_log.absolute())
     except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError,
             RecursionError, ExpatError, struct.error, plistlib.InvalidFileException, subprocess.SubprocessError):
         print("macOS inspection blocked. No publication authorized.", file=sys.stderr)

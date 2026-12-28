@@ -1,4 +1,4 @@
-# macOS 清点与只读核验
+# macOS 清点、受控签署与只读核验
 
 后台构建机预置同架构 OpenSSL 3。Apple Silicon 使用 `/opt/homebrew/opt/openssl@3`，
 Intel 使用 `/usr/local/opt/openssl@3`。构建器只向链接器提供该前缀的静态库副本。
@@ -48,6 +48,45 @@ python3 -I -B tools/release/sign/macos/inspect_bundle.py plan "$APP" \
 2. 将上面命令中的 `plan` 换为 `host-inputs`，传入内部签署后的 INPUT。核对完整资源树、语法程序和读取器后，将输出交给无签署凭据的独立构建环境。按对应 commit、target 和锁文件，在空构建目录用 env 中四个固定摘要重新编译宿主。保留其他程序和资源的原始字节。
 3. 受信构建方保存 `HOST_BUILD`，含 inputs（上一步完整输出）和 unsigned_host_sha256（重编宿主签前摘要）。替换宿主后，重新核准 INPUT 的宿主和树摘要。运行 `seal`，使用与 plan 相同的参数，另加 `--host-build "$HOST_BUILD" --host-build-sha256 "$HOST_BUILD_SHA256"`。仅按输出签署最外层应用，再制作并签署 DMG，禁止递归重签。
 4. 公证和装订后，用最终 INPUT 和同一构建记录独立复核。各阶段的预期摘要均由发布控制方提供。检查工具本身不签署。
+
+## 受控签署适配器
+
+`sign.macos.seal.seal` 仅供受保护的控制程序显式调用。没有命令行入口或工作流接线。
+控制程序须先独立核准完整工具树、系统工具和阶段审批记录，使用隔离的同架构 Mac 和
+`-I -B` 解释器，预置唯一获准的 Developer ID Application 身份及可信时间戳服务。
+签署机不执行候选程序或构建脚本。控制面负责核对环境及审批人、标签未移动、当前运行与
+尝试、版本未发布，并维护不可重复消费的授权记录。无此控制面时保持停用。
+
+调用参数均为具名参数。路径使用规范绝对路径，所有输入以只读方式提供。
+
+* `root` 与 `policies` 按[签名前核对](../../trust/README.md)提供六份归档所在目录和依次为
+  candidate、actions、handoff 的三个独立策略文件路径。每一阶段重新核对。
+* `app`、`expected_file`、`pin`、`daemon` 对应 APP、当前阶段 INPUT、PIN 和 DAEMON_BUILD。
+  `output` 是专属 0700 目录下尚不存在的同名副本路径。每阶段使用不同目录。
+* `approval`、`approval_sha256` 由受信渠道分开提供。审批记录、策略和阶段输入放在应用与归档目录外。
+* `consume(approval_sha256, stage, operation)` 由控制程序提供。每次签名之前原子检查当前授权并消费
+  一次，只有布尔真可放行。操作名为计划中的相对路径、`application` 或 `disk-image`。
+  拒绝、超时或签署失败后保留消费记录，重新审批。不能用固定真值替代。
+
+| stage | 审批依据 | 交付 |
+| --- | --- | --- |
+| inner | plan 的完整输出，host、image 省略 | 保留读取器及宿主，按依赖顺序签署内部副本，交回独立构建方更新资源清单和宿主 |
+| application | seal 的完整输出，host 提供 HOST_BUILD，image 省略 | 复核内部签名，仅签署外层应用，交回独立封装方制作 DMG |
+| disk-image | 同一份 seal 输出及 HOST_BUILD，image 提供未签 DMG，app 指向该镜像的只读挂载内容，INPUT 更新为外层签后值 | 仅签署 DMG 副本，保留为公证提交原件 |
+
+阶段审批 JSON 上限为 64 KiB，全部字段必须存在。
+
+* schema 固定为 `triai-macos-seal/1`。approval_id、issued_at、expires_at、stage 标识一次审批及 UTC 秒有效期。
+* target、commit、version、run_id、attempt、artifact_id 对应本次内部 DMG 构建记录。
+* team、identity、developer_id_sha256 分别绑定团队、完整身份名和叶证书 DER 摘要。
+  codesign_sha256、adapter_sha256 分别绑定固定的系统 codesign 及 seal.py。
+* candidate_sha256、actions_sha256、handoff_sha256 绑定三份策略的原始字节。
+  expected_sha256 绑定本阶段 INPUT，plan_sha256 绑定上述计划的 UTF-8 标准输出，含结尾换行。
+* host_build_sha256 仅 inner 为 null，其他阶段绑定 HOST_BUILD。
+  image_sha256 仅 disk-image 绑定未签镜像，其他阶段为 null。
+
+适配器只交付经过核验的新副本与操作摘要。返回的 sha256 对应用为树摘要，对 DMG 为文件摘要。
+签署回执不授予发布权限。公证提交、装订和独立复核保持分离。
 
 ## 读取器身份
 
@@ -133,6 +172,38 @@ python3 -I -B tools/release/sign/macos/build_daemon.py "$READER" --review "$REVI
 等待隔离握手并关闭输入，读取器按空请求退出。该入口不打开知识库、不发送快照。
 常规读取仍受平台隔离门禁控制。
 
+## 公证提交与装订
+
+受保护控制程序分别调用 `sign.macos.notary.notarize` 的 `submit` 和 `staple` 阶段。
+每次使用独立审批与一次性授权，沿用上面的工具树、解释器、原生架构和六份归档核验。
+入口没有自动调用、轮询或重试逻辑。受控主机不需要签署私钥。
+
+共同参数为 stage、root、policies、app、image、expected_file、pin、daemon、host、
+seal_receipt、seal_approval、approval、approval_sha256 和 consume。
+image 是保存在只读卷上的已签未装订 DMG。app 指向该镜像只读挂载根目录下的应用。
+seal_receipt 和 seal_approval 分别是此前 disk-image 阶段返回的完整记录与当时的审批文件。
+本次审批编号须独立。调用前由控制方确认归档、标签、运行、工具与审批仍有效。
+`consume` 的操作名与阶段名相同。
+
+审批记录沿用签署阶段的全部字段，schema 改为 `triai-macos-notary/1`。
+adapter_sha256 绑定 notary.py，image_sha256 绑定已签未装订镜像。额外字段如下。
+
+* seal_receipt_sha256 绑定 disk-image 阶段完整记录。
+* xcrun_sha256 绑定系统 xcrun，tool_sha256 绑定该阶段预审的 Xcode 工具。
+  仅允许固定 Xcode 安装目录内的 notarytool 或 stapler。调用方不能指定工具路径或追加选项。
+* submission_sha256、notary_log_sha256 在 submit 阶段均为 null。
+  在 staple 阶段分别绑定提交回执与独立获取的公证日志原件。
+
+提交主机由受信管理员预置名为 `triai-notary` 的配置。适配器仅将该固定名称交给
+notarytool，拒绝传入账号、口令或密钥文件。提交后保存返回的 `triai-notary-submission/1`
+记录。提交超时、响应异常或回执遗失时，先在控制面核对已有请求，禁止直接重提。
+
+装订时另传 submission、submission_approval、log 和 output，即提交回执、原提交审批、
+完整公证日志与新镜像路径。公证状态必须是 Accepted，提交编号和原件摘要必须一致。
+仅在专属 0700 目录的新副本上装订并验票，复核证书、时间戳和 CDHash 后交付同名文件。
+返回的 `triai-notary-staple/1` 是操作回执。票据原始摘要仍由独立复核方提供，
+不能用日志摘要或最终镜像摘要替代。
+
 ## 装订后的核验
 
 在匹配架构、无签署权限、网络已隔离的 macOS 上预置系统工具及 stapler。
@@ -142,20 +213,29 @@ python3 -I -B tools/release/sign/macos/build_daemon.py "$READER" --review "$REVI
 python3 -I -B tools/release/sign/macos/inspect_bundle.py verify "$APP" \
   --expected "$INPUT" --expected-sha256 "$INPUT_SHA256" \
   --pin "$PIN" --daemon-build "$DAEMON_BUILD" \
-  --host-build "$HOST_BUILD" --image "$DMG" --handoff "$HANDOFF" --handoff-sha256 "$HANDOFF_SHA256"
+  --host-build "$HOST_BUILD" --image "$DMG" --submitted-image "$SUBMITTED_DMG" \
+  --notary-log "$NOTARY_LOG" --handoff "$HANDOFF" --handoff-sha256 "$HANDOFF_SHA256"
 ```
+
+在候选镜像外保留提交给 Apple 的已签名、未装订原件 `SUBMITTED_DMG` 和
+[notarytool log](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+导出的完整 JSON 文件 `NOTARY_LOG`。日志上限为 16 MiB，保留原始字节。
+核对日志中的 jobId、status 和 sha256，提交 UUID 允许大小写差异。
+本流程要求日志含提交文件摘要，缺少摘要时停止核验。提交回执不能替代日志。
 
 `HANDOFF` 为独立取得的受保护 JSON 记录，最大 64 KiB。它包含以下字段。
 
 * host_build_sha256 绑定封签前核准的 HOST_BUILD。
+* notary_log_sha256 绑定独立取得的 NOTARY_LOG 原始字节。
 * build 为 `final/builds.json` 中对应最终 DMG 的完整一项。
 * identity 为预期的 Developer ID Application 证书完整名称，team 为十位团队标识。
 * notary 包含 submission、status、submitted_sha256、ticket_sha256。仅接受 Accepted。
 * binding 包含与公证记录相同的 submission、submitted_sha256、ticket_sha256，
   以及装订后的 final_sha256。票据摘要和提交编号来自受信交接记录。
 
-工具用 hdiutil 核对挂载归属，复查包内程序，调用 codesign、spctl 和 stapler validate，
+工具核对提交原件和装订后镜像各自的 SHA-256，要求两份镜像的签名标识与 CDHash 一致。
+工具用 hdiutil 核对挂载归属，复查包内程序和 Developer ID Application 证书链，调用 codesign、spctl 和 stapler validate，
 并在前后复核最终 DMG 摘要。任何检查失败均以非零状态退出。工具不挂载、运行或修改候选包，
 不查询公证账户。标准输出仅提供检查记录的 result 部分。独立复核方还需核实运行环境，
-保留两份公证记录，并使用 `checks.verify_pair` 核对两种架构的应用标识和提交编号。
+保留两份公证记录，并使用 `checks.verify_pair` 核对两种架构的应用标识，排除提交编号、镜像或票据复用。
 该工具不生成批准记录或发布授权。

@@ -16,4 +16,5 @@ jobs:
     uses: ./.github/workflows/bundle.yml
     with:
       mode: internal
+      target: all
       commit: ${{ github.sha }}

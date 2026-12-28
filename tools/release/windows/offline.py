@@ -32,7 +32,7 @@ def _literal(name: str) -> str:
     """One relative path, safe both in a Tauri resource list and a quoted NSIS macro."""
     require(isinstance(name, str) and not re.search(r'[\x00-\x1f<>:"\\|*?\[\]{}$]', name)
             and all(part and not part.endswith((" ", ".")) and
-                    not re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9¹²³]",
+                    not re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|CLOCK\$|(?:COM|LPT)[0-9¹²³]",
                                      part.partition(".")[0].rstrip(), re.IGNORECASE)
                     for part in name.split("/")), "unsafe Windows resource path")
     return name.replace("/", "\\")
@@ -48,7 +48,8 @@ def _vc_defines(version: str) -> list[str]:
             for key, part in zip(("MAJOR", "MINOR", "BUILD", "REVISION"), parts)]
 
 
-def _installed_checks(staged: Path, output: Path, licenses: set[str], vc_version: str) -> None:
+def _installed_checks(staged: Path, output: Path, licenses: set[str], vc_version: str,
+                      pins: dict[str, str]) -> None:
     """Check installed data as well as executables. Runtime EXEs are transient."""
     manifest = staged / "resources.json"
     snapshot(manifest)
@@ -80,8 +81,14 @@ def _installed_checks(staged: Path, output: Path, licenses: set[str], vc_version
     # Standard Unicode NSIS has 1024 WCHARs. Reserve at least a drive root
     # and the terminator. The hook checks the actual directory at install time.
     require(0 < longest <= 1024 - 3 - 1, "installed path exceeds the NSIS string buffer")
+    # Pin the two temporary executables to the independently approved manifest.
+    # Do not derive expected digests from whatever makensis happens to embed.
+    require(set(pins) == RUNTIMES and all(isinstance(pin, str) and
+            re.fullmatch("[0-9a-f]{64}", pin) for pin in pins.values()), "invalid runtime pin")
     (output / "installed.nsh").write_text(
         "\n".join([*_vc_defines(vc_version), f"!define TRIAI_MAX_INSTALLED_SUFFIX {longest}",
+                   "!define TRIAI_VC_PIN " + pins["VC_redist.x64.exe"],
+                   "!define TRIAI_WEBVIEW_PIN " + pins["MicrosoftEdgeWebView2RuntimeInstallerX64.exe"],
                    "!macro TriAIPrograms", *checks, "!macroend", ""]),
         encoding="utf-8-sig")
 
@@ -158,7 +165,8 @@ def prepare(config: Path, runtime_root: Path, manifest_sha256: str) -> Path:
         # NSIS strips the target suffix and installs externalBin files beside
         # the host. Derive checks from the same inventory as internal_build.
         vc_version = next(row["version"] for row in rows if row["path"] == "VC_redist.x64.exe")
-        _installed_checks(staged, output, licenses, vc_version)
+        _installed_checks(staged, output, licenses, vc_version,
+                          {row["path"]: row["sha256"] for row in rows})
         # Keep installers out of the app resources: NSIS embeds them in the
         # hook. Only the manifest and notices remain in the installed app.
         bundle["resources"].append("staged/offline/resources.json")
@@ -258,11 +266,16 @@ def bundle(host, stage, target, info, metadata, resources, host_hash, merge):
     from windows.imports import verify as verify_imports
     syntax = "assets/grammar/triai-syntax.exe"
     images = {host: host_hash, stage / syntax: files[syntax]}
+    from resources.bundled_model import native_assets
+    model = native_assets(stage / "assets", resources)
+    for path in model.values():
+        images[path] = files[path.relative_to(stage).as_posix()]
     for name in SIDECARS:
         key = f"bin/{name}-{TARGET}.exe"
         images[stage / key] = files[key]
     for path, pin in images.items():
-        result = verify_imports(path)
+        result = (verify_imports(path, library=True) if path == model.get("runtime")
+                  else verify_imports(path))
         require(result["target"] == TARGET and result["sha256"] == pin,
                 f"Windows import scan input changed: {path.name}")
     require(original == verify_inputs(), "Windows package inputs changed during import checks")

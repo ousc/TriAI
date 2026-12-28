@@ -68,7 +68,7 @@ fn command(args: &[OsString]) -> Reply<Vec<u16>> {
     Ok(line)
 }
 
-fn system_path(windows: bool) -> Reply<Vec<u16>> {
+pub(super) fn system_path(windows: bool) -> Reply<Vec<u16>> {
     let mut path = vec![0u16; 32768];
     // SAFETY: both functions accept a writable buffer sized in UTF-16 units.
     let n = unsafe {

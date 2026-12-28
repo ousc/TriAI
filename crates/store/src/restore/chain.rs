@@ -1,6 +1,6 @@
 //! Read-only recovery planning. Input records come from the independently
 //! trusted committed log, never a directory scan of uncommitted candidates.
-use crate::archive::{Archive, ObjectRef};
+use crate::archive::{Archive, ArchiveError, ObjectRef};
 use bytes::Bytes;
 use std::collections::BTreeMap;
 use triai_core::package::{self, History, ObjectId, Package};
@@ -21,6 +21,7 @@ pub enum Cause {
     Package(package::Error),
     Manifest,
     Object(ObjectId),
+    Storage,
     WrongHead,
 }
 
@@ -33,8 +34,18 @@ pub struct Failure {
 
 impl Failure {
     pub fn code(&self) -> &'static str {
-        "REPLAY_MISMATCH"
+        match self.cause {
+            Cause::Storage => "STORAGE_ERROR",
+            _ => "REPLAY_MISMATCH",
+        }
     }
+}
+
+// Only a confirmed missing object or invalid content contradicts a pinned
+// reference. Permission, device and worker failures cannot prove a mismatch.
+pub(super) fn differs(error: &ArchiveError) -> bool {
+    matches!(error, ArchiveError::Integrity
+        | ArchiveError::Storage(object_store::Error::NotFound { .. }))
 }
 
 /// Hold both the exact published bytes and every decoded original in memory.
@@ -76,7 +87,7 @@ impl Plan {
             let raw = archive
                 .read(&record.package)
                 .await
-                .map_err(|_| fail(Cause::PackageObject))?;
+                .map_err(|e| fail(if differs(&e) { Cause::PackageObject } else { Cause::Storage }))?;
             let package = prefix.accept(&raw).map_err(|e| fail(Cause::Package(e)))?;
             if package.release != record.release {
                 return Err(fail(Cause::WrongRelease));
@@ -93,7 +104,7 @@ impl Plan {
                 archive
                     .verify(&record.objects[id], bytes)
                     .await
-                    .map_err(|_| fail(Cause::Object(id.clone())))?;
+                    .map_err(|e| fail(if differs(&e) { Cause::Object(id.clone()) } else { Cause::Storage }))?;
             }
             entries.push(Pinned {
                 record: record.clone(),

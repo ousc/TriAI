@@ -5,6 +5,7 @@ import {composing} from '../../navigation/keyboard'
 import {Notice} from '../../ui/Controls'
 import {useRevoked} from './grant'
 import {HoneyPulse} from './HoneyPulse'
+import {ByteRange} from './SourceViewer'
 import AISources, {SourceToggle} from '../../components/kokonutui/ai-sources'
 
 export function CallExcerpt({binding,source,inCell=false}:{binding:CallBinding;source?:CallSource;inCell?:boolean}){
@@ -83,8 +84,11 @@ function Excerpt({binding,source,inCell}:{binding:CallBinding;source:CallSource;
       </>:
         !current.value?<Notice>正在读取原文…</Notice>:<>
           <p><HoneyPulse/>{'字节偏移 · '+current.value.offset}</p>
+          <ByteRange {...current.value}/>
           <pre ref={excerpt} role="region" aria-label="调用原文" tabIndex={0}
-            className={inCell?'max-h-72 max-w-full overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]':undefined}>{current.value.text}</pre>
+            className="max-h-72 max-w-full overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <mark style={{textDecoration:'underline'}}>{current.value.text}</mark>
+          </pre>
         </>}
     </div>}
   </>
@@ -99,7 +103,6 @@ function Excerpt({binding,source,inCell}:{binding:CallBinding;source:CallSource;
       id:JSON.stringify([binding.workspace,binding.release,binding.honey_id,source.repository,binding.args]),
       kind:'code',title:'仓库 · '+source.repository,content,
     }]}/>
-    <p>仅开放摘要与原文</p>
     </>}
   </div>
 }

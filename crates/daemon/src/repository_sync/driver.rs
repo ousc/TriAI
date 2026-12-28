@@ -11,9 +11,24 @@ use std::{
 };
 use triai_analysis::workspace::{mirror::GitMirror,sync::{Failure,Job,Mirror,Plan}};
 use triai_core::workspace::{Mount,Revision};
+use triai_analysis::workspace::watch::Watch;
+use std::time::Instant;
+
+#[derive(Default)]
+struct LocalChanges {
+    roots:BTreeSet<String>,
+    watch:Option<Watch>,
+}
 
 /// Supplied by the trusted host. This callback must not re-enter the driver.
 pub type Authorization=Arc<dyn Fn()->Result<(),Error>+Send+Sync>;
+
+#[cfg(feature="native")]
+pub(super) enum Dispatch {
+    LocalUser,
+    #[cfg(all(target_os="linux",target_arch="x86_64"))]
+    Terminal,
+}
 
 /// A committed pin. A callback must check its own index schema and
 /// configuration, and be idempotent across host restarts.
@@ -128,19 +143,45 @@ impl Shared{
     fn lock(&self)->Result<MutexGuard<'_,Control>,Error>{
         self.control.lock().map_err(|_|Error::Internal)
     }
-    fn next(&self)->Result<Option<(Job,String)>,Error>{
+    fn next(&self,mirror:&GitMirror,local:&mut LocalChanges)->Result<Option<(Job,String)>,Error>{
         let mut control=self.lock()?;
         while !control.stopped{
             let now=(self.clock)();
             let state=control.manager.state();
             if state.running{return Err(Error::Internal)}
+            let roots:BTreeSet<_>=state.branches.values().filter(|b|state.enabled&&!state.paused&&b.tracked)
+                .flat_map(|b|std::iter::once(&b.inputs.root).chain(b.inputs.dependencies.values()))
+                .filter(|m|mirror.local_source(&m.repository)).map(|m|m.repository.clone()).collect();
+            if local.roots!=roots {
+                // Recursive watcher setup and teardown may block. Recheck
+                // the tracked set on return before using any notification.
+                drop(control);
+                (self.authorize)()?;
+                local.watch=None;
+                if !roots.is_empty(){
+                    let ids:Vec<_>=roots.iter().cloned().collect();
+                    let interval=Duration::MAX;
+                    local.watch=Some(Watch::open(mirror.registry(),&ids,interval)
+                        .unwrap_or_else(|_|Watch::poll_only(interval)));
+                }
+                local.roots=roots;
+                control=self.lock()?;
+                continue;
+            }
             if state.paused||(!state.enabled&&!state.manual_pending)||!state.branches.values().any(|b|b.tracked){
                 control=self.changed.wait(control).map_err(|_|Error::Internal)?;
-            }else if state.manual_pending||state.next_sync<=now{
+                continue;
+            }
+            // The persisted scheduler owns periodic and manual scans, even
+            // when the native watcher failed. Drain only coalesced hints.
+            let dirty=if let Some(watch)=local.watch.as_mut(){
+                watch.poll(Instant::now(),|_|Ok::<(),Error>(()))?.is_some()
+            }else{false};
+            if state.manual_pending||state.next_sync<=now||dirty{
                 // The running checkpoint must reach durable storage before
                 // any fetch, even on a startup catch-up.
                 (self.authorize)()?;
-                let job=control.manager.begin(now)?.ok_or(Error::Internal)?;
+                let Some(job)=control.manager.begin_on_change(now,dirty)? else{continue};
                 let id=control.enqueue()?;
                 control.generations.insert(job.generation(),id.clone());
                 control.jobs.advance(&id,Phase::Capturing)?;
@@ -148,7 +189,7 @@ impl Shared{
             }else{
                 // Unix timestamps survive restart. Bound monotonic sleeps so
                 // wall-clock corrections are noticed even without UI traffic.
-                let wait=Duration::from_secs((state.next_sync-now).min(60));
+                let wait=Duration::from_secs((state.next_sync-now).min(if local.watch.is_some(){1}else{60}));
                 control=self.changed.wait_timeout(control,wait).map_err(|_|Error::Internal)?.0;
             }
         }
@@ -178,7 +219,8 @@ impl Shared{
                 self.finish_index(&id,revision,outcome)?;
             }
         }
-        while let Some((job,id))=self.next()?{
+        let mut local=LocalChanges::default();
+        while let Some((job,id))=self.next(&mirror,&mut local)?{
             let mut authorized=Authorized{mirror:&mut mirror,check:&self.authorize};
             let prepared=job.prepare(&mut authorized);
             let work=prepared.plans().next().is_some();
@@ -302,7 +344,43 @@ pub struct Driver{
     routes:Option<BTreeSet<(String,Mount)>>,
 }
 
+#[cfg(all(feature="native",any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64"))))]
+pub(super) struct SelectionPin {
+    pub tracking:String,
+    pub mount:Option<Mount>,
+    pub release:String,
+    pub fingerprint:String,
+    pub generation:u64,
+}
+
 impl Driver{
+    #[cfg(all(feature="native",any(target_os="linux",target_os="macos",all(windows,target_arch="x86_64"))))]
+    pub(super) fn select_pin(&self,release:Option<&str>)->Result<Option<SelectionPin>,Error>{
+        let control=self.active()?;
+        let state=control.manager.state();
+        let mut found=None;
+        for (id,branch) in &state.branches {
+            if release.is_none() && (!branch.tracked || state.default.as_ref()!=Some(id)) {
+                continue;
+            }
+            // Rebinding moves the head into history. Its original mount is
+            // no longer in the scheduler row, so never infer it from inputs.
+            let current=branch.published.iter().map(|p|(p,true));
+            let history=branch.history.iter().filter(|_|release.is_some()).map(|p|(p,false));
+            for (pin,head) in current.chain(history) {
+                if release.is_some_and(|r|r!=pin.release){continue}
+                if found.is_some(){return Err(Error::ReplayMismatch)}
+                found=Some(SelectionPin{
+                    tracking:id.clone(),
+                    mount:head.then(||branch.inputs.root.clone()),
+                    release:pin.release.clone(),fingerprint:pin.fingerprint.clone(),
+                    generation:state.generation,
+                });
+            }
+        }
+        if release.is_none() && found.is_none(){return Err(Error::NoRelease)}
+        Ok(found)
+    }
     /// Build may run for a long time and should poll the cancellation
     /// callback. Publish is a short, atomic commit under the repository
     /// lock. It must not re-enter this driver or repeat candidate construction.
@@ -390,15 +468,16 @@ impl Driver{
         self.dispatch_jobs(&mut control,scope,input)
     }
 
-    // A native commit can outlive the terminal's socket deadline. Take the
+    // A native commit can outlive a client's deadline. Take the
     // scheduler lock once for the whole request, including both status checks.
     // Contention must never report Busy *after* executing a retry or cancel.
-    #[cfg(all(feature="native",target_os="linux",target_arch="x86_64"))]
-    pub(super) fn terminal_dispatch(&self,access:&super::Access<'_>,scope:&Scope<'_>,
+    #[cfg(feature="native")]
+    pub(super) fn dispatch_locked(&self,channel:Dispatch,access:&super::Access<'_>,scope:&Scope<'_>,
         request:&crate::protocol::Request,live:&dyn Fn()->Result<(),Error>,
     )->Result<crate::protocol::Response,Error>{
         use std::{cell::RefCell,sync::TryLockError};
         struct Guard<'a>{
+            channel:Dispatch,
             driver:&'a Driver,
             control:RefCell<MutexGuard<'a,Control>>,
             live:&'a dyn Fn()->Result<(),Error>,
@@ -414,8 +493,14 @@ impl Driver{
             fn jobs(&self,scope:&Scope<'_>,input:LocalInput)->Result<LocalOutput,Error>{
                 (self.live)()?;
                 let mut control=self.control.borrow_mut();
-                if let LocalInput::JobEvents{workspace,job_id,after}=&input{
-                    return control.jobs.terminal_events(scope,workspace,job_id,after)
+                match self.channel {
+                    Dispatch::LocalUser => {}
+                    #[cfg(all(target_os="linux",target_arch="x86_64"))]
+                    Dispatch::Terminal => {
+                        if let LocalInput::JobEvents{workspace,job_id,after}=&input{
+                            return control.jobs.terminal_events(scope,workspace,job_id,after)
+                        }
+                    }
                 }
                 self.driver.dispatch_jobs(&mut control,scope,input)
             }
@@ -426,7 +511,7 @@ impl Driver{
             TryLockError::Poisoned(_)=>Error::Internal,
         })?;
         self.check_active(&control)?;
-        let mut guard=Guard{driver:self,control:RefCell::new(control),live};
+        let mut guard=Guard{channel,driver:self,control:RefCell::new(control),live};
         access.dispatch_granted(&mut guard,scope,request)
     }
 

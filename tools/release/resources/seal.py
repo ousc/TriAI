@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,13 @@ from export_sources import export
 from preflight import verify
 
 
-def seal(target, cj, ark, review, destination, review_lock=None):
+def seal(target, cj, ark, review, destination, review_lock=None, *, package_only=False):
+    if package_only:
+        require(review_lock is None and os.environ.get("GITHUB_ACTIONS") == "true"
+                and os.environ.get("GITHUB_REF_PROTECTED") == "true"
+                and os.environ.get("GITHUB_REF_TYPE") == "branch"
+                and os.environ.get("GITHUB_EVENT_NAME") in ("workflow_dispatch", "schedule"),
+                "package-only requires a protected internal build and approved resources")
     # The first build can only supply bytes for an independent review. The
     # resource generator always requires the complete per-target approval.
     expected_lock = review_lock or approved(review, target)["runner_lock_sha256"]
@@ -49,8 +56,10 @@ triai-analysis = {{ path = {json.dumps((ROOT / "crates/analysis").as_posix(), en
         verify(runner)
         require(digest(lock) == expected_lock, "changed runner lock")
         probe = regular(runner, "build/" + target + "/release/probe" + (".exe" if target.endswith("msvc") else ""))
-        subprocess.run([sys.executable, "-B", DIST / "bundle.py", target, destination,
-                        "--seal", probe, lock], check=True)
+        args = [sys.executable, "-B", DIST / "bundle.py", target, destination, "--seal", probe, lock]
+        if package_only:
+            args.append("--package-only")
+        subprocess.run(args, check=True)
 
 
 if __name__ == "__main__":
@@ -59,4 +68,5 @@ if __name__ == "__main__":
     for arg in ("cj", "ark", "review", "destination"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--review-lock", help="approved runner.lock SHA-256 for a review-only build")
+    parser.add_argument("--package-only", action="store_true", help="internal package, no runtime fixtures")
     seal(**vars(parser.parse_args()))

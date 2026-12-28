@@ -28,6 +28,7 @@ pub struct Ledger {
 pub struct Reviewed<V> {
     sources:V,
     approved:BTreeMap<String,[u8;32]>,
+    inventories:BTreeMap<String,Ledger>,
 }
 
 fn digest(p:&Package)->Result<[u8;32],Error>{
@@ -43,6 +44,7 @@ fn check(
     p:&Package, parent:Option<&Package>, ledger:&Ledger, host:&dyn Authority,
     issued:&mut BTreeSet<(String,ObjectId)>
 )->Result<(),Error>{
+    ledger.check_inventory(p)?;
     let mut entries:Vec<_>=ledger.reviews.iter().map(|r|&r.approval).collect();
     entries.sort();
     let mut actual:Vec<_>=p.approvals.iter().collect();
@@ -97,13 +99,19 @@ impl<V:EvidenceVerifier> Reviewed<V> {
         sources:V,host:&dyn Authority,
         releases:impl IntoIterator<Item=(&'a [u8],&'a Ledger)>
     )->Result<Self,Error>{
-        let mut verifier=Self{sources,approved:BTreeMap::new()};
+        let mut verifier=Self{sources,approved:BTreeMap::new(),inventories:BTreeMap::new()};
         let mut history=History::default();
         let mut parent=None;
         let mut issued=BTreeSet::new();
         for (raw,ledger) in releases {
             let package=history.accept(raw)?;
             check(&package,parent.as_ref(),ledger,host,&mut issued)?;
+            if (!ledger.reviews.is_empty() || !ledger.certificates.is_empty())
+                && package.sources.iter().any(|s| s.0.0=="validTarget"
+                    && s.4==triai_core::package::identity_key(&["inventory","1"]))
+            {
+                verifier.inventories.insert(package.release.clone(), ledger.clone());
+            }
             verifier.approved.insert(package.release.clone(),digest(&package)?);
             package.verify_evidence(&verifier)?;
             parent=Some(package);
@@ -111,13 +119,20 @@ impl<V:EvidenceVerifier> Reviewed<V> {
         Ok(verifier)
     }
 
-    fn matches(&self,p:&Package)->bool{
+    pub(super) fn matches(&self,p:&Package)->bool{
         self.approved.get(&p.release).is_some_and(|sealed|digest(p).as_ref()==Ok(sealed))
     }
 }
 
 impl<V:EvidenceVerifier> EvidenceVerifier for Reviewed<V> {
     fn source(&self,p:&Package,s:&Source,excerpt:&[u8])->bool{
+        if s.0.0=="validTarget" {
+            if let Some(ledger)=self.inventories.get(&p.release) {
+                return self.matches(p) && p.sources.contains(s)
+                    && archived(p,&s.1)==Ok(excerpt)
+                    && ledger.verify_anchor(p,&self.sources).unwrap_or(false);
+            }
+        }
         self.approved.contains_key(&p.release)
             && self.sources.source(p,s,excerpt)
             && ((p.sources.first()!=Some(s) && !state(&s.0.0) && s.0.0!="completeCandidates") || self.matches(p))

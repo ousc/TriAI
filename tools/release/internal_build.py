@@ -46,7 +46,28 @@ def write(path, value):
         json.dump(value, out, sort_keys=True, indent=2)
 
 
-def preflight(target, info):
+def _package_mode(target, package_only):
+    # An internal Mac build always produces a self-contained DMG unless its
+    # separate service-pair verifier explicitly requests the approved inputs.
+    if PLATFORMS[target] == "macos":
+        require(slots(target) == [".dmg"], "internal macOS output must be a single DMG")
+        return package_only is not False
+    return package_only is True
+
+
+def preflight(target, info, *, package_only=None):
+    package_only = _package_mode(target, package_only)
+    if package_only:
+        # Internal installers never need a publisher identity or a notary.
+        forbidden = ("APPLE_", "TAURI_SIGNING_", "TRIAI_SIGNING_", "WINDOWS_SIGNING_",
+                     "CSC_", "WIN_CSC_", "AZURE_CODESIGN_", "AC_PASSWORD")
+        require(not any(key.upper().startswith(forbidden) for key in os.environ),
+                "signing credentials are not permitted in internal package jobs")
+        require(info["stage"] == "internal" and os.environ.get("GITHUB_ACTIONS") == "true"
+                and os.environ.get("GITHUB_REF_PROTECTED") == "true"
+                and os.environ.get("GITHUB_EVENT_NAME") in {"workflow_dispatch", "schedule"}
+                and os.environ.get("GITHUB_REF_TYPE") == "branch",
+                "build-only mode requires a protected internal branch job")
     host = subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
     require("host: " + target in host, "native target required")
     metadata = json.loads(subprocess.check_output(
@@ -62,9 +83,27 @@ def preflight(target, info):
                 bins[name] = package["name"]
     missing = sorted(required - bins.keys())
     require(not missing, "missing full-product Cargo binaries: " + ", ".join(missing))
-    # The Mac producer can build a store, but the reader still refuses snapshots.
-    # Require a working daemon/reader pair before staging a complete installer.
-    require(PLATFORMS[target] == "linux", "no supported native daemon and reader probe for " + target)
+    require("TRIAI_MAC_INTERNAL_ADHOC" not in os.environ, "unexpected internal signer override")
+    require(not {"TRIAI_INSTALLED_MODEL_SHA256", "TRIAI_LOCAL_MODEL_SHA256"} & os.environ.keys(),
+            "installer model pins must come from approved resources")
+    if PLATFORMS[target] == "windows":
+        require(os.name == "nt" and target == "x86_64-pc-windows-msvc"
+                and not any(k in os.environ for k in (
+                    "TRIAI_READER_PROBE", "TRIAI_WINDOWS_ENV_PROBE", "TRIAI_WINDOWS_PROBE_ID")),
+                "native Windows production binaries required")
+    elif PLATFORMS[target] == "macos":
+        if package_only:
+            from macos.assemble import _native
+            _native(target)
+            require(not any(key.startswith(("APPLE_", "TAURI_SIGNING_", "DYLD_")) or key in {
+                "TRIAI_INSTALLED_READER_SHA256", "TRIAI_MAC_READER_TEAM", "TRIAI_MAC_READER_CDHASH",
+                "TRIAI_MAC_READER_PROTOCOL", "TRIAI_READER_PROBE", "TRIAI_INITIAL_HOST", "TAURI_CONFIG"
+            } for key in os.environ), "unexpected macOS internal build override")
+        else:
+            from macos.service_pair import approved
+            approved(target, info)
+    else:
+        require(PLATFORMS[target] == "linux", "no supported native daemon and reader probe for " + target)
     return bins
 
 
@@ -148,11 +187,15 @@ def _linux_native(program):
     return {key: result[key] for key in ("sha256", "required", "runtime", "runtime_sha256")}
 
 
-def build(root, target, info):
-    bins = preflight(target, info)
+def build(root, target, info, *, package_only=None):
+    package_only = _package_mode(target, package_only)
+    bins = preflight(target, info, package_only=package_only)
     platform = PLATFORMS[target]
     if platform == "windows":
         root = root.absolute()
+        if not package_only:
+            from windows import service_pair
+            windows_inputs = service_pair.inputs(root, info)
     assets = root / "resources" / target
     from resources import integration_index, verify_agent_assets, verify_resources
     resources = load(assets / "resources.json")
@@ -165,7 +208,22 @@ def build(root, target, info):
     output = root / "packages"
     source = root / "inputs"
     (source / "bin").mkdir(parents=True)
+    shutil.copytree(assets / "assets", source / "assets", symlinks=True)
+    from resources.bundled_model import include
+    model_pin = include(source / "assets", resources, target, info)
+    if model_pin:
+        require(package_only, "model-enabled binaries require the internal packaging path")
+        write(source / "resources.json", resources)
+    else:
+        shutil.copyfile(assets / "resources.json", source / "resources.json")
     native_env = None
+    if platform == "macos":
+        if package_only:
+            from macos.internal_pair import internal_reader, sign_internal
+            mac_reader, mac_hashes, native_env = internal_reader(root, target, info)
+        else:
+            from macos.service_pair import approved
+            mac_reader, mac_daemon, mac_hashes = approved(target, info, activate=True)
     if platform == "windows":
         pin = _windows_reader(root, target)
         native_env = os.environ.copy()
@@ -173,27 +231,48 @@ def build(root, target, info):
     metadata = {}
     native_abi = {}
     for name in (*PROGRAMS, "triai-bootstrap"):
+        if platform == "macos" and not package_only and name == "triai-daemon":
+            # Rebuilding would discard the authenticated signed-reader binding.
+            program = source / "bin" / name
+            shutil.copy2(mac_daemon, program)
+            binary(program, target)
+            require(digest(program) == mac_hashes[name], "changed macOS daemon")
+            metadata[name] = dict(target=target, commit=info["commit"], version=info["version"],
+                                  sha256=mac_hashes[name])
+            continue
         args = ["cargo", "build", "--release", "--locked", "--target", target,
                 "-p", bins[name], "--bin", name, "--target-dir", str(root / "native")]
         if name in ("triai-daemon", "triai-bootstrap"):
-            args += ["--features", "native,repository-sync,search-text"]
+            if model_pin and name == "triai-daemon":
+                args = ["cargo", "build", "--release", "--locked", "--target", target,
+                        "--manifest-path", str(REPO / "crates/search/lance/daemon/Cargo.toml"),
+                        "--bin", name, "--target-dir", str(root / "native")]
+            else:
+                args += ["--features", "native,repository-sync,search-text"]
             if platform == "linux":
                 args[1] = "rustc"
                 args += ["--", "-C", "linker=" + str(REPO / "tools/ci/linux_link.py")]
-        subprocess.run(args, cwd=REPO, env=native_env, check=True)
+        program_env = native_env if platform != "macos" or name in ("triai-daemon", "triai-bootstrap") else None
+        if model_pin and name in ("triai-daemon", "triai-bootstrap"):
+            program_env = dict(program_env or os.environ, TRIAI_INSTALLED_MODEL_SHA256=model_pin)
+        subprocess.run(args, cwd=REPO, env=program_env, check=True)
         exe = name + (".exe" if platform == "windows" else "")
         program = root / "native" / target / "release" / exe
         snapshot(program)
         binary(program, target)
+        if platform == "macos" and package_only:
+            program, _ = sign_internal(program, target, name, root / "pair")
+            if name == "triai-daemon":
+                mac_hashes[name] = digest(program)
         if platform == "linux" and name in ("triai-daemon", "triai-bootstrap"):
             native_abi[name] = _linux_native(program)
         if name == "triai-bootstrap":
             bootstrap = program
             continue
-        if name == "triai-analyzer":
+        if name == "triai-analyzer" and not package_only:
             require(subprocess.check_output([program, "--version"], timeout=15, text=True)
                     == f"triai-analyzer {info['version']}\n", "wrong analyzer identity")
-        if name == "triai":
+        if name == "triai" and not package_only:
             require(subprocess.check_output([program, "version"], timeout=15, text=True)
                     == f"triAI {info['version']} ({info['commit']})\n", "wrong CLI identity")
         shutil.copy2(program, source / "bin" / exe)
@@ -201,26 +280,30 @@ def build(root, target, info):
                               sha256=digest(program))
     require(len({v["sha256"] for v in metadata.values()}) == len(PROGRAMS), "reused binary")
     write(source / "programs.json", metadata)
-    shutil.copytree(assets / "assets", source / "assets", symlinks=True)
-    shutil.copyfile(assets / "resources.json", source / "resources.json")
-    if platform == "windows":
-        _windows_pair(root, target, metadata, pin)
-        # This read-only check does not prove that a confined reader can serve
-        # requests. Require a separate native service probe before packaging.
-        raise ValueError("Windows isolated service probe required")
+    if platform == "windows" and not package_only:
+        _windows_pair(root, target, metadata, pin, probe_startup=True)
+        # A startup acknowledgement cannot replace the native query. Failure
+        # must leave the product unstaged, including when isolation is gated.
+        windows_check = service_pair.check(root, metadata, pin, windows_inputs)
+        write(root / "windows-service.json", windows_check)
     stage = HOST / "staged"
     prepare(source, stage, target, info["commit"], info["version"])
     config = load(stage / "bundle.json")
     pair = root / "pair"
     if platform == "windows":
         reader = pair / "triai-reader.exe"
+    elif platform == "macos":
+        reader = mac_reader
+        require(digest(reader) == mac_hashes["triai-reader"], "changed macOS reader")
     elif platform == "linux":
         subprocess.run([sys.executable, "-B", "crates/daemon/build_reader.py", "--stage-dir", pair,
-                        "--target-dir", root / "reader"], cwd=REPO, check=True)
-        shutil.copy2(source / "bin/triai-daemon", pair / "triai-daemon")
-        require(digest(pair / "triai-daemon") == native_abi["triai-daemon"]["sha256"],
-                "Linux service probe differs from ABI-checked daemon")
-        subprocess.run([sys.executable, "-B", "tools/ci/service_pair.py", pair], cwd=REPO, check=True)
+                        "--target-dir", root / "reader", *(["--package-only"] if package_only else [])],
+                       cwd=REPO, check=True)
+        if not package_only:
+            shutil.copy2(source / "bin/triai-daemon", pair / "triai-daemon")
+            require(digest(pair / "triai-daemon") == native_abi["triai-daemon"]["sha256"],
+                    "Linux service probe differs from ABI-checked daemon")
+            subprocess.run([sys.executable, "-B", "tools/ci/service_pair.py", pair], cwd=REPO, check=True)
         reader = pair / "triai-reader"
     else:
         raise ValueError("no supported native pair probe for " + target)
@@ -235,12 +318,18 @@ def build(root, target, info):
     merge = stage / "internal.json"
     write(merge, config)
     sidecars = verify_complete(stage, target, info["commit"], info["version"], metadata, resources)
+    if platform == "macos":
+        require(all(sidecars[name] == checksum for name, checksum in mac_hashes.items()),
+                "staged macOS programs differ from the authorized service pair")
     if platform == "linux":
         require(set(native_abi) == {"triai-daemon", "triai-bootstrap"}
                 and all(sidecars[name] == result["sha256"] for name, result in native_abi.items()),
                 "staged Linux programs differ from ABI-checked build")
     if platform == "windows":
         require(sidecars["triai-reader"] == pin, "staged Windows reader differs from daemon pin")
+        if not package_only:
+            require(all(sidecars[name] == checksum for name, checksum in windows_check["programs"].items()),
+                    "staged Windows binaries differ from the named-pipe probe")
         from windows import offline
         merge = offline.prepare(merge, Path(os.environ["TRIAI_WINDOWS_RUNTIME_ROOT"]),
                                 os.environ["TRIAI_WINDOWS_RUNTIME_SHA256"])
@@ -251,6 +340,11 @@ def build(root, target, info):
         from macos.backdrop import generate
         generate(HOST / "generated/triai-install.png")
     env["TRIAI_INSTALLED_RESOURCES_SHA256"] = digest(stage / "resources.json")
+    if model_pin:
+        require(digest(stage / "assets/model/installation.json") == model_pin,
+                "staged model differs from daemon pin")
+        env["TRIAI_INSTALLED_MODEL_SHA256"] = model_pin
+    env["TRIAI_INSTALLED_CLI_SHA256"] = sidecars["triai"]
     for name in ("bootstrap", "daemon", "reader"):
         env[f"TRIAI_INSTALLED_{name.upper()}_SHA256"] = sidecars["triai-" + name]
     if platform == "linux":
@@ -288,7 +382,8 @@ def build(root, target, info):
                 == sidecars, "staged inputs changed during Linux packaging")
     elif platform == "macos":
         from macos.assemble import assemble
-        image, report = assemble(host, stage, target, info, metadata, resources, host_hash)
+        image, report = assemble(host, stage, target, info, metadata, resources, host_hash,
+                                 package_only=package_only)
         archives = {".dmg": image}
         write(root / "macos-image.json", report)
     elif platform == "windows":
@@ -370,7 +465,18 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["preflight", "build", "record", "inventory"])
     parser.add_argument("root", type=Path)
     parser.add_argument("--target", choices=PLATFORMS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--package-only", action="store_true", default=None,
+                      help="internal packaging without launch or installation checks (default on Mac)")
+    mode.add_argument("--approved-mac-pair", action="store_true",
+                      help="explicitly require the independently approved Mac service pair and probes")
     args = parser.parse_args()
+    if (args.package_only or args.approved_mac_pair) and args.action not in ("preflight", "build"):
+        parser.error("packaging options apply only to preflight and build")
+    if args.approved_mac_pair:
+        if PLATFORMS.get(args.target) != "macos":
+            parser.error("--approved-mac-pair requires a macOS target")
+        args.package_only = False
     info = identity()
     if args.action == "inventory":
         inventory(args.root, info)
@@ -378,8 +484,8 @@ if __name__ == "__main__":
         if not args.target:
             parser.error("expected --target")
         if args.action == "preflight":
-            preflight(args.target, info)
+            preflight(args.target, info, package_only=args.package_only)
         elif args.action == "build":
-            build(args.root, args.target, info)
+            build(args.root, args.target, info, package_only=args.package_only)
         else:
             record(args.root, args.target, info)

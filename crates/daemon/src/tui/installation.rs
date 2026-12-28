@@ -60,6 +60,8 @@ struct Installation {
 const LIST: &str = "tui-repositories.json";
 const MEMBERS: &str = "tui-repositories";
 
+mod bindings;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Catalog {
@@ -313,7 +315,11 @@ fn supervise(image: &Path, desktop: bool) -> Result<(), Error> {
     let mut repository = approved.first().ok_or(DENIED)?.0.repository().to_owned();
     let entries = approved.into_iter().map(|(registry, path)|
         startup(&root, registry, path, fleet.clone())).collect::<Result<Vec<_>, _>>()?;
-    let mut host = launch_with_repositories(&root, &workspace, &reader, entries)?;
+    let mut host = if desktop {
+        launch_with_repositories(&root, &workspace, &reader, entries)?
+    } else {
+        crate::service::launch_terminal_repositories(&root, &workspace, &reader, entries)?
+    };
     loop {
         let available = |name: &str| match &fleet {
             Some(policy) => policy.preflight(name, &workspace, image, desktop_digest.as_deref()),
@@ -327,7 +333,9 @@ fn supervise(image: &Path, desktop: bool) -> Result<(), Error> {
         if fleet.is_some() && (!host.repository_running(&repository) || available(&repository).is_err()) {
             eprintln!("当前仓库授权已失效");
         } else if desktop {
-            match host.open_desktop_with_publications(&repository, image) {
+            let launch=bindings::load(&root,&workspace,&repository,fleet.clone())
+                .and_then(|grant|host.open_authorized_window(&repository,image,grant));
+            match launch {
                 Ok(()) => {
                     // Do not accept another selection until this child has
                     // exited and its private management connection is gone.

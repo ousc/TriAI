@@ -1,8 +1,8 @@
 """Bundle existing native outputs only, downstream of internal_build.preflight.
 
 The caller builds the host once with --no-bundle and generates the background
-before that build. This step neither compiles nor signs, and does not grant
-release approval or replace the native service/reader gate.
+before that build. Private DMGs use a local ad hoc application seal. This
+does not grant release approval or replace the separate distribution gate.
 """
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from build_identity import load
-from internal_archives import require
+from internal_archives import format_header, require
 from macos import backdrop
 from macos.host_preflight import TARGETS, inspect_image
 from macos.image_preflight import SYNTAX, grammar_digest, inspect_dmg
@@ -77,8 +77,8 @@ def _inputs(host, stage, target, info, metadata, resources, host_hash):
     return sidecars, stamps
 
 
-def assemble(host, stage, target, info, metadata, resources, host_hash):
-    """Return the single DMG path and its read-only mounted inspection report."""
+def assemble(host, stage, target, info, metadata, resources, host_hash, *, package_only=True):
+    """Return the single DMG and either static build evidence or a mounted inspection."""
     _native(target)
     host, stage = Path(host), Path(stage)
     release = PROJECT / "target" / target / "release"
@@ -100,21 +100,35 @@ def assemble(host, stage, target, info, metadata, resources, host_hash):
     # No fallback to 'build' or to a CLI that rewrites the pinned host.
     subprocess.run(
         ["cargo", "tauri", "bundle", "--ci", "--no-sign", "--no-binary-patching",
-         "--target", target, "--bundles", "dmg", "--config", str(stage / "internal.json")],
+         "--target", target, "--bundles", "app" if package_only else "dmg",
+         "--config", str(stage / "internal.json")],
         cwd=PROJECT.parent, env=env, stdin=subprocess.DEVNULL, check=True, timeout=1200,
     )
     require(inputs() == verified, "macOS inputs changed during bundling")
     snapshot(dist, folder=True)
     folder = dist / "dmg"
+    if package_only:
+        from macos.internal_pair import package_image
+        package_image(dist, target, host, host_hash, verified[0], resources,
+                      verified[1][PROJECT / "generated/icon.icns"][1])
     snapshot(folder, folder=True)
     candidates = [p for p in folder.iterdir() if p.suffix.casefold() == ".dmg"]
     require(len(candidates) == 1, "expected a single native DMG")
     image = candidates[0]
     before = snapshot(image)
+    require(image.stat().st_nlink == 1, "linked DMG output")
+    format_header(image)
     checksum = digest(image)
+    if package_only:
+        require(checksum not in {host_hash, *verified[0].values()} and inputs() == verified
+                and snapshot(image) == before, "macOS bundle changed during packaging")
+        return image, dict(scope="macos-internal-dmg", target=target, sha256=checksum,
+                           size=before[2], host_sha256=host_hash, sidecars=verified[0],
+                           mounted_inspection=False, release_authorized=False, **info)
     report = inspect_dmg(image, target, host_hash, verified[0], resources)
     require(report["detached"] is True and report["sha256"] == checksum
             and report["application"]["version"] == info["version"]
+            and report["icon"]["sha256"] == verified[1][PROJECT / "generated/icon.icns"][1]
             and inputs() == verified and snapshot(image) == before and digest(image) == checksum,
             "macOS inputs or disk image changed during inspection")
     return image, report

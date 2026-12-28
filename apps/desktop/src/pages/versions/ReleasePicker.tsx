@@ -7,19 +7,21 @@ import { navigate, type Route } from '../../navigation/routes'
 import { Notice } from '../../ui/Controls'
 import { Feedback } from '../../ui/feedback/Feedback'
 
-type Details = {commit:string; profile:string; dependencies:readonly string[]} | {unavailable:true}
+export type Details = {commit:string; profile:string; dependencies:readonly string[];repository?:string;overlay?:boolean} | {unavailable:true}
 export interface HistoryHost {
   history(request:LocalInput['history'], signal:AbortSignal):Promise<LocalOutput['history'] & {
     workspace:string; details:ReadonlyMap<string, Details>
   }>
-  subscribe(workspace:string, notify:(head:string) => void):() => void
+  subscribe(workspace:string, notify:(head:string) => void,release?:string,missing?:()=>void):() => void
 }
 
-export function ReleasePicker({host,route,lazy=false}: {
-  host:HistoryHost; route:Route & {context:NonNullable<Route['context']>};lazy?:boolean
+export function ReleasePicker({host,route,lazy=false,unavailable=false}: {
+  host:HistoryHost; route:Route & {context:NonNullable<Route['context']>};lazy?:boolean;unavailable?:boolean
 }) {
   const {workspace,release} = route.context
   const [head,setHead] = useState<string>()
+  const [dismissed,dismiss]=useState<string>()
+  const [missing,markMissing]=useState(false)
   const [requested,request] = useState(!lazy)
   const [revision,refresh] = useState(0)
   const query = useMemo(()=>createRequests<[string,Details]>(
@@ -42,12 +44,24 @@ export function ReleasePicker({host,route,lazy=false}: {
   },[query,requested])
   useEffect(()=>{
     setHead(undefined)
-    if (denied) return
+    dismiss(undefined)
+    markMissing(false)
+    if (denied||unavailable) return
     let active=true
-    const stop=host.subscribe(workspace,value=>{if(active) setHead(value)})
+    const stop=host.subscribe(workspace,value=>{
+      if(!active)return
+      setHead(value)
+      if(value)dismiss(previous=>previous===value?previous:undefined)
+    },release,()=>{
+      if(!active)return
+      setHead(undefined)
+      markMissing(true)
+      refresh(n=>n+1)
+    })
     return ()=>{active=false;stop()}
-  },[host,workspace,denied])
+  },[host,workspace,release,denied,unavailable])
   function choose(selected: string) {
+    query.cancel()
     navigate({page:route.page,context:{workspace,release:selected}})
   }
   // The native cursor is consumed even if a reply is lost. Always establish
@@ -55,8 +69,10 @@ export function ReleasePicker({host,route,lazy=false}: {
   function restart(){refresh(n=>n+1)}
   if (denied) return <Feedback code={failure}/>
   return <div className="release-picker">
-    {head && head !== release && <div className="workspace-line">
+    {(missing||unavailable)&&<Notice>当前发布不可用，请从发布历史重新选择。</Notice>}
+    {head && head !== release && head!==dismissed && <div className="workspace-line">
       <Notice>新发布 · {head}</Notice>
+      <button onClick={()=>dismiss(head)}>保留当前发布</button>
       <button onClick={() => choose(head)}>切换至新发布</button>
     </div>}
     <details onToggle={event=>{if(event.currentTarget.open)request(true)}}>
@@ -66,7 +82,13 @@ export function ReleasePicker({host,route,lazy=false}: {
       </button>}
       <ul className="repository-list">{failure!=='BAD_CURSOR'&&rows.map(([id,item]) =>
         <li key={id} aria-current={id === release ? 'true' : undefined} className="repository-row workspace-line">
-          <div><strong>{id}</strong>{!('unavailable' in item)&&<> · <code>{item.commit}</code>
+          <div style={{minWidth:0,overflowWrap:'anywhere'}}><strong>{id}</strong>
+            {'unavailable' in item?<small>提交与配置未核验</small>:item.repository?<>
+              <p>{item.repository} · <code>{item.commit}</code>{item.overlay&&' · 含未提交变更'}</p>
+              <small>配置 SHA-256 · <code>{item.profile}</code></small>
+              <p>依赖 · {item.dependencies.length} 项</p>
+              {item.dependencies.map(value=><p key={value}>{value}</p>)}
+            </>:<> · <code>{item.commit}</code>
             <small>配置 {item.profile} · {item.dependencies.length ? '依赖 ' + item.dependencies.join('、') : '无依赖'}</small></>}</div>
           <button aria-label={id === release ? '当前发布 ' + id : undefined}
             disabled={id === release} onClick={() => choose(id)}>{id === release ? '当前' : '切换到 ' + id}

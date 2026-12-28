@@ -1,0 +1,7 @@
+{
+  "identifier": "repository-bindings-local",
+  "description": "Read and update an existing workspace through its authorized branch catalog.",
+  "local": true,
+  "webviews": ["main"],
+  "permissions": ["allow-triai-repository-bindings"]
+}

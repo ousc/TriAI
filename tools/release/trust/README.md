@@ -41,7 +41,7 @@ SIGN_POLICY 的字段包括 commit、version、tag_oid、run_id、attempt、appr
 
 sign-steps.json 为审计器按顺序归一化的四个阶段。每项由 name 与 action 组成。name 依次为 verify-candidate、verify-artifacts、seal、verify-output。action 为经过预审的外部动作 owner/repository@完整提交。预审方还需检查动作内部行为及其传递依赖。这里核对记录和摘要，无法证明远端实际权限配置或动作实现。
 
-现有 release.yml 的 before-sign 是无签名凭据的演练环境，包含源码检出和测试步骤。它不满足本表的正式签名作业要求。此处没有创建或变更任何工作流。
+签名、发布、独立复核须使用三个不同环境。比较环境名称及审批人与复核人账号时忽略大小写。三者均禁止复用 release.yml 的 rehearsal-sign、rehearsal-final 演练环境。即使动作固定到提交，签名步骤也拒绝直接使用 actions/checkout、actions/cache、actions/setup-* 和 actions/github-script。制品 ID 必须能由下载动作的 JavaScript 数值精确表示。
 
 ## 五件制品独立复核
 

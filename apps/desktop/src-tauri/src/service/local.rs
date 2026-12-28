@@ -23,10 +23,10 @@ const DENIED: &str = "FORBIDDEN";
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static PLAN: OnceLock<Option<Plan>> = OnceLock::new();
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
 #[path = "local/activation.rs"]
 mod activation;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
 #[path = "local/position_pipe.rs"]
 mod position_pipe;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
@@ -47,9 +47,9 @@ pub struct Bridge {
 }
 #[derive(PartialEq, Eq)]
 enum Route {
-    #[cfg(unix)]
+    #[cfg(any(unix, installed_bootstrap))]
     Empty,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
     Starting,
     Ready,
     Closed,
@@ -62,9 +62,9 @@ struct Session {
     // belong to this connection, so keep it until EOF or explicit teardown.
     channel: Mutex<Option<Channel>>,
     state: Mutex<State>,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    owned: Option<Mutex<Option<activation::Daemon>>>,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+    owned: Option<activation::Owner>,
+    #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
     position: Option<position_pipe::Pipe>,
 }
 struct Channel {
@@ -134,8 +134,38 @@ impl Bridge {
     }
     fn active(&self)->Option<&Arc<Session>> {
         if *self.route.lock().ok()? != Route::Ready { return None; }
-        self.session.get()
+        let session = self.session.get()?;
+        #[cfg(installed_bootstrap)]
+        if session.owned.is_some() && session.live_pid().is_err() {
+            self.disconnect();
+            return None;
+        }
+        Some(session)
     }
+    #[cfg(installed_bootstrap)]
+    pub(crate) fn management_root(&self) -> Option<(&std::path::Path, &str, &str)> {
+        let session = self.active()?;
+        // The private position grant is exclusive. Never discover a second
+        // management route from a path supplied by the page or a saved profile.
+        if session.position.is_some() { return None; }
+        let (workspace, generation) = self.grant()?;
+        Some((&session.root, workspace, generation))
+    }
+
+    #[cfg(installed_bootstrap)]
+    pub(crate) fn management_ready(&self, workspace: &str, generation: &str) -> bool {
+        let Some(session) = self.active() else { return false };
+        if self.grant() != Some((workspace, generation)) { return false; }
+        // Explicit Linux routes are normally lazy. Authenticate context before
+        // enabling management, just as macOS and Windows do at attachment.
+        #[cfg(target_os = "linux")]
+        if session.owned.is_none() && self.verify_existing_service(workspace).is_err() {
+            return false;
+        }
+        (session.owned.is_none() || session.live_pid().is_ok())
+            && self.grant() == Some((workspace, generation))
+    }
+
     pub fn grant(&self) -> Option<(&str,&str)> {
         let s=self.active()?;
         (!s.state.lock().ok()?.retired).then_some((&s.workspace, &s.generation))
@@ -143,6 +173,21 @@ impl Bridge {
     pub fn disconnect(&self) {
         *self.route.lock().unwrap_or_else(|e|e.into_inner())=Route::Closed;
         if let Some(session)=self.session.get() {session.retire()}
+    }
+    pub(crate) fn disconnect_if_current(&self, workspace: &str, generation: &str) -> Reply<()> {
+        let session = self.session.get().ok_or(DENIED)?;
+        {
+            let mut route = self.route.lock().map_err(|_| DENIED)?;
+            if *route != Route::Ready || session.workspace != workspace
+                || session.generation != generation || session.state.lock().map_err(|_| DENIED)?.retired
+            {
+                return Err(DENIED);
+            }
+            // Claim the route once, before closing transports outside the mutex.
+            *route = Route::Closed;
+        }
+        session.retire();
+        Ok(())
     }
     // Reserve the ID synchronously so a cancellation also reaches work
     // waiting for a blocking thread. Both closures own all their inputs.
@@ -172,16 +217,16 @@ impl Session {
             root, workspace,
             generation: format!("{}-{}", std::process::id(), NEXT.fetch_add(1,Ordering::Relaxed)),
             channel:Mutex::default(), state:Mutex::default(),
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
             owned:None,
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
             position:None,
         }
     }
     fn retire(&self) {
         self.state.lock().unwrap_or_else(|err| err.into_inner()).retire();
         if let Ok(mut current)=self.channel.try_lock() { *current=None; }
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
         self.stop_owned();
     }
     fn register(&self,frame:Value)->Reply<Request>{
@@ -240,7 +285,7 @@ impl Session {
             *current=None;
             drop(state);
             drop(current);
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
             self.stop_owned();
             return Err(DENIED)
         }
@@ -263,7 +308,7 @@ impl Session {
             let socket=Instance::connect(&self.root).map_err(|e|match e.kind(){
                 std::io::ErrorKind::PermissionDenied=>DENIED,_=>OFFLINE
             })?.into_stream();
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
             self.verify_peer(&socket)?;
             let timeout=Some(Duration::from_secs(30));
             socket.set_read_timeout(timeout).and_then(|_|socket.set_write_timeout(timeout)).map_err(|_|OFFLINE)?;
@@ -319,6 +364,15 @@ impl Session {
         }else{first};
         checked(req,reply)
     }
+}
+#[cfg(any(windows, installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+fn context_ids(result: &Value) -> bool {
+    fn natural(value: &Value) -> bool {
+        value.as_str().is_some_and(|n| n == "0" || (!n.is_empty() && !n.starts_with('0')
+            && n.bytes().all(|b| b.is_ascii_digit())))
+    }
+    ["targets", "snapshots", "changes"].iter().all(|key|
+        result[*key].as_array().is_some_and(|items| items.iter().all(natural)))
 }
 fn checked(req:&Request,reply:Response)->Reply<Value>{
     if reply.id()!=req.id {return Err("BAD_FRAME")}

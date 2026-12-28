@@ -1,9 +1,10 @@
 //! Recheck the detached result while its caller still holds the live Registry.
 //! No branch, checkout or persisted launcher settings are consulted here.
 use super::{COVERAGE, Initial, PRODUCER};
+use crate::{publish::Policy, runtime::release::{self, Batch, Grant, Verified}};
 use crate::{
     grammar::Tool,
-    workspace::{sync::Failure, sync_language::SyntaxVerifier},
+    workspace::{sync::Failure, sync_language::{EmptyFiles, Symbol, SyntaxVerifier}},
 };
 use std::{
     collections::BTreeSet,
@@ -12,9 +13,75 @@ use std::{
     time::Duration,
 };
 use triai_core::{
-    package::{ObjectId, identity_key},
+    package::{History, ObjectId, identity_key},
     workspace::{Selection, Snapshot},
 };
+
+impl Initial {
+    /// Keep the signed candidate archive separate from the original capture.
+    /// The latter remains the reference for the syntax and Markdown grants.
+    pub fn with_reviews<V: triai_core::package::EvidenceVerifier>(
+        &self, tool: Arc<Tool>, documents: &[super::File], pin: &str,
+        staged: triai_core::package::Package,
+        ledger: &crate::documents::verifier::Ledger,
+        sources: V, authority: &dyn crate::documents::approvals::Authority,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Self, crate::documents::verifier::Reviewed<V>), Failure> {
+        super::check(cancelled)?;
+        if staged.parent.is_some() || staged.release != self.package.release {
+            return Err(Failure::Invalid);
+        }
+        let mut syntax = Self {
+            package: self.package.clone(), publication: self.publication.clone(),
+            files: self.files.clone(),
+        };
+        syntax.package.objects.retain(|(id, _)| matches!(id, ObjectId::Number(_)));
+        check(&syntax, tool, super::Profile::Syntax, cancelled)?;
+        let (package, publication, verified) = ledger.prepare(staged, &[], sources, authority)
+            .map_err(|_| Failure::Build)?;
+        if ledger.bind_publication(&package, &self.publication).map_err(|_| Failure::Build)?
+            != publication
+        { return Err(Failure::Invalid); }
+        verified.restore_documents(&package, ledger, &self.package, pin, documents, cancelled)
+            .map_err(|_| Failure::Build)?;
+        super::check(cancelled)?;
+        Ok((Self { package, publication, files: self.files.clone() }, verified))
+    }
+
+    /// Runtime attachments are opt-in and consume an already selected syntax
+    /// release. The normal initial verifier still requires an empty run list.
+    pub fn with_runtime(&self, tool: Arc<Tool>, policy: &Policy, batch: &Batch,
+        cancelled: &dyn Fn()->bool) -> Result<Self, Failure> {
+        check(self, tool, super::Profile::Syntax, cancelled)?;
+        let package = batch.attach(&History::default(), policy, &self.package)
+            .map_err(|_| Failure::Build)?;
+        super::check(cancelled)?;
+        let mut publication = self.publication.clone();
+        publication.runs = batch.runs().clone();
+        Ok(Self { package, publication, files: self.files.clone() })
+    }
+
+    /// Offline replay restores the original syntax-only inventory before
+    /// invoking the strict file allowlist and pinned grammar verifier.
+    pub fn verify_runtime(&self, tool: Arc<Tool>, policy: &Policy, grant: &Grant,
+        cancelled: &dyn Fn()->bool) -> Result<Verified, Failure> {
+        super::check(cancelled)?;
+        let mut failure = Failure::Build;
+        let result = release::replay_with(&History::default(), policy, grant, &self.package,
+            |package,runs| {
+                if runs != self.publication.runs { return Err(triai_core::package::Error::BadSource); }
+                let mut publication = self.publication.clone();
+                publication.runs.clear();
+                let base = Self { package, publication, files: self.files.clone() };
+                check(&base, tool, super::Profile::Syntax, cancelled).map_err(|why| {
+                    failure = why;
+                    triai_core::package::Error::BadSource
+                })
+            });
+        super::check(cancelled)?;
+        result.map_err(|_| failure)
+    }
+}
 
 fn bound(initial: &Initial, tool: &Tool, profile: super::Profile) -> Option<()> {
     let p = &initial.package;
@@ -71,6 +138,16 @@ pub(super) fn check(
     profile: super::Profile,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), Failure> {
+    first(initial, tool, profile, cancelled, None).map(drop)
+}
+
+pub(super) fn first(
+    initial: &Initial,
+    tool: Arc<Tool>,
+    profile: super::Profile,
+    cancelled: &dyn Fn() -> bool,
+    empty: Option<&EmptyFiles>,
+) -> Result<Vec<Symbol>, Failure> {
     if cancelled() {
         return Err(Failure::Cancelled);
     }
@@ -88,8 +165,12 @@ pub(super) fn check(
         let worker = thread::Builder::new()
             .name("triai-initial-replay".into())
             .spawn_scoped(scope, move || {
-                let checked = initial.package.verify_evidence(&verifier);
-                let _ = done.send(checked.is_ok());
+                let checked = match empty {
+                    Some(files) => verifier.indexed(&initial.package, Some(files)),
+                    None => initial.package.verify_evidence(&verifier)
+                        .map(|()| Vec::new()).map_err(|_| Failure::Build),
+                };
+                let _ = done.send(checked);
             })
             .map_err(|_| Failure::Build)?;
         let outcome = loop {
@@ -97,8 +178,8 @@ pub(super) fn check(
                 break Err(Failure::Cancelled);
             }
             match result.recv_timeout(Duration::from_millis(10)) {
-                Ok(true) => break Ok(()),
-                Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => break Err(Failure::Build),
+                Ok(checked) => break checked,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break Err(Failure::Build),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         };

@@ -44,6 +44,21 @@ pub(super) fn validate(workspace:&str,release:&str,req:&Request,after:Option<&[N
     let scope=Scope{workspace,permissions:&BTreeSet::from([Permission::Read])};
     req.validate(&scope,|_,id|id==release,plan)?;
     let query=&req.args["request"];
+    // Only the service retains the approved syntax package and source index.
+    if req.op == "query" && query["op"] == "source_symbols" {
+        return Err(Error::IndexNotReady);
+    }
+    if matches!(req.op.as_str(),"references"|"calls"|"trace"|"impact"){
+        let invalid=|p:&[Nat]|match req.op.as_str(){
+            "trace"=>!matches!(p.len(),3|5),
+            "impact"=>p.len()!=4,
+            "calls" if req.args["scope"]=="direct"=>p.len()!=6,
+            _=>p.len()!=3,
+        };
+        if after.is_some()!=req.args.get("cursor").is_some()
+            || after.is_some_and(invalid){return Err(Error::BadCursor)}
+        return Ok(());
+    }
     if after.is_some()!=query.get("cursor").is_some() ||
         after.is_some_and(|position| req.op!="query" || query["op"]!="select" ||
             query["args"].as_array().is_none_or(|args|args.len()!=position.len())) {
@@ -77,6 +92,55 @@ fn revisions(p:&Package,after:Option<&[Nat]>,limit:usize,budget:usize)->Result<q
         .map(|row|row.into_iter().cloned().collect::<Vec<_>>()).collect();
     let next=if more{rows.last().cloned()}else{None};
     Ok(query::Page{rows,next})
+}
+
+/// This branch runs inside the same confined worker even on a cache hit.
+/// A matching predecessor produces an equality receipt, never a caller-
+/// supplied answer. The private receipt is stripped by the service.
+pub(super) fn membership(
+    workspace: &str,
+    package: &Package,
+    req: &Request,
+    budget: usize,
+    previous: Option<[u8; 32]>,
+) -> Result<Reply, Error> {
+    use triai_core::incremental::Footprint;
+    let plan = Plan::embedded().map_err(|_| Error::Internal)?;
+    let release = &package.release;
+    validate(workspace, release, req, None, &plan)?;
+    let q = &req.args["request"];
+    if req.op != "query" || q["op"] != "ask" {
+        return Err(Error::BadQuery);
+    }
+    let expression = expression(&q["query"])?;
+    let bound = BoundQuery::new(release, Some(package), &plan, budget).map_err(error)?;
+    let question = query::Snapshot::new(release, Some(package))
+        .map_err(|_| Error::NoRelease)?
+        .parse(&expression, |name| plan.arity(name)).map_err(|_| Error::BadQuery)?;
+    let reads = Footprint::from_atoms(question.atoms()).map_err(|_| Error::BadQuery)?;
+    // Include every syntactic input (even empty tables and branches skipped
+    // by short circuiting), the ordered domain, and the actual compiled plan.
+    // Stream rows so digesting does not duplicate a large request.
+    let mut hash = Sha256::new();
+    hash.update(b"triai/isolated-membership/1");
+    hash.update(Sha256::digest(include_bytes!("../../../../tools/rules/plan.json")));
+    serde_json::to_writer(&mut hash, &(
+        workspace, &package.schema, budget, &expression, &package.ids, reads.tables(),
+    )).map_err(|_| Error::Internal)?;
+    for row in &package.rows {
+        if reads.tables().contains(row.0.as_str()) {
+            serde_json::to_writer(&mut hash, row).map_err(|_| Error::Internal)?;
+        }
+    }
+    let digest: [u8; 32] = hash.finalize().into();
+    let member = if previous == Some(digest) {
+        None
+    } else {
+        Some(bound.ask(&expression).map_err(error)?)
+    };
+    let value = json!({"workspace":workspace, "release":release,
+        "result":{"op":"ask","inputs":digest,"member":member}});
+    Ok(Reply::Wire { value, next: None, issued: Vec::new() })
 }
 
 pub(super) fn evaluate(workspace:&str,package:&Package,req:&Request,after:Option<&[Nat]>,budget:usize)->Result<Reply,Error>{
@@ -118,11 +182,14 @@ pub(super) fn evaluate(workspace:&str,package:&Package,req:&Request,after:Option
             json!({"workspace":workspace,"release":release,"result":result})
         }
         "references"|"calls"|"trace"|"impact"=>{
-            crate::entities::Entities::new(workspace,package,&plan).query(&scope,req,budget,||Ok(()),|relation,args|{
+            let (out,position)=crate::entities::Entities::new(workspace,package,&plan)
+                .page(&scope,req,after,budget,||Ok(()),|relation,args|{
                 let id=handle(workspace,release,relation,args)?;
                 issued.push((id.clone(),relation.to_owned(),args.to_owned()));
                 Ok(id)
-            })?
+            })?;
+            next=position;
+            out
         }
         "search"=>{
             if req.args["mode"]!="exact"{return Err(Error::IndexNotReady)}

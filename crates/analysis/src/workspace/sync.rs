@@ -265,8 +265,14 @@ impl Scheduler{
         self.state.branches.get(id).filter(|b|b.tracked)?.published.clone()
     }
     pub fn begin(&mut self,now:u64)->Result<Option<Job>,Failure>{
+        self.begin_on_change(now,false)
+    }
+    /// An invalidation may advance the next ordinary scan. It cannot
+    /// override backoff, suspension, or the active generation.
+    pub fn begin_on_change(&mut self,now:u64,dirty:bool)->Result<Option<Job>,Failure>{
         let state=&self.state;
-        if state.running || state.paused || (!state.manual_pending && (!state.enabled || now<state.next_sync)) ||
+        let early=dirty && state.failures==0;
+        if state.running || state.paused || (!state.manual_pending && (!state.enabled || (!early && now<state.next_sync))) ||
             !state.branches.values().any(|b|b.tracked){return Ok(None)}
         let generation=state.generation.checked_add(1).ok_or(Failure::Invalid)?;
         let tracked=state.branches.iter().filter(|(_,b)|b.tracked)

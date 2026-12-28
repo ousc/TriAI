@@ -44,8 +44,33 @@ def check_program(path, target, expected):
     return before
 
 
+def _lock(commit, source):
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    if source is None:
+        return checkout(commit, env)
+    # The installer checkout contains ignored pnpm dependencies. Require the
+    # clean source mirror in addition to checking the actual builder checkout.
+    canonical(source)
+    require(source != ROOT and ROOT not in source.parents and source not in ROOT.parents
+            and (source / ".git").is_dir() and not (source / ".git").is_symlink(),
+            "independent source checkout required")
+    lock = checkout(commit, env, root=source)
+
+    def git(*args):
+        return subprocess.check_output(["/usr/bin/git", "--no-optional-locks", *args],
+                                       cwd=ROOT, env=env, stdin=subprocess.DEVNULL, timeout=60)
+
+    require(git("rev-parse", "HEAD").strip() == commit.encode()
+            and not git("status", "--porcelain=v1", "--untracked-files=all")
+            and digest(ROOT / "Cargo.lock") == lock
+            and digest(ROOT / "Cargo.toml") == digest(source / "Cargo.toml"),
+            "installer checkout differs from approved sources")
+    return lock
+
+
 def verify_pair_inputs(reader, daemon, *, build, build_sha256, pin, pin_sha256,
-                       comparison, comparison_sha256, team, target, commit, version):
+                       comparison, comparison_sha256, team, target, commit, version,
+                       source=None):
     _native(target)
     sources = (reader, daemon, build, pin, comparison)
 
@@ -58,8 +83,7 @@ def verify_pair_inputs(reader, daemon, *, build, build_sha256, pin, pin_sha256,
         return result
 
     before = stamps()
-    git_env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
-    lock = checkout(commit, git_env)
+    lock = _lock(commit, source)
     record = trusted(build, sha(build_sha256))
     fields(record, ["schema", "target", "commit", "lock_sha256", "daemon_sha256",
                     "reader", "pin_sha256", "comparison_sha256", "protocol"])
@@ -76,7 +100,7 @@ def verify_pair_inputs(reader, daemon, *, build, build_sha256, pin, pin_sha256,
             "comparison is for a different version or protocol")
     check_program(reader, target, signed["sha256"])
     check_program(daemon, target, record["daemon_sha256"])
-    require(checkout(commit, git_env) == lock and digest(build) == build_sha256
+    require(_lock(commit, source) == lock and digest(build) == build_sha256
             and digest(pin) == pin_sha256 and digest(comparison) == comparison_sha256
             and digest(reader) == signed["sha256"] and digest(daemon) == record["daemon_sha256"]
             and stamps() == before, "pair inputs changed during preflight")

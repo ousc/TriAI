@@ -1,5 +1,11 @@
 //! One-workspace, immutable analysis contributions. The publisher must still
 //! compare the expected parent and revalidate the target under its write lock.
+mod reads;
+pub use reads::*;
+mod subscriptions;
+pub use subscriptions::Footprint;
+pub(crate) use subscriptions::Subscribers;
+
 use std::collections::{BTreeMap, BTreeSet};
 use triai_core::{
     incremental::Patch,

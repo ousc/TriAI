@@ -94,16 +94,80 @@ pub struct Policy {
     pub versions: BTreeMap<String, (String, Owner)>,
 }
 
+/// Runtime authority is restricted to reprojecting the independent host
+/// manifest. Raw captures still cannot request Runtime through prepare().
+pub fn prepare_with_runtime(
+    history: &History,
+    release: &str,
+    policy: &Policy,
+    captures: &[Capture],
+    batch: &crate::runtime::release::Batch,
+) -> Result<Package, Error> {
+    let base = prepare(history, release, policy, captures)?;
+    batch.attach(history, policy, &base)
+}
+
+/// Reopen a detached publication without collector or Git access. Only
+/// advance the real history after the static package and the complete
+/// runtime projection have been independently verified.
+pub fn accept_with_runtime(
+    history: &mut History,
+    bytes: &[u8],
+    policy: &Policy,
+    grant: &crate::runtime::release::Grant,
+    static_verifier: &dyn triai_core::package::EvidenceVerifier,
+) -> Result<Package, Error> {
+    let package = history.preview(bytes, None)?;
+    let verified = crate::runtime::release::replay(history, policy, grant, &package, static_verifier)?;
+    history.accept_verified(bytes, &verified)
+}
+
+/// A summary may constrain an ordinary release only after both the original
+/// evidence and the proposed mapping replay. A rejected mapping leaves Head
+/// untouched. The frozen package contains no executable behavior equations.
+pub fn accept_with_summary(
+    history: &mut History,
+    bytes: &[u8],
+    policy: &Policy,
+    pins: &crate::composition::binding::Pins<'_>,
+    mapping: &crate::composition::binding::Mapping<'_>,
+    authority: &dyn crate::composition::binding::Authority,
+    static_verifier: &dyn triai_core::package::EvidenceVerifier,
+) -> Result<Package, Error> {
+    let package = history.preview(bytes, None)?;
+    let verified = crate::runtime::release::replay_with(
+        history, policy, pins.runtime, &package, |base, runs| {
+            if runs != mapping.certificate.program().publication().runs {
+                return Err(Error::BadSource);
+            }
+            base.verify_evidence(static_verifier)
+        },
+    )?;
+    mapping.validate(pins, policy, &package, authority)?;
+    history.accept_verified(bytes, &verified)
+}
+
 pub fn prepare(
     history: &History,
     release: &str,
     policy: &Policy,
     captures: &[Capture],
 ) -> Result<Package, Error> {
+    prepare_joint(history, release, policy, captures, BTreeSet::new())
+}
+
+/// Reserve every participating producer's identities in the same sorted
+/// allocation. No rows or source certificates are granted by reservation.
+pub(crate) fn prepare_joint(
+    history: &History,
+    release: &str,
+    policy: &Policy,
+    captures: &[Capture],
+    mut keys: BTreeSet<Key>,
+) -> Result<Package, Error> {
     if captures.is_empty() || release.trim().is_empty() {
         return Err(Error::BadPackage);
     }
-    let mut keys = BTreeSet::new();
     for c in captures {
         let Some((version, authority)) = policy.versions.get(&c.producer) else {
             return Err(Error::BadSource);

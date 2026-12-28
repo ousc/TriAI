@@ -31,6 +31,8 @@ use windows_sys::{
 };
 
 pub mod security;
+mod model;
+pub use model::{pin_model, pin_vector_cache, prepare_vector_cache};
 type Result<T> = std::result::Result<T, Error>;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 

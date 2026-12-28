@@ -97,6 +97,8 @@ mod tests {
         let grant = Some(("w", "g"));
         for (source, directory) in [(false,false), (true,false), (false,true), (true,true)] {
             let session = Repositories {
+                #[cfg(installed_bootstrap)]
+                portable: std::sync::OnceLock::new(),
                 binding: Some(Binding {
                     workspace: "w".into(), generation: "g".into(), repository: "r".into(),
                     source, directory, publications: false,

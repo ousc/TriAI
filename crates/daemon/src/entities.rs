@@ -121,9 +121,26 @@ impl<'a> Entities<'a> {
         scope: &Scope<'_>,
         req: &Request,
         budget: usize,
+        check: impl FnMut() -> Result<(), Error>,
+        issue: impl FnMut(&str, &[Nat]) -> Result<String, Error>,
+    ) -> Result<Value, Error> {
+        let (mut value, next) = self.page(scope, req, None, budget, check, issue)?;
+        // Compatibility only: a detached caller cannot mint a session cursor.
+        if next.is_some() { value["coverage"] = json!("partial"); }
+        Ok(value)
+    }
+
+    /// Only the authenticated service converts these positions to wire tokens.
+    /// A direct edge needs both the owning tuple and the binding tuple.
+    pub(crate) fn page(
+        &self,
+        scope: &Scope<'_>,
+        req: &Request,
+        position: Option<&[Nat]>,
+        budget: usize,
         mut check: impl FnMut() -> Result<(), Error>,
         mut issue: impl FnMut(&str, &[Nat]) -> Result<String, Error>,
-    ) -> Result<Value, Error> {
+    ) -> Result<(Value, Option<Vec<Nat>>), Error> {
         if scope.workspace != self.workspace {
             return Err(Error::Forbidden);
         }
@@ -132,7 +149,7 @@ impl<'a> Entities<'a> {
         }
         req.validate(scope, |_, r| r == self.package.release, self.plan)?;
         let a = &req.args;
-        if a.get("cursor").is_some() {
+        if a.get("cursor").is_some() != position.is_some() {
             return Err(Error::BadCursor);
         }
         let limit = a["limit"].as_u64().unwrap_or(100) as usize;
@@ -155,16 +172,16 @@ impl<'a> Entities<'a> {
         let mut items = Vec::new();
         // Never issue a honey handle for a hidden successor or count it
         // against the session quota.
-        let mut truncated = false;
+        let mut next = None;
         match req.op.as_str() {
             "references" => {
                 let page = select(
                     "R11",
                     &format!("[{},{},null]", id("target")?, id("declaration")?),
-                    None,
+                    position,
                     limit,
                 )?;
-                truncated = page.next.is_some();
+                next = page.next;
                 for row in page.rows {
                     items.push(
                         json!({"reference":row[2].to_string(),"honey_id":issue("R11",&row)?}),
@@ -180,8 +197,8 @@ impl<'a> Entities<'a> {
                     format!("[{t},null,{s}]")
                 };
                 if a["scope"] == "reachable" {
-                    let page = select("R19", &pattern, None, limit)?;
-                    truncated = page.next.is_some();
+                    let page = select("R19", &pattern, position, limit)?;
+                    next = page.next;
                     for row in page.rows {
                         items.push(json!({"caller":row[1].to_string(),"callee":row[2].to_string(),"honey_id":issue("R19",&row)?}));
                     }
@@ -189,9 +206,26 @@ impl<'a> Entities<'a> {
                     // Page through unresolved sites until a real extra edge
                     // proves truncation. A site alone is not a call result.
                     let seed_rule = if outgoing { "R14" } else { "R18" };
-                    let mut after: Option<Vec<Nat>> = None;
+                    let mut resume = None;
+                    let mut after = None;
+                    if let Some(p) = position {
+                        if p.len() != 6 || p[0].to_string() != t || p[0] != p[3]
+                            || p[if outgoing {1} else {2}].to_string() != s
+                            || (if outgoing { p[2] != p[4] } else { p[1] != p[5] })
+                        { return Err(Error::BadCursor); }
+                        // Recheck the outer edge in the frozen package. Continue
+                        // its inner scan before moving the outer cursor forward.
+                        let exact = format!("[{},{},{}]",p[0],p[1],p[2]);
+                        let mut first = select(seed_rule,&exact,None,1)?;
+                        first.next = Some(first.rows.first().cloned().ok_or(Error::BadCursor)?);
+                        resume = Some((first,&p[3..]));
+                    }
+                    let mut last = None;
                     'sites: loop {
-                        let sites = select(seed_rule, &pattern, after.as_deref(), limit.min(64))?;
+                        let (sites, inner) = match resume.take() {
+                            Some((first,inner)) => (first,Some(inner)),
+                            None => (select(seed_rule, &pattern, after.as_deref(), limit.min(64))?,None),
+                        };
                         for seed in sites.rows {
                             let (relation, pattern) = if outgoing {
                                 ("R18", format!("[{t},{},null]", seed[2]))
@@ -199,9 +233,10 @@ impl<'a> Entities<'a> {
                                 ("R14", format!("[{t},null,{}]", seed[1]))
                             };
                             let remaining = limit - items.len();
-                            let page = select(relation, &pattern, None, remaining)?;
-                            truncated = page.next.is_some() || page.rows.len() > remaining;
+                            let page = select(relation, &pattern, inner, remaining)?;
+                            let more = page.next.is_some() || page.rows.len() > remaining;
                             for matched in page.rows.into_iter().take(remaining) {
+                                last = Some(seed.iter().chain(&matched).cloned().collect::<Vec<_>>());
                                 let (owner, binding) = if outgoing {
                                     (&seed, &matched)
                                 } else {
@@ -210,7 +245,8 @@ impl<'a> Entities<'a> {
                                 items.push(json!({"caller":owner[1].to_string(),"callee":binding[2].to_string(),
                                     "site":owner[2].to_string(),"honey_id":issue("R18",binding)?}));
                             }
-                            if truncated {
+                            if more {
+                                next = Some(last.ok_or(Error::Internal)?);
                                 break 'sites;
                             }
                         }
@@ -222,15 +258,36 @@ impl<'a> Entities<'a> {
                 }
             }
             "trace" => {
-                let pattern = format!("[{},{},null,null]", id("run")?, id("send")?);
-                for rule in ["R81", "R82"] {
+                let (run, send) = (id("run")?, id("send")?);
+                let pattern = format!("[{run},{send},null,null]");
+                // Five positions include the ordered relation and its last
+                // emitted tuple. Three mark the boundary just before R82.
+                let (start,mut after) = match position {
+                    None => (0,None),
+                    Some(p) if matches!(p.len(),3|5) && p[1].to_string() == run
+                        && p[2].to_string() == send => {
+                        let start = if p[0] == Nat::from(1) { 1 }
+                            else if p.len() == 5 && p[0] == Nat::from(0) { 0 }
+                            else { return Err(Error::BadCursor) };
+                        (start,(p.len()==5).then_some(&p[1..]))
+                    }
+                    _ => return Err(Error::BadCursor),
+                };
+                for (phase,rule) in ["R81", "R82"].into_iter().enumerate().skip(start) {
                     let remaining = limit - items.len();
-                    let page = select(rule, &pattern, None, remaining)?;
-                    truncated = page.next.is_some() || page.rows.len() > remaining;
-                    for row in page.rows.into_iter().take(remaining) {
+                    let page = select(rule, &pattern, after.take(), remaining)?;
+                    if remaining == 0 {
+                        if let Some(row) = page.rows.first() {
+                            next = Some(vec![Nat::from(1),row[0].clone(),row[1].clone()]);
+                        }
+                        break;
+                    }
+                    for row in page.rows {
                         items.push(json!({"relation":rule,"write":row[2].to_string(),"object":row[3].to_string(),"honey_id":issue(rule,&row)?}));
                     }
-                    if truncated {
+                    if let Some(mut last) = page.next {
+                        last.insert(0,Nat::from(phase as u64));
+                        next = Some(last);
                         break;
                     }
                 }
@@ -266,12 +323,20 @@ impl<'a> Entities<'a> {
                 let uses = mappings.into_iter()
                     .filter_map(|(left, usage, right)| (left == old && right == new).then_some(usage))
                     .collect::<std::collections::BTreeSet<_>>();
-                let mut hits = Vec::new();
+                let after = match position {
+                    None => None,
+                    Some([c,left,right,last]) if c == &key && left == old && right == new
+                        && uses.contains(last) => Some(last),
+                    _ => return Err(Error::BadCursor),
+                };
+                let mut hits: Vec<Vec<Nat>> = Vec::new();
                 for usage in uses {
+                    if after.is_some_and(|last| usage <= last) { continue; }
                     let page = select("R53", &format!("[{change},{usage}]"), None, 1)?;
                     let Some(row) = page.rows.into_iter().next() else { continue };
                     if hits.len() == limit {
-                        truncated = true;
+                        let last = hits.last().ok_or(Error::Internal)?;
+                        next = Some(vec![key.clone(),old.clone(),new.clone(),last[1].clone()]);
                         break;
                     }
                     hits.push(row);
@@ -285,14 +350,11 @@ impl<'a> Entities<'a> {
         }
         check()?;
         // Query exhaustion alone does not certify extraction completeness.
-        let coverage = if truncated {
-            "partial"
-        } else {
-            "unknown"
-        };
-        Ok(
+        let coverage = "unknown";
+        Ok((
             json!({"workspace":scope.workspace,"release":q.release(),"items":items,"coverage":coverage,"next_cursor":null}),
-        )
+            next,
+        ))
     }
 }
 

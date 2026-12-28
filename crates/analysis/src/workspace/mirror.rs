@@ -29,7 +29,7 @@ struct Grant{
 }
 
 pub struct GitMirror{
-    git:PathBuf,
+    git:Option<PathBuf>,
     registry:Registry,
     grants:BTreeMap<String,Grant>,
 }
@@ -225,7 +225,13 @@ fn enumerate(id:&str,root:&Path,cancel:&AtomicBool)->Result<Tips>{
 impl GitMirror{
     /// Supply an installed Git executable from trusted host configuration.
     pub fn new(git:&Path)->Result<Self>{
-        Ok(Self{git:executable(git)?,registry:Registry::default(),grants:BTreeMap::new()})
+        Ok(Self{git:Some(executable(git)?),registry:Registry::default(),grants:BTreeMap::new()})
+    }
+
+    /// Read explicitly granted checkouts using the in-process Git reader.
+    /// No remote transport or executable discovery is available.
+    pub fn local_only() -> Self {
+        Self { git: None, registry: Registry::default(), grants: BTreeMap::new() }
     }
 
     pub fn grant_local(&mut self,id:&str,root:&Path)->Result<()>{
@@ -239,6 +245,7 @@ impl GitMirror{
     /// Local bare transport for hosts that provide an already authorized
     /// filesystem remote. This may never point at a working checkout.
     pub fn grant_file(&mut self,id:&str,remote:&Path,cache:&Path)->Result<()>{
+        if self.git.is_none() { return Err(Failure::Unauthorized); }
         let path=remote.canonicalize().map_err(|_|Failure::Offline)?;
         local_bare(&path)?;
         self.install(id,Source::Bare(path),cache)
@@ -247,6 +254,7 @@ impl GitMirror{
     /// Accept credential-free HTTPS URLs only. The host binds an optional
     /// credential broker executable for this origin. No inline shell command.
     pub fn grant_https(&mut self,id:&str,url:&str,cache:&Path,askpass:Option<&Path>)->Result<()>{
+        if self.git.is_none() { return Err(Failure::Unauthorized); }
         let (host,path)=url.strip_prefix("https://").and_then(|s|s.split_once('/')).ok_or(Failure::Invalid)?;
         if host.split('.').any(|s|s.is_empty()||s.starts_with('-')||s.ends_with('-')||
             !s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'))
@@ -263,6 +271,7 @@ impl GitMirror{
     }
 
     fn install(&mut self,id:&str,source:Source,cache:&Path)->Result<()>{
+        let git = self.git.as_deref().ok_or(Failure::Unauthorized)?;
         validate(id,Selection::Branch("main".into()))?;
         if self.grants.contains_key(id){return Err(Failure::Unauthorized)}
         let root=destination(cache)?;
@@ -279,7 +288,7 @@ impl GitMirror{
                 dir
             };
             dir.create(&root).map_err(|_|Failure::Unauthorized)?;
-            let mut init=command(&self.git,&root);
+            let mut init=command(git,&root);
             init.args(["init","--quiet","--bare","--template=","--initial-branch=main"]);
             run(&mut init,&AtomicBool::new(false))?;
             fs::write(root.join("config"),CONFIG).map_err(|_|Failure::Invalid)?;
@@ -309,6 +318,12 @@ impl GitMirror{
     /// For immutable file capture after a successful scheduler observation.
     pub fn registry(&self)->&Registry{&self.registry}
 
+    /// Fetch caches are written by this worker. Watching them would cause
+    /// each remote refresh to schedule another refresh.
+    pub fn local_source(&self,id:&str)->bool{
+        self.grants.get(id).is_some_and(|g|matches!(&g.source,Source::Local))
+    }
+
     fn commit(&self,id:&str,oid:&str)->Result<Revision>{
         self.registry.resolve(&Mount{repository:id.into(),selection:Selection::Commit(oid.into())}).map_err(map)
     }
@@ -320,7 +335,9 @@ impl Mirror for GitMirror{
         grant.tips=None;
         check(cancelled)?;
         self.registry.authorized_root(repository).map_err(map)?;
-        fetch(&self.git,repository,grant,cancelled)?;
+        if !matches!(&grant.source, Source::Local) {
+            fetch(self.git.as_deref().ok_or(Failure::Unauthorized)?, repository, grant, cancelled)?;
+        }
         let tips=enumerate(repository,&grant.root,cancelled)?;
         check(cancelled)?;
         grant.tips=Some(tips);

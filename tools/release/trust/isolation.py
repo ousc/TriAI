@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_identity import check, load
-from verify_artifacts import check_commit, digest
+from verify_artifacts import check_commit, digest, snapshot
 
 STEPS = ("verify-candidate", "verify-artifacts", "seal", "verify-output")
 BLOCKED = (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError)
@@ -27,6 +27,16 @@ def fields(obj, names):
 
 def text(value):
     require(isinstance(value, str) and value and value == value.strip())
+
+
+def separate_environments(*names):
+    # GitHub environment names are case insensitive. The two rehearsal jobs
+    # run repository code, so neither may double as a release environment.
+    seen = {"rehearsal-sign", "rehearsal-final"}
+    for name in names:
+        text(name)
+        require(name.casefold() not in seen)
+        seen.add(name.casefold())
 
 
 def regular(path):
@@ -46,8 +56,12 @@ def external(root, path):
 
 def bound(path, expected):
     regular(path)
+    before = snapshot(path)
+    require(before[2] <= 65536)
     require(digest(path) == expected)
-    return load(path)
+    value = load(path)
+    equal(snapshot(path), before)
+    return value
 
 
 def fresh(issued, expires, now):
@@ -62,6 +76,9 @@ def equal(actual, expected):
 def audit(root, policy, now):
     """Policy comes from the protected control plane, outside the run tree."""
     directory(root)
+    records = (policy, root / "internal/builds.json", root / "internal/inventory.json",
+               root / "sign-job.json", root / "sign-steps.json")
+    before = [snapshot(path) for path in records]
     expected = external(root, policy)
     fields(expected, "commit version tag_oid run_id attempt approval_id reviewer "
            "sign_environment publish_environment steps_sha256 internal_sha256 "
@@ -69,12 +86,13 @@ def audit(root, policy, now):
     fresh(expected["issued_at"], expected["expires_at"], now)
     for key in ("reviewer", "approval_id", "sign_environment", "publish_environment"):
         text(expected[key])
-    require(expected["sign_environment"] != expected["publish_environment"])
+    separate_environments(expected["sign_environment"], expected["publish_environment"])
     check_commit(expected["tag_oid"])
     require(len(expected["tag_oid"]) == len(expected["commit"]))
     check(root, "internal", expected["commit"], expected["version"],
           expected["run_id"], expected["attempt"])
     builds = bound(root / "internal" / "builds.json", expected["internal_sha256"])
+    require(all(item["artifact_id"] < 2**53 for item in builds))
     job = bound(root / "sign-job.json", expected["job_sha256"])
     fields(job, "event ref protected created tag_oid commit main_ancestor unpublished "
            "run_id attempt environment approved approval_id reviewer credentials_available "
@@ -109,7 +127,15 @@ def audit(root, policy, now):
         # Only immutable approved action references, never a local path or shell.
         require(isinstance(step["action"], str) and re.fullmatch(
             r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+@[0-9a-f]{40}", step["action"]))
-        check_commit(step["action"].split("@")[1])
+        action, revision = step["action"].split("@")
+        check_commit(revision)
+        # Reject direct build steps even when the receipt labels them as
+        # verification and claims checkout/cache/install were disabled.
+        owner, repo = action.casefold().split("/")
+        if owner == "actions":
+            require(repo not in {"checkout", "cache", "github-script"}
+                    and not repo.startswith("setup-"))
+    equal([snapshot(path) for path in records], before)
     return expected
 
 

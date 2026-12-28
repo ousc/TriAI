@@ -1,6 +1,8 @@
 import { createService, ServiceError, type Frame } from './contracts'
 import { protocol } from './generated'
+import { decodeTrace } from './traceTimeline'
 import { repositoryManagement, type Management } from './repositoryManagement'
+import { windowAccess } from '../pages/settings/access'
 
 // One capability per authenticated native window. The host owns the socket,
 // authentication and grant. There is no command-name or file-path input.
@@ -10,6 +12,9 @@ export type NativeBridge = {
   readonly workspace:string
   readonly generation:string
   readonly desktopStore?:true
+  /** Resolves only after a pinned MCP handshake. The boolean describes the packaged Skill. */
+  checkMcp?(release:string):Promise<boolean>
+  revoke?():Promise<void>
   send(frame:Frame):Promise<unknown>
   cancel(requestId:string):Promise<void>
   subscribe(listener:(event:NativeEvent)=>void):()=>void
@@ -64,6 +69,7 @@ export function nativeSession(bridge:NativeBridge) {
         grant.abort()
         connection.abort()
       }
+      if (frame.op==='trace') return {...decodeTrace(frame.args,reply),id:frame.id}
       return {...reply,id:frame.id}
     } finally {
       signal?.removeEventListener('abort',cancel)
@@ -87,6 +93,7 @@ export function nativeSession(bridge:NativeBridge) {
       ()=>bridge.workspace===workspace&&bridge.generation===generation)
   } catch { /* Invalid optional capabilities cannot disable ordinary reads. */ }
   return {workspace,generation,management,service,status,epoch:()=>epoch,grant:grant.signal,
+    settings:windowAccess(bridge,workspace,generation,grant.signal,status),
     subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}},
     close(){
       if (closed) return

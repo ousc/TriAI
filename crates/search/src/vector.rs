@@ -30,8 +30,24 @@ fn validate(values:&[f32],dim:usize)->Result<()>{
     Ok(())
 }
 
-fn uri(path:&Path)->Result<&str>{
-    path.to_str().ok_or_else(||"non-UTF8 LanceDB path".into())
+fn uri(path:&Path)->Result<String>{
+    let value=path.to_str().ok_or("non-UTF8 LanceDB path")?;
+    #[cfg(windows)]
+    {
+        use std::path::{Component,Prefix};
+        // A bare drive letter parses as a URI scheme and the verbatim prefix
+        // contains a query delimiter. Only encode an absolute local disk path.
+        let path=Path::new(value.strip_prefix(r"\\?\").unwrap_or(value));
+        if !path.is_absolute() || !matches!(path.components().next(),
+            Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_))){
+            return Err("non-local LanceDB path".into())
+        }
+        let url=url::Url::from_file_path(path).map_err(|_|"invalid LanceDB path")?;
+        if url.host_str().is_some(){return Err("remote LanceDB host".into())}
+        Ok(url.to_string())
+    }
+    #[cfg(not(windows))]
+    {Ok(value.to_owned())}
 }
 
 fn strings<'a>(batch:&'a RecordBatch,name:&str)->Result<&'a StringArray>{
@@ -86,7 +102,7 @@ impl<'a> Vector<'a>{
         ])?;
         check()?;
         {
-            let db=lancedb::connect(uri(stage.path())?).execute().await?;
+            let db=lancedb::connect(&uri(stage.path())?).execute().await?;
             check()?;
             let records=RecordBatchIterator::new(vec![Ok(batch)],schema);
             let table=db.create_table(TABLE,records).execute().await?;
@@ -108,7 +124,7 @@ impl<'a> Vector<'a>{
         Self::checked(lease,corpus,cfg).await
     }
     async fn checked(lease:Lease,corpus:&'a Corpus,cfg:&VectorConfig)->Result<Self>{
-        let db=lancedb::connect(uri(lease.path())?).execute().await?;
+        let db=lancedb::connect(&uri(lease.path())?).execute().await?;
         let table=db.open_table(TABLE).execute().await?;
         let entities:BTreeMap<_,_>=corpus.chunks().iter().map(|c|(c.id.as_str(),&c.span.entity)).collect();
         if entities.len()!=corpus.chunks().len(){return Err("duplicate corpus chunk identity".into());}
@@ -174,6 +190,7 @@ pub struct LocalEncoder<'a>{
     key:&'a str,
     timeout:std::time::Duration,
     config:VectorConfig,
+    worker:Option<&'a dyn crate::embedding::InstalledWorker>,
 }
 
 impl<'a> LocalEncoder<'a>{
@@ -185,13 +202,20 @@ impl<'a> LocalEncoder<'a>{
             || timeout.is_zero(){
             return Err("model identity differs from vector generation".into());
         }
-        Ok(Self{root,manifest,key,timeout,config:cfg.clone()})
+        Ok(Self{root,manifest,key,timeout,config:cfg.clone(),worker:None})
+    }
+    /// Supply the native launcher's pre-authorized worker for this exact
+    /// installation. Failure never falls through to another transport.
+    pub fn with_worker(mut self,worker:&'a dyn crate::embedding::InstalledWorker)->Result<Self>{
+        if !worker.authorized(self.root,self.key){return Err("model permission denied".into())}
+        self.worker=Some(worker);
+        Ok(self)
     }
     pub fn encode(&self,text:&str)->Result<Vec<f32>>{
         self.encode_guarded(text, || true)
     }
     pub fn encode_guarded(&self,text:&str,authorized:impl Fn()->bool)->Result<Vec<f32>>{
-        Ok(crate::embedding::embed_guarded(self.root,self.manifest,self.key,text,self.timeout,authorized)?)
+        Ok(crate::embedding::encode(self.root,self.manifest,self.key,text,self.timeout,&authorized,self.worker)?)
     }
     pub async fn build<'c>(&self,catalog:&Catalog,corpus:&'c Corpus)->Result<Vector<'c>>{
         self.build_guarded(catalog, corpus, || true).await

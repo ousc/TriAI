@@ -2,6 +2,9 @@
 use super::{Binding, Endpoint, Error, Nat, Report};
 use serde::Deserialize;
 
+pub mod openapi;
+pub use openapi::verify_projection;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Operation {
@@ -28,10 +31,12 @@ struct Rpc {
 /// Preserve both descriptions. R32 decides whether the independently sourced
 /// endpoint matches the declared operation, including service and version.
 pub fn project(report: &Report) -> Result<Binding, Error> {
-    let rpc: Rpc = report.declaration()?;
-    Ok(rpc
-        .binding
-        .bind(report, rpc.descriptor.fields(), rpc.endpoint_spec.fields()))
+    // Numeric declarations remain readable for earlier offline inventories.
+    // The publication boundary additionally requires verify_projection.
+    if let Ok(rpc) = report.declaration::<Rpc>() {
+        return Ok(rpc.binding.bind(report, rpc.descriptor.fields(), rpc.endpoint_spec.fields()));
+    }
+    openapi::project(report)
 }
 
 #[cfg(test)]

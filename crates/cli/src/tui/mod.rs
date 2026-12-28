@@ -110,11 +110,15 @@ impl Menu {
     }
 
     fn accept(&mut self, state: &State) -> bool {
-        let State::Reading { workspace, management: true, .. } = state else {
+        let Some(workspace) = state.managed_workspace() else {
             let visible = !matches!(self.page, Page::Home);
             *self = Self::default();
             return visible;
         };
+        if matches!(state, State::Monitoring { .. }) && matches!(self.page, Page::Repository(_)) {
+            *self = Self::default();
+            return true;
+        }
         let Some(rx) = self.reply.take() else { return false };
         let result = rx.try_recv().unwrap_or(Err(Error::Cancelled)).and_then(|response| {
             match response {
@@ -146,13 +150,16 @@ impl Menu {
         true
     }
 
-    fn lines(&self, release: &str, width: usize, height: usize) -> Vec<String> {
+    fn lines(&self, release: Option<&str>, width: usize, height: usize) -> Vec<String> {
         let title = match self.page {
             Page::Repository(_) => "仓库",
             Page::Tasks(_) => "任务",
             _ => "管理",
         };
-        let mut rows = vec![format!("{title} · 当前发布 {release}")];
+        let mut rows = vec![match release {
+            Some(id) => format!("{title} · 当前发布 {id}"),
+            None => format!("{title} · 尚未发布 · NO_RELEASE"),
+        }];
         let room = height.saturating_sub(2);
         match &self.page {
             Page::Home => return Vec::new(),
@@ -172,6 +179,7 @@ impl Menu {
         }
         rows.truncate(height.saturating_sub(1));
         rows.push(match self.page {
+            _ if release.is_none() => "0 工作区  m 任务  Ctrl+R 重连  q 退出",
             Page::Repository(_) => "Ctrl+G 工作区  Ctrl+R 重连",
             Page::Tasks(_) => "0 工作区  b 仓库  Ctrl+R 重连  q 退出",
             _ => "0 工作区  b 仓库  m 任务  Ctrl+R 重连  q 退出",
@@ -252,21 +260,25 @@ struct View {
 impl View {
     fn lines(&self, options: &[Option<String>], state: &State, uid: u32, size: (usize,usize)) -> Vec<String> {
         let (width, height) = size;
-        if let State::Reading { release, management: true, .. } = state {
-            if !matches!(self.menu.page, Page::Home) {
-                return self.menu.lines(release, width, height);
+        if !matches!(self.menu.page, Page::Home) {
+            match state {
+                State::Reading { release, management: true, .. } =>
+                    return self.menu.lines(Some(release), width, height),
+                State::Monitoring { .. } => return self.menu.lines(None, width, height),
+                _ => {}
             }
         }
         let mut rows = vec![format!("triAI  ·  UID {uid}")];
         let label = |index: usize| options[index].as_deref().unwrap_or("自动选择");
         let workspace: &str = match state {
-            State::Reading { workspace, .. } => workspace,
+            State::Reading { workspace, .. } | State::Monitoring { workspace } => workspace,
             _ => label(self.active),
         };
         let status = match state {
             State::Connecting => "正在连接".to_owned(),
             State::Reading { management: true, .. } => "已连接 · 管理".to_owned(),
             State::Reading { .. } => "已连接 · 只读".to_owned(),
+            State::Monitoring { .. } => "尚未发布 · NO_RELEASE · 任务管理".to_owned(),
             State::Unpublished => "尚未发布 · NO_RELEASE".to_owned(),
             State::Failed(code) => match code.as_str() {
                 "FORBIDDEN" | "UNAUTHORIZED" => format!("{code} · 未授权"),
@@ -285,10 +297,17 @@ impl View {
                 "q       退出".into(),
                 "权限由本机服务核验。".into(),
                 "管理权限需单独授权。".into(),
-                "b 仓库   m 任务   0 工作区".into(),
+                if matches!(state, State::Monitoring { .. }) {
+                    "m 任务   0 工作区".into()
+                } else {
+                    "b 仓库   m 任务   0 工作区".into()
+                },
                 "Ctrl+G 返回工作区   Ctrl+R 重连".into(),
             ]);
         } else {
+            if matches!(state, State::Monitoring { .. }) {
+                rows.push("m 任务".into());
+            }
             if let State::Reading { release,targets,snapshots,changes,.. } = state {
                 rows.push(format!("发布    {release}"));
                 rows.push(format!("目标 {targets}   快照 {snapshots}   变更 {changes}"));
@@ -337,7 +356,10 @@ impl View {
             _ => byte,
         };
         self.escape = 0;
-        if matches!(session.state, State::Reading { management: true, .. }) && self.menu.key(action) {
+        if session.state.managed_workspace().is_some()
+            && !(matches!(session.state, State::Monitoring { .. }) && action == b'b')
+            && self.menu.key(action)
+        {
             self.help = false;
             return true;
         }

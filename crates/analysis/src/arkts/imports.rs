@@ -13,6 +13,9 @@ use sha2::{Digest, Sha256};
 use tree_sitter::Node;
 use triai_core::{package::{Nat, identity_key}, workspace::Snapshot};
 
+mod receipt;
+pub(crate) use receipt::check_receipt;
+
 pub fn project(
     workspace: &Snapshot,
     archive: &Archive,
@@ -235,16 +238,7 @@ pub(crate) fn verify(
 ) -> Result<Verified, delivery::Error> {
     let bad = delivery::Error::Stale;
     let mut verified = Verified::default();
-    let entries: Vec<(String, String, String)> = manifest.options.get("arkts.entries")
-        .and_then(|s| serde_json::from_str(s).ok()).ok_or(delivery::Error::MissingInputs)?;
-    let mut paths = BTreeMap::new();
-    for (slot, module, path) in entries {
-        if workspace.snapshot().dependency(&slot).is_none() || module.trim().is_empty()
-            || !path.ends_with(".ets") || path.contains(['\\', '\0', ':'])
-            || path.split('/').any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git"))
-            || paths.insert((slot, module), path.into_bytes()).is_some()
-        { return Err(bad); }
-    }
+    let paths = receipt::registered(workspace,manifest)?;
     let mut parser = super::syntax::load(language).map_err(|_| delivery::Error::Stale)?;
     let tree = read_tree(&mut parser, workspace, file).ok_or(delivery::Error::Stale)?;
     let root = surface(&tree, file).ok_or(delivery::Error::Stale)?;
@@ -329,6 +323,11 @@ pub(crate) fn verify(
                 verified.calls.insert(trace.reference.clone(), NamedCall {
                     site, reference, declaration, span: span.clone(),
                 });
+            } else {
+                // A changed re-export may still spell the same name. Do not
+                // retain scope edges backed by the previous declaration ID.
+                hidden_aliases.insert(position);
+                crate::projection::gap(report, &trace.span, "unbound import occurrence or declaration");
             }
         }
         if verified.origins.insert(trace.reference.clone(), route).is_some() { return Err(bad); }

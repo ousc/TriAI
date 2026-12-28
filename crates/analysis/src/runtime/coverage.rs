@@ -121,6 +121,9 @@ impl Capture {
                 && declared.dropped == 0.into()
                 && unique(&declared.instances)? == instances
                 && unique(&declared.captured)? == captured
+                && instances.iter().all(|inst| {
+                    events.consistent_window(inst, &w.run, &w.key, source, &captured)
+                })
             {
                 self.certificate = Some((
                     "fullCapture".into(),

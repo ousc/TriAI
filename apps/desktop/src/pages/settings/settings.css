@@ -4,3 +4,17 @@
 :root[data-reduce-motion] *,:root[data-reduce-motion] *::before,:root[data-reduce-motion] *::after {
   animation:none !important; transition:none !important; scroll-behavior:auto !important;
 }
+.settings .aux-card h2 {
+  display:flex; align-items:center; gap:var(--space-sm); margin-top:0;
+}
+.settings h2 svg { color:var(--gold); flex-shrink:0 }
+.settings .aux-card dl {
+  display:grid; grid-template-columns:max-content minmax(0,1fr); gap:var(--space-md) var(--space-lg);
+  align-items:baseline; margin-block:var(--space-lg);
+}
+.settings dd { margin:0; unicode-bidi:plaintext; overflow-wrap:anywhere }
+.settings .settings-connected { color:var(--positive) }
+.settings .settings-confirm { border-top:1px solid var(--line); padding-top:var(--space-md) }
+.settings .settings-confirm p { flex:1 1 100%; color:var(--danger) }
+.settings .settings-confirm button:last-child { color:var(--danger) }
+.settings kbd { font:var(--text-small) var(--mono); color:var(--gold) }

@@ -133,6 +133,7 @@ pub mod events;
 pub mod fields;
 pub mod ipc;
 pub mod regions;
+pub mod release;
 pub mod routes;
 pub mod rpc;
 

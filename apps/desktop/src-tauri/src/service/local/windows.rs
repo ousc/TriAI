@@ -1,4 +1,4 @@
-//! An existing private service only. A worker exclusively owns the synchronous
+//! A private service. A worker exclusively owns the synchronous
 //! pipe for one exchange. Cancellation retires the pipe, never a Tauri thread.
 use super::*;
 use std::{
@@ -91,13 +91,9 @@ impl Write for Pipe<'_> {
     }
 }
 
-fn natural(v: &Value) -> bool {
-    v.as_str().is_some_and(|n| n == "0" || (!n.is_empty() && !n.starts_with('0')
-        && n.bytes().all(|b| b.is_ascii_digit())))
-}
-
 impl Channel {
-    fn attach(root: &std::path::Path, workspace: &str, stop: &AtomicBool) -> Reply<Self> {
+    fn attach(root: &std::path::Path, workspace: &str, stop: &AtomicBool,
+              #[cfg(installed_bootstrap)] owner: Option<activation::Owner>) -> Reply<Self> {
         live(stop)?;
         // Instance checks the fixed local drive, all directory components,
         // directory and pipe ownership, and the server process SID.
@@ -105,6 +101,18 @@ impl Channel {
             std::io::ErrorKind::PermissionDenied => DENIED,
             _ => OFFLINE,
         })?.into_stream();
+        #[cfg(installed_bootstrap)]
+        if let Some(owner) = owner {
+            use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+            let mut pid = 0;
+            // SAFETY: the authenticated pipe is open and pid is a writable DWORD.
+            let ok = unsafe { GetNamedPipeServerProcessId(socket.as_raw_handle(), &mut pid) };
+            // Check after connect and before sending any data, including
+            // during reattachment after cancellation or transport failure.
+            if ok == 0 || pid == 0 || activation::live_pid(&owner)? != pid {
+                return Err(DENIED);
+            }
+        }
         let mut pipe = Pipe { file: &mut socket, stop };
         write_frame(&mut pipe, &Hello { protocol: VERSION, max_frame: MAX_FRAME }, 256)
             .map_err(|_| OFFLINE)?;
@@ -113,15 +121,14 @@ impl Channel {
         let limit = hello.negotiate(true).map_err(|_| "BAD_PROTOCOL")?.max_frame;
         let mut channel = Self { socket, limit };
         let request = Request {
-            id: "18446744073709551615".into(), op: "context".into(), args: json!({"workspace":workspace}),
+            id: "18446744073709551614".into(), op: "context".into(), args: json!({"workspace":workspace}),
         };
         let response = channel.exchange(&request, stop)?;
         let result = &response["result"];
         if result["workspace"] != workspace || result["rule_version"] != "triai/1"
             || result["release"].as_str().is_none_or(|r| r.len() > 255
                 || r.trim().is_empty() || r.chars().any(char::is_control))
-            || !["targets", "snapshots", "changes"].iter().all(|key|
-                result[*key].as_array().is_some_and(|items| items.iter().all(natural)))
+            || !context_ids(result)
         {
             return Err(DENIED);
         }
@@ -139,6 +146,10 @@ impl Channel {
 impl Bridge {
     pub(crate) fn configured(root: Option<PathBuf>, workspace: Option<String>) -> Self {
         let closed = || Self { session: OnceLock::new(), route: Mutex::new(Route::Closed) };
+        #[cfg(installed_bootstrap)]
+        if root.is_none() && workspace.is_none() {
+            return Self { session: OnceLock::new(), route: Mutex::new(Route::Empty) };
+        }
         let (Some(root), Some(workspace)) = (root, workspace) else { return closed() };
         if !Self::valid(&root, &workspace) || workspace.len() > 255 || workspace.trim() != workspace {
             return closed();
@@ -147,7 +158,7 @@ impl Bridge {
         let session = Session::new(root.clone(), workspace.clone());
         let Ok(channel) = bounded(
             || if Instant::now() < deadline { Ok(()) } else { Err("TIMEOUT") },
-            move |stop| Channel::attach(&root, &workspace, stop),
+            move |stop| Channel::attach(&root, &workspace, stop, #[cfg(installed_bootstrap)] None),
         ) else { return closed() };
         // No generation or workspace grant escapes before context succeeds.
         Self::ready(Arc::new(Session { channel: Mutex::new(Some(channel)), ..session }))
@@ -206,10 +217,12 @@ impl Session {
         }
         let root = self.root.clone();
         let workspace = self.workspace.clone();
+        #[cfg(installed_bootstrap)]
+        let owner = self.owned.clone();
         let exchange = bounded(active, move |stop| {
             let mut channel = match current {
                 Some(channel) => channel,
-                None => Channel::attach(&root, &workspace, stop)?,
+                None => Channel::attach(&root, &workspace, stop, #[cfg(installed_bootstrap)] owner)?,
             };
             let value = channel.exchange(&req, stop)?;
             Ok((channel, value))

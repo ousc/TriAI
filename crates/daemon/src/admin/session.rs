@@ -11,8 +11,35 @@ use crate::{
 };
 use serde_json::json;
 use sha2::{Digest,Sha256};
-use std::{collections::{BTreeMap,VecDeque},fs::File,io::Read,path::PathBuf};
+use std::{collections::{BTreeMap,VecDeque},fs::File,path::PathBuf};
 use triai_core::plan::Plan;
+
+#[cfg(unix)]
+fn picker_nonce() -> Result<[u8; 32], Error> {
+    use std::io::Read;
+    let mut bytes = [0u8; 32];
+    File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|_| Error::Internal)?;
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn picker_nonce() -> Result<[u8; 32], Error> {
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(provider: *mut std::ffi::c_void, bytes: *mut u8, len: u32, flags: u32) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
+    let mut bytes = [0u8; 32];
+    // SAFETY: The system RNG uses a null provider and writes only to this
+    // fixed buffer for the duration of the synchronous call.
+    let status = unsafe {
+        BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+    };
+    if status != 0 { return Err(Error::Internal); }
+    Ok(bytes)
+}
 
 pub struct Grants<'a>{
     pub repositories:&'a BTreeMap<String,PathBuf>,
@@ -31,9 +58,8 @@ impl<T:Clone+Eq> Handles<T> for Picker<T>{
         if let Some((token,_))=self.entries.iter().find(|(_,entry)|entry==&value){
             return Ok(token.clone())
         }
-        let mut nonce=[0u8;32];
-        File::open("/dev/urandom").and_then(|mut file|file.read_exact(&mut nonce)).map_err(|_|Error::Internal)?;
-        let token=format!("{:x}",Sha256::digest(nonce));
+        let token=format!("{:x}",Sha256::digest(picker_nonce()?));
+        if self.entries.iter().any(|(prior,_)| prior == &token) { return Err(Error::Internal); }
         // Bound staged values per connection. Older tickets fail closed.
         if self.entries.len()==64{self.entries.pop_front();}
         self.entries.push_back((token.clone(),value));
@@ -43,6 +69,8 @@ impl<T:Clone+Eq> Handles<T> for Picker<T>{
 
 pub struct Session{
     admin:Admin,
+    #[cfg(windows)]
+    _directories: Vec<File>,
     access:Access,
     page:Caller,
     picker_grant:Checked,
@@ -61,7 +89,11 @@ impl Session{
         // Only manager connections may receive a picker capability.
         let gate=Request{id:"picker".into(),op:op.into(),args:json!({"workspace":admin.workspace})};
         let picker_grant=access.admit(gate,|_,_|false,plan)?;
+        #[cfg(windows)]
+        let _directories = crate::windows_policy::pin_parent(&admin.dir)?;
         Ok(Self{admin,access,page,picker_grant,
+            #[cfg(windows)]
+            _directories,
             configurations:Picker{entries:VecDeque::new()},settings:Picker{entries:VecDeque::new()}})
     }
 
@@ -135,5 +167,5 @@ impl Session{
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test,unix))]
 mod tests;

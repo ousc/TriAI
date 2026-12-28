@@ -5,6 +5,13 @@ use std::path::Path;
 
 type Reply<T> = Result<T, &'static str>;
 
+#[cfg(installed_bootstrap)]
+pub(super) fn query_choice(
+    store: &Path, active: &dyn Fn() -> bool, prompt: impl FnOnce() -> Option<String>,
+) -> Reply<()> {
+    storage::query_choice(store, active, prompt)
+}
+
 pub(super) fn load(dir: &Path) -> Reply<Option<Value>> {
     storage::load(dir)
 }
@@ -253,15 +260,47 @@ mod storage {
         let dir = &locked.0;
         if read(dir)?.is_some() { return Err("STALE"); }
         check()?;
+        write_new(dir, NAME, &bytes, || Ok(()))
+    }
+
+    #[cfg(installed_bootstrap)]
+    pub(super) fn query_choice(
+        path: &Path, active: &dyn Fn() -> bool, prompt: impl FnOnce() -> Option<String>,
+    ) -> Reply<()> {
+        const KEY: &str = "query-mode";
+        let locked = directory(path, false)?.ok_or(IO)?;
+        let dir = &locked.0;
+        match statat(dir, KEY, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => return Ok(()),
+            Err(Errno::NOENT) => {}
+            Err(_) => return Err(IO),
+        }
+        let identity = dir.metadata().map_err(|_| IO)?;
+        let check = || {
+            if !active() { return Err("STALE"); }
+            let current = std::fs::symlink_metadata(path).map_err(|_| IO)?;
+            if !current.is_dir() || current.dev() != identity.dev() || current.ino() != identity.ino()
+                || current.uid() != geteuid().as_raw() || current.mode() & 0o7777 != 0o700
+            { return Err("STALE"); }
+            Ok(())
+        };
+        check()?;
+        let Some(bytes) = prompt() else { return Ok(()) };
+        check()?;
+        write_new(dir, KEY, bytes.as_bytes(), check)
+    }
+
+    fn write_new(dir: &File, name: &str, bytes: &[u8], check: impl FnOnce() -> Reply<()>) -> Reply<()> {
         let temp = format!(".profile-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed));
         let flags = base() | OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY;
         let mut file = File::from(openat(dir, temp.as_str(), flags, Mode::from_raw_mode(0o600)).map_err(|_| IO)?);
         let result = (|| {
             if !private(&file.metadata().map_err(|_| IO)?) { return Err(IO); }
-            file.write_all(&bytes).map_err(|_| IO)?;
+            file.write_all(bytes).map_err(|_| IO)?;
             file.sync_all().map_err(|_| IO)?;
-            if !same(dir, &temp, &file) { return Err(IO); }
-            renameat_with(dir, temp.as_str(), dir, NAME, RenameFlags::NOREPLACE)
+            check()?;
+            if !private(&file.metadata().map_err(|_| IO)?) || !same(dir, &temp, &file) { return Err(IO); }
+            renameat_with(dir, temp.as_str(), dir, name, RenameFlags::NOREPLACE)
                 .map_err(|e| if e == Errno::EXIST { "STALE" } else { IO })
         })();
         if result.is_err() && same(dir, &temp, &file) {

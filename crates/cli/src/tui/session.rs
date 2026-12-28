@@ -82,8 +82,21 @@ pub(super) enum State {
         snapshots: usize,
         changes: usize,
     },
+    // No readable publication. The independent host channel is bound to a
+    // repository and may monitor its initial build, not supply read data.
+    Monitoring { workspace: String },
     Unpublished,
     Failed(String),
+}
+
+impl State {
+    pub(super) fn managed_workspace(&self) -> Option<&str> {
+        match self {
+            Self::Reading { workspace, management: true, .. }
+            | Self::Monitoring { workspace } => Some(workspace),
+            _ => None,
+        }
+    }
 }
 
 struct Refresh {
@@ -159,21 +172,33 @@ fn context(connection: &mut local::Connection, workspace: Option<&str>) -> Resul
     })
 }
 
-// Only probe an already authorized, resolved workspace. A missing or revoked
-// host channel must not take away independently authorized read access.
+// NO_RELEASE carries no workspace identity. In that case only an explicit
+// selection confirmed independently by the host can enable task monitoring.
 fn permissions(
     mut state: State,
     requested: Option<&str>,
     check: impl FnOnce(&str) -> Result<(), Error>,
 ) -> Result<State, ClientError> {
-    if let State::Reading { workspace, management, .. } = &mut state {
-        if requested.is_some_and(|id| id != workspace.as_str())
-            || workspace.is_empty() || workspace.len() > 256 || workspace.trim() != workspace.as_str()
-            || workspace.chars().any(super::unsafe_char)
-        {
-            return Err(ClientError::Protocol(Error::BadFrame));
-        }
-        *management = check(workspace).is_ok();
+    let workspace = match &state {
+        State::Reading { workspace, .. } => workspace.as_str(),
+        State::Unpublished => match requested {
+            Some(id) => id,
+            None => return Ok(state),
+        },
+        _ => return Ok(state),
+    };
+    if requested.is_some_and(|id| id != workspace)
+        || workspace.is_empty() || workspace.len() > 256 || workspace.trim() != workspace
+        || workspace.chars().any(super::unsafe_char)
+    {
+        return Err(ClientError::Protocol(Error::BadFrame));
+    }
+    let granted = check(workspace).is_ok();
+    if matches!(state, State::Unpublished) && granted {
+        return Ok(State::Monitoring { workspace: workspace.to_owned() });
+    }
+    if let State::Reading { management, .. } = &mut state {
+        *management = granted;
     }
     Ok(state)
 }
@@ -214,21 +239,29 @@ impl Session {
                 };
                 let result = connection.and_then(|(mut socket, peer)| {
                     let state = context(&mut socket, req.workspace.as_deref())?;
+                    let unpublished = matches!(state, State::Unpublished);
                     let state = permissions(state, req.workspace.as_deref(), |workspace| {
                         let client = manager.as_mut().ok_or(Error::Forbidden)?;
                         let pid = peer.ok_or(Error::Forbidden)?;
                         client.check(workspace, pid)?;
+                        if unpublished && client.binding().is_none() {
+                            return Err(Error::Forbidden);
+                        }
                         if let Some((work, reply)) = req.ticket {
                             if worker.lock().map_err(|_| Error::Cancelled)?.retired >= req.generation {
                                 return Err(Error::Cancelled);
                             }
-                            let delivery = work.execute(client, workspace, pid, &mut monitor);
+                            let delivery = if unpublished && !matches!(work, Work::Tasks(_)) {
+                                Err(Error::NoRelease)
+                            } else {
+                                work.execute(client, workspace, pid, &mut monitor)
+                            };
                             client.check(workspace, pid)?;
                             let _ = reply.send(delivery);
                         }
                         Ok(())
                     })?;
-                    if !matches!(state, State::Reading { management: true, .. }) { monitor.clear(); }
+                    if state.managed_workspace().is_none() { monitor.clear(); }
                     current = Some((req.generation, (socket, peer)));
                     Ok(state)
                 });

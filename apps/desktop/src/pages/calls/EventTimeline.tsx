@@ -7,6 +7,7 @@ import { composing } from '../../navigation/keyboard'
 import { useRowWindow } from '../useRowWindow'
 
 export type TimedEvent = {
+  instance?:string
   run:string; clock:string; process:string; thread:string; id:string; name:string
   start:string; end:string; honey:string; coverage?:Coverage
 }
@@ -43,7 +44,7 @@ function ClockGroup({events,selected,select}: {
     const lanes = new Map<string,TimedEvent[]>()
     for (const event of events) {
       if (BigInt(event.end) < lo || BigInt(event.start) > hi) continue
-      const key = JSON.stringify([event.process,event.thread])
+      const key = JSON.stringify([event.instance,event.process,event.thread])
       const lane = lanes.get(key) ?? []
       lane.push(event)
       lanes.set(key,lane)
@@ -81,8 +82,8 @@ function ClockGroup({events,selected,select}: {
         const left = Math.max(0,percent(BigInt(event.start)-lo,span))
         const right = Math.min(100,percent(BigInt(event.end)-lo,span))
         return <div key={event.id} data-read-row={position}>
-          {(!previous || event.process!==previous.process || event.thread!==previous.thread) &&
-            <small>进程 {event.process} · 线程 {event.thread}</small>}
+          {(!previous || event.instance!==previous.instance || event.process!==previous.process || event.thread!==previous.thread) &&
+            <small>{event.instance!==undefined&&<>实例 {event.instance} · </>}进程 {event.process} · 线程 {event.thread}</small>}
           <button className="time-event" data-read-index={position} aria-pressed={selected === event}
           onKeyDown={e => {
             if (composing(e.nativeEvent) || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
@@ -107,8 +108,9 @@ function TextRows({events,select,selected}:{events:readonly TimedEvent[];select:
         onKeyDown={e=>{
           if (composing(e.nativeEvent) || (e.key!=='ArrowUp' && e.key!=='ArrowDown')) return
           e.preventDefault()
-          list.focus(list.start+index+(e.key==='ArrowDown'?1:-1),'')
-        }}>批次 {event.run} · {event.clock} · 进程 {event.process} · 线程 {event.thread} ·
+          const next=list.start+index+(e.key==='ArrowDown'?1:-1)
+          if(events[next]){list.focus(next,'');select(events[next])}
+        }}>批次 {event.run} · {event.clock} · {event.instance!==undefined&&<>实例 {event.instance} · </>}进程 {event.process} · 线程 {event.thread} ·
         {event.name} · {event.id} · {event.start} 到 {event.end} ns</button>
     </li>)}</ol></div>
 }

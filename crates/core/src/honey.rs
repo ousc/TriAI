@@ -28,6 +28,7 @@ static RULES: LazyLock<String> = LazyLock::new(|| {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
+    AccessDenied,
     BadEncoding,
     BadSource,
     WrongRules,

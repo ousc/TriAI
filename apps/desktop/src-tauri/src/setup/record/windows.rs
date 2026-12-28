@@ -244,19 +244,38 @@ pub(super) fn create(path: &Path, profile: &Value, check: impl FnOnce() -> Reply
     decode(&bytes)?;
     let dir = directory(path, true, Purpose::Selection)?.ok_or(IO)?;
     if read(&dir)?.is_some() { return Err("STALE"); }
+    write_new(&dir, NAME, &bytes, check)
+}
+
+#[cfg(installed_bootstrap)]
+pub(super) fn query_choice(
+    path: &Path, active: &dyn Fn() -> bool, prompt: impl FnOnce() -> Option<String>,
+) -> Reply<()> {
+    const KEY: &str = "query-mode";
+    // Keep every parent pinned without denying the service's existing read guards.
+    let dir = directory(path, false, Purpose::Initial)?.ok_or(IO)?;
+    if open_file(&dir, KEY, false)?.is_some() { return Ok(()); }
+    let check = || if active() { Ok(()) } else { Err("STALE") };
+    check()?;
+    let Some(bytes) = prompt() else { return Ok(()) };
+    check()?;
+    write_new(&dir, KEY, bytes.as_bytes(), check)
+}
+
+fn write_new(dir: &Locked, name: &str, bytes: &[u8], check: impl FnOnce() -> Reply<()>) -> Reply<()> {
     let temp = format!(".profile-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed));
-    let mut file = open_file(&dir, &temp, true)?.ok_or(IO)?;
+    let mut file = open_file(dir, &temp, true)?.ok_or(IO)?;
     let result = (|| {
-        stamp(&file, &dir, &temp)?;
-        file.write_all(&bytes).map_err(|_| IO)?;
+        stamp(&file, dir, &temp)?;
+        file.write_all(bytes).map_err(|_| IO)?;
         file.sync_all().map_err(|_| IO)?;
-        if stamp(&file, &dir, &temp)?.0 != bytes.len() as u64 { return Err(IO); }
+        if stamp(&file, dir, &temp)?.0 != bytes.len() as u64 { return Err(IO); }
         check()?;
-        publish(&file, &dir.path.join(NAME))
+        publish(&file, &dir.path.join(name))
     })();
     if result.is_err() { let _ = remove(&file); }
     result?;
-    stamp(&file, &dir, NAME)?;
+    stamp(&file, dir, name)?;
     file.sync_all().map_err(|_| IO)
 }
 

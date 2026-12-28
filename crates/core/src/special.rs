@@ -7,7 +7,20 @@ use crate::{
     package::Nat,
     typed::TypeSolution,
 };
-use std::collections::BTreeSet;
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+};
+
+// An evaluator fixes the plan, facts and active domain for its lifetime.
+// R27 and both directions of R28 differ only in how they read the pairs.
+// Intern IDs once so dense closures do not retain a big integer per endpoint
+// or borrow the evaluator's owned tables.
+#[derive(Default)]
+pub(crate) struct FlowCache<'a> {
+    slots: OnceCell<BTreeMap<&'a Nat, usize>>,
+    targets: RefCell<BTreeMap<Nat, Balanced<usize>>>,
+}
 
 struct FlowEdges<'a> {
     local: BTreeSet<(&'a Nat, &'a Nat)>,
@@ -15,7 +28,7 @@ struct FlowEdges<'a> {
     leave: Vec<(&'a Nat, &'a Nat, &'a Nat)>,
 }
 
-impl Evaluator<'_> {
+impl<'base> Evaluator<'base> {
     pub(crate) fn specialized(&self, name: &str, args: &[Nat]) -> Result<bool, EvalError> {
         match (name, args) {
             ("typed", [target, var, ty]) => self.has_type(target, var, ty),
@@ -100,16 +113,18 @@ impl Evaluator<'_> {
         let positive = Nat::from(1);
         // A claim can be supported by many distinct envelopes. Probe once
         // per claim, letting supports bind visibility and scope to one event.
-        let candidates: BTreeSet<_> = self
-            .solver_rows("statement")?
-            .iter()
-            .filter(|r| r[2] == positive || (include_negative && r[2] == Nat::default()))
-            .map(|r| (&r[1], &r[2]))
-            .collect();
+        let mut candidates = BTreeSet::new();
+        for row in self.scan_rows("statement") {
+            self.tick()?;
+            if row[2] == positive || (include_negative && row[2] == Nat::default()) {
+                candidates.insert((&row[1], &row[2]));
+            }
+        }
         let mut seeds = Vec::new();
         let mut refutations = Vec::new();
         for (claim, sign) in candidates {
             if self.call("supports", &[s.clone(), claim.clone(), sign.clone()])? {
+                self.tick()?;
                 if *sign == positive {
                     seeds.push(claim);
                 } else {
@@ -118,19 +133,37 @@ impl Evaluator<'_> {
             }
         }
         let ground = |name| -> Result<Vec<_>, EvalError> {
-            Ok(self
-                .solver_rows(name)?
-                .iter()
-                .filter(|row| &row[0] == s)
-                .map(|row| (&row[1], &row[2]))
-                .collect())
+            let mut pairs = Vec::new();
+            for row in self.scan_rows(name) {
+                self.tick()?;
+                if &row[0] == s {
+                    pairs.push((&row[1], &row[2]));
+                }
+            }
+            Ok(pairs)
         };
-        Ok(Horn::new(
+        Horn::try_new(
             seeds,
             refutations,
             ground("ruleHead")?,
             ground("premise")?,
-        ))
+            || self.tick(),
+        )
+    }
+
+    fn flow_slots(&self) -> Result<&BTreeMap<&'base Nat, usize>, EvalError> {
+        if let Some(slots) = self.flows.slots.get() {
+            return Ok(slots);
+        }
+        // Reference fixtures may contain duplicate or unsorted IDs.
+        let mut slots = BTreeMap::new();
+        for id in self.ids {
+            self.tick()?;
+            let next = slots.len();
+            slots.entry(id).or_insert(next);
+        }
+        self.flows.slots.set(slots).map_err(|_| EvalError::InvalidBase)?;
+        self.flows.slots.get().ok_or(EvalError::InvalidBase)
     }
 
     fn has_flow(&self, t: &Nat, source: &Nat, dest: &Nat) -> Result<bool, EvalError> {
@@ -138,15 +171,32 @@ impl Evaluator<'_> {
         if source == dest {
             return Ok(true);
         }
-        let FlowEdges {
-            local,
-            enter,
-            leave,
-        } = self.flow_edges(t, dest)?;
-        Ok(
-            Balanced::try_solve(self.ids, local, enter, leave, || self.tick())?
-                .contains(&source, &dest),
-        )
+        let slots = self.flow_slots()?;
+        let (Some(x), Some(y)) = (slots.get(source), slots.get(dest)) else {
+            // The outer destination can also be probed by localFlow outside
+            // the quantified domain. Never mix such extra edges into a cache.
+            let FlowEdges { local, enter, leave } = self.flow_edges(t, dest)?;
+            return Ok(Balanced::try_solve(self.ids, local, enter, leave, || self.tick())?
+                .contains(&source, &dest));
+        };
+        if let Some(paths) = self.flows.targets.borrow().get(t) {
+            return Ok(paths.contains(x, y));
+        }
+        // No cache borrow during recursive rule evaluation. All edges here
+        // come from validated table columns or the active domain itself.
+        let FlowEdges { local, enter, leave } = self.flow_edges(t, dest)?;
+        let triple = |(site, a, b): (&Nat, &Nat, &Nat)| (slots[site], slots[a], slots[b]);
+        let paths = Balanced::try_solve(
+            0..slots.len(),
+            local.into_iter().map(|(a, b)| (slots[a], slots[b])),
+            enter.into_iter().map(triple),
+            leave.into_iter().map(triple),
+            || self.tick(),
+        )?;
+        let answer = paths.contains(x, y);
+        self.check_running()?;
+        self.flows.targets.borrow_mut().insert(t.clone(), paths);
+        Ok(answer)
     }
 
     fn flow_edges<'a>(&'a self, t: &Nat, dest: &'a Nat) -> Result<FlowEdges<'a>, EvalError> {

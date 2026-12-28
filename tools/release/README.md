@@ -51,3 +51,14 @@ python3 -B tools/release/verify_artifacts.py inventory.json installers \
 resources.json 是按资源列出的数组。每项包括相对 assets/ 的 path、kind（library、grammar、model、tool 或 runtime）、source、version、sha256、license（许可文件相对路径）、license_sha256 和布尔值 redistribute。许可审批须独立完成。仅放入可分发文件，未知许可模型不得进入 assets/。未附模型时暂存报告 INDEX_NOT_READY，离线导入后另验索引状态。
 
 安装文件清点时追加 `--builds BUILDS --stage internal --run-id RUN_ID --attempt ATTEMPT` 才能同时核对运行身份。随后按[干净系统验收](install/README.md)留存安装记录。
+
+### 安装包 GPG 清单
+
+CI 只构建安装包。下载同一受信运行的记录及五件制品，核对运行来源后用 internal_archives.py collect 归集到 ROOT/internal。签名在本机使用 GPG 和仓库本地配置 triai.gpgFingerprint。签名口令由 GPG 自行处理。
+
+```sh
+python3 -B tools/release/gpg_manifest.py sign ROOT COMMIT VERSION RUN_ID ATTEMPT
+python3 -B tools/release/gpg_manifest.py verify ROOT COMMIT VERSION RUN_ID ATTEMPT --fingerprint TRUSTED_PRIMARY_FINGERPRINT
+```
+
+签名和验签入口都校验 inventory.json、builds.json 和 installers 中的五个文件。输出为 internal/checksums 下的 SHA256SUMS 与 SHA256SUMS.asc。收件人通过独立渠道核对完整主密钥指纹，验签后对照清单核对下载文件。GPG 仅证明清单签名及文件一致性，不赋予操作系统发布者认证。

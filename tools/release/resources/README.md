@@ -142,4 +142,13 @@ Lance 路线的 `lance-datagen` 启用了 `random_word` 英文词表。汇编时
 
 在隔离的受信构建环境中完成桌面生产构建后，从仓库根目录运行 `node tools/release/resources/frontend_scope.mjs`。工具调用当前安装的 Vite 与项目插件，在内存中重建生产入口，并按文件名与 SHA-256 逐项对比现有 `apps/desktop/dist`。文件有增减、摘要不符或依赖无法定位时停止。
 
-输出按块列出实际贡献 JavaScript 的 pnpm 锁条目和虚拟模块数量。用锁摘要与 `frontend.json` 对齐，单独核对虚拟模块、插件生成的内容、样式与其他资产。构建工具和可选依赖继续保留在完整清单中。内嵌的 `@tybys/wasm-util` 还需核对父包完整性、子包声明与上游原件。
+将输出保存到构建目录外的 `frontend-scope.json`。调用 `prepare_review.py` 时可与 `--frontend` 一起传入 `--frontend-scope /绝对路径/frontend-scope.json`。汇编会复核当前 dist 的文件集合、文件摘要、工作区资产和已安装的 pnpm 锁条目，保留原始报告，将报告摘要写入 `third-party.txt`。使用这份材料审批后，`generate.py` 核对同一份报告，在 `components.json` 中登记摘要。
+
+`desktop-delivery/2` 按输出块记录实际贡献 JavaScript 的包、内嵌文件和虚拟模块。虚拟模块保存标识摘要、渲染长度和可得的代码摘要。样式、Tailwind 主题、局部图片和直接嵌入的资源列在 `assets`。输出资产的 `inputs` 表示内容逐字节相同的原件。转码、内联、插件生成的内容和未进入模块图的材料仍需核对，待查项列入 `review.json`。构建工具和可选依赖继续保留在完整清单中。内嵌的 `@tybys/wasm-util` 还需核对父包完整性、子包声明与上游原件。
+
+### 库声明与许可参考文本
+
+- [htmlescape 0.3.1](https://docs.rs/crate/htmlescape/0.3.1/source/Cargo.toml) 的发布归档声明 Apache-2.0 / MIT / MPL-2.0。汇编附 Viktor Dahl 署名和 Apache-2.0 全文。
+- [random_word 0.5.3](https://docs.rs/crate/random_word/0.5.3/source/Cargo.toml.orig) 的库声明为 MIT。汇编附归档出处和 [SPDX 参考文本](https://github.com/spdx/license-list-data/blob/67703f3a37fea2bb626dd88c4ac8adb7f8113209/text/MIT.txt)。上游未提供单独的库版权声明，参考文本保留原样，禁止将模板占位符视作权利人信息或批准依据。英文词表单列。
+- 只有锁定版本、仓库、归档 SHA-256 和声明全部匹配才关联参考文本。归档原始缺口保留在 cargo.json。实际打包前仍需完成各目标的资源审核。
+- 桌面报告把复制、内嵌、样式转换、HTML、清单和已识别的虚拟模块连接到输入或工具的锁条目和许可摘要。未知项逐项留在待审清单。内嵌 wasm-util 的父归档完整性、子清单摘要和上游许可摘要独立核对。

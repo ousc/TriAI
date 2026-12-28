@@ -1,3 +1,18 @@
+.call-dispatch.reader-position { display:block; overflow-wrap:anywhere }
+.call-dispatch .call-choices {
+  padding:0; margin:var(--space-xs) 0; list-style:none; flex:1 1 100%; min-width:0
+}
+.call-dispatch .call-choices > li {
+  display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-xs);
+  padding-block:var(--space-xs); border-top:1px solid var(--line)
+}
+.call-dispatch .call-choices > li > section {
+  flex:1 1 100%; min-width:0; border-inline-start:2px solid var(--gold);
+  padding-inline-start:var(--space-sm); display:grid; gap:var(--space-xs)
+}
+.call-dispatch pre { white-space:pre-wrap; overflow-wrap:anywhere }
+.call-dispatch strong { color:var(--gold) }
+.call-dispatch :is(span,strong) { min-width:0; font-variant-numeric:tabular-nums }
 .page-nav { display:flex; gap:4px; padding: var(--space-sm) 3vw; flex-wrap:wrap; border-bottom: 1px solid var(--line) }
 .page-nav [aria-current],.call-line [aria-pressed=true],.time-event[aria-pressed=true] { color:var(--gold); background:#2a2830 }
 .explorer-grid { display:grid; grid-template-columns:minmax(260px, 40%) minmax(0,1fr); align-items:start; gap:var(--space-lg) }

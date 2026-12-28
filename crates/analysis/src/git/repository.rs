@@ -171,7 +171,7 @@ pub(crate) fn git_dir(root: &Path) -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
-pub(super) fn loose(dir: &Path, id: &str) -> Result<(), Error> {
+pub(crate) fn loose(dir: &Path, id: &str) -> Result<(), Error> {
     let bucket = dir.join("objects").join(&id[..2]);
     safe(&bucket)?;
     safe(&bucket.join(&id[2..]))?;

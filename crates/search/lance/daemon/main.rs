@@ -1,18 +1,12 @@
-//! Linux daemon variant with a linked, offline LanceDB provider.
-//! The reader is always built separately without native or vector features.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-compile_error!("Local LanceDB service requires Linux x86_64");
-
-mod backend;
-#[path = "../../../daemon/src/bin/owner/linux_entry.rs"]
-mod linux_entry;
+//! Reuse the real platform service entry, including reader diagnostics and
+//! launcher validation. Registering a factory never starts a model process.
+#[path = "../../../daemon/src/bin/triai-daemon.rs"]
+mod platform;
 
 fn main() {
-    use std::sync::Arc;
-    use triai_daemon::service::text::register_vector;
-    if backend::new().and_then(|b| register_vector(Arc::new(b))).is_err() {
+    if (cfg!(target_os="linux") || std::env::args_os().nth(1).is_none()) && triai_lance_daemon::register().is_err() {
         eprintln!("triAI service: vector backend initialization failed");
         std::process::exit(1);
     }
-    linux_entry::run();
+    platform::main();
 }

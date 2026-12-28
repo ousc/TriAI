@@ -84,17 +84,37 @@ fn manual_help() {
         .show();
 }
 
+const SYSTEM_APP: &str = "/Applications/triAI.app";
+const SYSTEM_HOST: &str = "/Applications/triAI.app/Contents/MacOS/triai-desktop";
+
+// Finder's system installation directory is normally root:admin 0775.
+// Only this one ancestor of the running app may have that group-write bit.
+// App contents, user repositories and private data retain their own rules.
+pub(crate) fn system_bundle_ancestor(path: &Path, ancestor: &Path, meta: &fs::Metadata) -> bool {
+    if ancestor != Path::new("/Applications") || !path.starts_with(SYSTEM_APP)
+        || !meta.is_dir() || meta.uid() != 0 || meta.gid() != 80 || meta.mode() & 0o7777 != 0o775
+        || !env::current_exe().is_ok_and(|exe| exe == Path::new(SYSTEM_HOST))
+    {
+        return false;
+    }
+    fs::symlink_metadata(SYSTEM_APP).is_ok_and(|app| {
+        app.is_dir() && (app.uid() == 0 || app.uid() == rustix::process::geteuid().as_raw())
+            && app.mode() & 0o022 == 0
+    })
+}
+
 pub(super) fn show_location_warning() -> bool {
     let Ok(exe) = env::current_exe() else { return false };
-    if exe != Path::new("/Applications/triAI.app/Contents/MacOS/triai-desktop") {
+    if exe != Path::new(SYSTEM_HOST) {
         return false;
     }
     let Ok(dir) = fs::symlink_metadata("/Applications") else { return false };
     // Mirror the ancestor rule in setup/bootstrap/unix.rs. An unknown
     // location or unrelated startup error must not trigger relocation advice.
     let owner = dir.uid() == 0 || dir.uid() == rustix::process::geteuid().as_raw();
-    let sticky = dir.uid() == 0 && dir.mode() & 0o1000 != 0;
-    if !dir.is_dir() || (owner && (dir.mode() & 0o022 == 0 || sticky)) {
+    if !dir.is_dir() || (owner && dir.mode() & 0o022 == 0)
+        || system_bundle_ancestor(&exe, Path::new("/Applications"), &dir)
+    {
         return false;
     }
     let Some(target) = destination() else {

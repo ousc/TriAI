@@ -35,6 +35,10 @@ impl Pin {
 struct State {
     epoch: Arc<()>,
     roots: Vec<Weak<Root>>,
+    // Another builder may finish with an uncertain commit before cleanup.
+    // Only a non-overlapping recovery writer can reclaim its own creates.
+    #[cfg(feature = "native")]
+    sole_builder: Weak<Root>,
 }
 
 pub struct Collector {
@@ -65,6 +69,15 @@ impl Collector {
         let mut state = self.state.lock().map_err(|_| Error::ReplayMismatch)?;
         state.epoch = Arc::new(());
         state.roots.retain(|r| r.strong_count() > 0);
+        #[cfg(feature = "native")]
+        if pin.keys.is_none() {
+            state.sole_builder = if state.roots.iter().filter_map(Weak::upgrade)
+                .any(|root| root.keys.is_none()) {
+                Weak::new()
+            } else {
+                Arc::downgrade(&pin)
+            };
+        }
         state.roots.push(Arc::downgrade(&pin));
         Ok(Pin(pin))
     }
@@ -82,6 +95,27 @@ impl Collector {
 
     pub fn building(&self) -> Result<Pin> {
         self.register(Owner::Staging, None)
+    }
+
+    /// Transfer the construction barrier directly to an epoch-checked scan.
+    /// An overlapping builder may already be using a newly created object
+    /// without a manifest; defer to normal collection in that case.
+    #[cfg(feature = "native")]
+    pub(super) fn discard_recovery(&self, building: Pin, mut created: Vec<ObjectKey>) -> Result<()> {
+        let scan = {
+            let state = self.state.lock().map_err(|_| Error::ReplayMismatch)?;
+            if !state.sole_builder.ptr_eq(&Arc::downgrade(&building.0)) {
+                return Ok(());
+            }
+            drop(building);
+            for root in state.roots.iter().filter_map(Weak::upgrade) {
+                let Some(keys) = &root.keys else { return Ok(()) };
+                created.retain(|key| !keys.contains(key));
+                if created.is_empty() { return Ok(()) }
+            }
+            Scan { epoch: state.epoch.clone(), candidates: created }
+        };
+        self.sweep(scan).map(|_| ())
     }
 
     pub fn scan(&self) -> Result<Scan> {

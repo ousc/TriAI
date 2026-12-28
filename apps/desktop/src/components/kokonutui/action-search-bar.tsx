@@ -32,6 +32,7 @@ const icons = {
 type Props = {
   available: readonly Page[]
   current: Route
+  pageLink?:(page:Page)=>Route
   workspace: string
   context?: Context
   service?: Service
@@ -125,7 +126,7 @@ async function lookup(service:Service, context:Context, text:string, signal:Abor
   return [...commands.values()]
 }
 
-function Palette({available,current,workspace,context,service,repository,grant,close}:Props & {close:(navigating?:boolean)=>void}) {
+function Palette({available,current,workspace,context,service,repository,grant,close,pageLink}:Props & {close:(navigating?:boolean)=>void}) {
   const uid=useId()
   const input=useRef<HTMLInputElement>(null)
   const dialog=useRef<HTMLDialogElement>(null)
@@ -191,7 +192,7 @@ function Palette({available,current,workspace,context,service,repository,grant,c
     // Put focus on the persistent navigation control for the destination.
     dialog.current?.close?.()
     close(true)
-    navigate(item.route)
+    navigate(pageLink&&item.id===item.route.page?pageLink(item.route.page):item.route)
     document.querySelector<HTMLButtonElement>('[data-workspace-page="'+item.route.page+'"]')?.focus()
   }
   function keydown(e:KeyboardEvent<HTMLInputElement>) {

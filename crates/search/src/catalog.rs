@@ -77,14 +77,32 @@ pub struct Manifest {
     files: BTreeMap<String, String>,
 }
 
+fn check_entry(path:&Path)->io::Result<fs::Metadata>{
+    let meta=path.symlink_metadata()?;
+    if meta.is_symlink() || !(meta.is_dir() || meta.is_file()){
+        return Err(io::ErrorKind::InvalidData.into())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Junctions and other reparse points can look like ordinary folders.
+        // Reject them (and device/offline entries) before opening children.
+        if meta.file_attributes() & (0x400 | 0x40 | 0x1000 | 0x40000 | 0x400000) != 0 {
+            return Err(io::ErrorKind::InvalidData.into())
+        }
+    }
+    Ok(meta)
+}
+
 fn inspect(root: &Path, key: &Key) -> io::Result<Manifest> {
     let mut todo = vec![root.to_owned()];
     let mut files = BTreeMap::new();
     while let Some(dir) = todo.pop() {
+        if !check_entry(&dir)?.is_dir(){return Err(io::ErrorKind::InvalidData.into())}
         for item in fs::read_dir(dir)? {
             let item = item?;
-            let t = item.file_type()?;
             let path = item.path();
+            let t = check_entry(&path)?;
             if t.is_dir() {
                 todo.push(path);
                 continue;
@@ -114,6 +132,12 @@ fn inspect(root: &Path, key: &Key) -> io::Result<Manifest> {
 }
 
 impl Catalog {
+    /// Native adapters can exclude overlap with their immutable model assets
+    /// before admitting any staged partition. Never expose this path to clients.
+    pub fn directory(&self) -> &Path {
+        &self.root
+    }
+
     pub fn open(root: &Path) -> io::Result<Self> {
         fs::create_dir_all(root)?;
         Ok(Self {
@@ -137,6 +161,7 @@ impl Catalog {
         let path = self.root.join(format!("pending-{}", key.0));
         // A same-key abandoned stage can only be removed by the coordinator.
         if path.try_exists()? {
+            if !check_entry(&path)?.is_dir(){return Err(io::ErrorKind::InvalidData.into())}
             fs::remove_dir_all(&path)?;
         }
         fs::create_dir(&path)?;
@@ -153,7 +178,7 @@ impl Catalog {
         if !path.try_exists()? {
             return Ok(None);
         }
-        if !path.symlink_metadata()?.is_dir(){
+        if !check_entry(&path)?.is_dir(){
             return Err(io::ErrorKind::InvalidData.into());
         }
         let pin=state.leases.get(key).and_then(Weak::upgrade).unwrap_or_else(||Arc::new(path));
@@ -162,7 +187,7 @@ impl Catalog {
         // unrelated channels behind potentially large partition reads.
         drop(state);
         let manifest_path=pin.join(".triai-manifest");
-        if !manifest_path.symlink_metadata()?.is_file(){
+        if !check_entry(&manifest_path)?.is_file(){
             return Err(io::ErrorKind::InvalidData.into());
         }
         let manifest:Manifest=serde_json::from_slice(&fs::read(manifest_path)?)?;
@@ -175,7 +200,7 @@ impl Catalog {
         state.leases.retain(|_, weak| weak.strong_count() > 0);
         for item in fs::read_dir(&self.root)? {
             let item = item?;
-            if !item.file_type()?.is_dir() {
+            if !check_entry(&item.path())?.is_dir() {
                 continue;
             }
             let name = item.file_name();

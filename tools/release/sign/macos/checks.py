@@ -61,7 +61,7 @@ def verify_binding(notary, staple, final_sha256):
     sha(notary["ticket_sha256"])
     require(notary["status"] == "Accepted", "missing notarization")
     fields(staple, ["submission", "submitted_sha256", "ticket_sha256", "final_sha256"])
-    require(staple["final_sha256"] == sha(final_sha256) and
+    require(staple["final_sha256"] == sha(final_sha256) != notary["submitted_sha256"] and
             all(staple[k] == notary[k] for k in ("submission", "submitted_sha256", "ticket_sha256")),
             "ticket not bound to final image")
 
@@ -69,7 +69,7 @@ def verify_binding(notary, staple, final_sha256):
 def verify_pair(reports, builds, identity):
     expected = group(builds, TARGETS)
     require(isinstance(reports, (list, tuple)) and len(reports) == 2, "both macOS reports required")
-    bundles, submissions = set(), set()
+    bundles, submissions, images, tickets = set(), set(), set(), set()
     for report in reports:
         require(isinstance(report, dict) and isinstance(report.get("builds"), list) and
                 len(report["builds"]) == 1, "bad disk image report")
@@ -78,6 +78,10 @@ def verify_pair(reports, builds, identity):
         require(build is not None, "repeated disk image")
         checks = verify(report, [build], identity)
         bundles.add(report["result"]["bundle_id"])
-        submissions.add(report["result"]["notary"]["submission"])
+        notary = report["result"]["notary"]
+        submissions.add(notary["submission"].casefold())
+        images.update((notary["submitted_sha256"], build["sha256"]))
+        tickets.add(notary["ticket_sha256"])
     require(len(bundles) == 1 and len(submissions) == 2, "bundle or submission mismatch")
+    require(len(images) == 4 and len(tickets) == 2, "reused disk image or ticket")
     return checks

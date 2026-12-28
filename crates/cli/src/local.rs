@@ -19,7 +19,7 @@ pub fn connect() -> Result<Connection, ClientError> {
     connect_path(&path)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn desktop_workspace(workspace: &str) -> bool {
     workspace.strip_prefix("local-").is_some_and(|id| {
         id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -29,28 +29,44 @@ pub fn desktop_workspace(workspace: &str) -> bool {
 /// Desktop discovery must not silently select an explicitly configured store.
 /// Check the daemon's own default workspace on the authenticated stream that
 /// will carry the subsequent requests.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn connect_desktop(workspace: &str) -> Result<Connection, ClientError> {
-    use std::{env::var_os, path::PathBuf};
+    connect_desktop_context(workspace).map(|(connection, _)| connection)
+}
+
+/// Use the authenticated discovery response itself for a desktop context
+/// request. Resolving Head a second time could race a concurrent publication.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub fn connect_desktop_context(workspace: &str) -> Result<(Connection, Value), ClientError> {
+    use std::env::var_os;
+    #[cfg(unix)]
+    use std::path::PathBuf;
     if !desktop_workspace(workspace) {
         return Err(ClientError::Tool(Error::BadQuery));
     }
     if var_os("TRIAI_STORE").is_some() {
         return Err(ClientError::Tool(Error::Forbidden));
     }
+    #[cfg(target_os = "linux")]
     let data = match var_os("XDG_DATA_HOME") {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(var_os("HOME").ok_or(ClientError::Offline)?).join(".local/share"),
     };
+    #[cfg(target_os = "macos")]
+    let data = PathBuf::from(var_os("HOME").ok_or(ClientError::Offline)?)
+        .join("Library/Application Support");
+    #[cfg(windows)]
+    let data = windows::roaming_data()?;
     if !data.is_absolute() {
         return Err(ClientError::Offline);
     }
-    let mut connection = connect_path(&data.join("com.ousc.triai/initial/knowledge"))?;
+    let store = data.join("com.ousc.triai").join("initial").join("knowledge");
+    let mut connection = connect_path(&store)?;
     let context = Tools::resolve(&mut connection, serde_json::json!({}))?;
     if context["workspace"].as_str() != Some(workspace) {
         return Err(ClientError::Tool(Error::Forbidden));
     }
-    Ok(connection)
+    Ok((connection, context))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -71,6 +87,8 @@ fn connect_path(path: &std::path::Path) -> Result<Connection, ClientError> {
 mod windows;
 #[cfg(windows)]
 pub use windows::{Connection, connect};
+#[cfg(windows)]
+use windows::connect_path;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub struct Connection;
@@ -100,6 +118,14 @@ pub fn dispatch(io: &mut impl Exchange, op: &str, args: Value) -> Result<Value, 
     if op == "context" && args.get("workspace").is_none() {
         return Tools::resolve(io, args);
     }
+    routed(&args)?.call(io, op, args)
+}
+
+pub fn collect_pages(io: &mut impl Exchange, op: &str, args: Value) -> Result<String, ClientError> {
+    routed(&args)?.collect_pages(io, op, args)
+}
+
+fn routed(args: &Value) -> Result<Tools, ClientError> {
     let workspace = args["workspace"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -108,5 +134,5 @@ pub fn dispatch(io: &mut impl Exchange, op: &str, args: Value) -> Result<Value, 
         workspace.to_owned(),
         BTreeSet::from([Permission::Read, Permission::Replay]),
     )]);
-    Tools::new(routes)?.call(io, op, args)
+    Tools::new(routes)
 }

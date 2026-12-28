@@ -164,10 +164,41 @@ def collect(job, policy, destination):
     def b64(raw):
         return base64.b64encode(raw).decode("ascii")
 
-    native = encode(dict(format="triai-cangjie-frontend/1", invocation=fingerprint,
-                         frontend_sha256=policy["frontend_sha256"], argv=args,
-                         version_b64=b64(version[1]), status=status, stdout_b64=b64(stdout),
-                         stderr_b64=b64(stderr), macro_b64=None if macro is None else b64(macro)))
+    details = dict(format="triai-cangjie-frontend/1", invocation=fingerprint,
+                   frontend_sha256=policy["frontend_sha256"], argv=args,
+                   version_b64=b64(version[1]), status=status, stdout_b64=b64(stdout),
+                   stderr_b64=b64(stderr), macro_b64=None if macro is None else b64(macro))
+    extra = {}
+    if "llvm_types" in policy:
+        from debug_types import extract
+        pin = policy["llvm_types"]
+        path = Path(pin["path"])
+        require(path.is_absolute() and path.resolve(strict=True) == path
+                and path.stat().st_nlink == 1, "redirected compiler IR")
+        ir = read(path)
+        export, sidecar, keys = extract(Source(source, data), export, ir, pin)
+        details["debug_types"] = dict(ir_b64=b64(ir), filename=pin["filename"],
+                                      directory=pin["directory"], sha256=pin["sha256"],
+                                      sidecar=digest(sidecar), keys=digest(keys), keys_b64=b64(keys))
+        extra = {"types.json": sidecar, "type-keys.json": keys}
+    if "semantic_types" in policy and decode(export)["success"]:
+        from sema import extract as semantic_extract
+        require(policy["semantic_types"] is True, "invalid frontend extension opt-in")
+        previous = (extra["types.json"], extra["type-keys.json"]) if extra else None
+        export, sidecar, keys = semantic_extract(Source(source, data), export, stdout, policy, previous)
+        details["semantic_types"] = dict(sidecar=digest(sidecar), keys=digest(keys), keys_b64=b64(keys))
+        if previous:
+            details["debug_types"]["sidecar_b64"] = b64(previous[0])
+        extra = {"types.json": sidecar, "type-keys.json": keys}
+    if "sema_calls" in policy:
+        require(policy["sema_calls"] is True, "invalid call extension opt-in")
+        if decode(export)["success"]:
+            from calls import extract as extract_calls
+            raw, keys = extract_calls(Source(source, data), export, stdout)
+            details["sema_calls"] = dict(sidecar=digest(raw), keys=digest(keys), keys_b64=b64(keys))
+            extra.update({"calls.json": raw, "call-keys.json": keys})
+    native = encode(details)
+    require(len(native) <= 128 * 1024 * 1024, "native archive limit")
     receipt = encode(["triai-compiler-collection/1", fingerprint, job["slot"], job["path"],
                       digest(data), digest(native), digest(export),
                       [[k, digest(v.encode())] for k, v in sorted(generated.items())]])
@@ -175,7 +206,8 @@ def collect(job, policy, destination):
         stage = Path(temp) / "observed"
         stage.mkdir(mode=0o700)
         for name, payload in (("native.json", native), ("export.json", export),
-                              ("generated.json", encode(generated)), ("receipt.json", receipt)):
+                              ("generated.json", encode(generated)), ("receipt.json", receipt),
+                              *extra.items()):
             (stage / name).write_bytes(payload)
         stage.rename(destination)
 

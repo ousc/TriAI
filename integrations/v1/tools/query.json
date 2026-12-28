@@ -1,6 +1,6 @@
 {
   "name": "triai_query",
-  "description": "Evaluate a closed query or select numeric tuples from R01–R85. Natural constants are decimal strings. Each null is an independent select slot.",
+  "description": "Evaluate a closed query, select numeric tuples from R01–R85, or read static source call targets and unresolved candidates. Natural constants are decimal strings. Each null is an independent select slot.",
   "annotations": {"readOnlyHint":true,"openWorldHint":false},
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -30,6 +30,17 @@
               "cursor": {"type":"string","minLength":1}
             },
             "required": ["op","relation","args"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {"const":"source_symbols"},
+              "entity": {"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+              "limit": {"type":"integer","minimum":1,"maximum":100},
+              "cursor": {"type":"string","minLength":1,"pattern":"\\S"}
+            },
+            "required": ["op"],
             "additionalProperties": false
           }
         ]
@@ -95,6 +106,31 @@
                 "items": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"},"minItems":1}
               },
               "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+            },
+            "required": ["op","rows","next_cursor"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {"const":"source_symbols"},
+              "rows": {
+                "type":"array","maxItems":100,
+                "items":{
+                  "type":"object",
+                  "properties":{
+                    "site":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+                    "reference":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+                    "owner":{"anyOf":[{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},{"type":"null"}]},
+                    "target":{"anyOf":[{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},{"type":"null"}]},
+                    "candidates":{"type":"array","maxItems":32,"items":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"}},
+                    "truncated":{"type":"boolean"}
+                  },
+                  "required":["site","reference","owner","target","candidates","truncated"],
+                  "additionalProperties":false
+                }
+              },
+              "next_cursor": {"anyOf":[{"type":"string","minLength":1,"pattern":"\\S"},{"type":"null"}]}
             },
             "required": ["op","rows","next_cursor"],
             "additionalProperties": false

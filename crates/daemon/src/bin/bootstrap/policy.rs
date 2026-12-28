@@ -17,11 +17,9 @@ struct Policy<'a> {
     workspace: &'a str,
     replay: bool,
     approved: BTreeMap<&'a str, String>,
-    #[cfg(unix)]
     text_search: Vec<Selection<'a>>,
 }
 
-#[cfg(unix)]
 #[derive(Serialize)]
 struct Selection<'a> {
     release: &'a str,
@@ -45,7 +43,10 @@ impl std::ops::Deref for PreparedPolicy {
 }
 
 fn model_pin() -> Result<Option<String>, &'static str> {
-    #[cfg(windows)]
+    // The per-store model staging transport only exists on Linux. A bundled
+    // model must instead be bound by a trusted native installer. Never infer
+    // its permission from a runtime environment variable on other hosts.
+    #[cfg(not(target_os = "linux"))]
     if std::env::var_os("TRIAI_LOCAL_MODEL_SHA256").is_some() {
         return Err("STORE_MODEL");
     }
@@ -167,19 +168,22 @@ fn selected(workspace: &str, initial: &Initial, api_slot: bool) -> Option<Vec<Sp
 pub(super) fn policy(workspace: &str, initial: &Initial, api_slot: bool) -> Result<(PreparedPolicy, usize), &'static str> {
     let spans = selected(workspace, initial, api_slot).ok_or(INVALID)?;
     let model = model_pin()?;
-    // Validate the inventory on every host. Count only spans actually granted
-    // by the policy, since the Windows reader rejects the text_search field.
-    let count = if cfg!(unix) { spans.len() } else { 0 };
+    // A signed bundle keeps assets in its protected resource directory.
+    // Only the legacy private Linux installation stages a copy in the store.
+    let installed = option_env!("TRIAI_INSTALLED_MODEL_SHA256");
+    if installed.is_some_and(|pin|model.is_some() || pin.len()!=64 || pin.bytes().all(|b|b==b'0') ||
+        !pin.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'))){return Err("STORE_MODEL")}
+    // Count only identifiers included in this release's search grant.
+    let count = spans.len();
     let mut digest = Sha256::new();
     serde_json::to_writer(&mut digest, &initial.package).map_err(|_| INVALID)?;
     let release = initial.package.release.as_str();
     let policy = Policy {
         workspace, replay:false,
         approved: BTreeMap::from([(release, format!("{:x}", digest.finalize()))]),
-        #[cfg(unix)]
         text_search: if spans.is_empty() { vec![] } else {
             vec![Selection {release, build:&initial.publication.target.fingerprint, spans,
-                vector_manifest:model.as_deref()}]
+                vector_manifest:installed.or(model.as_deref())}]
         },
     };
     let bytes = serde_json::to_vec(&policy).map_err(|_| INVALID)?;
@@ -270,20 +274,17 @@ mod tests {
         assert_eq!(wire["replay"], false);
         let digest = Sha256::digest(serde_json::to_vec(&input.package).unwrap());
         assert_eq!(wire["approved"]["first"], format!("{digest:x}"));
-        #[cfg(unix)]
-        {
-            assert_eq!(count, 2);
-            let selection = &wire["text_search"][0];
-            assert_eq!(selection["build"], input.publication.target.fingerprint);
-            assert_eq!(selection["spans"], serde_json::json!([
-                {"kind":"symbol","entity":262,"object":259,"lo":0,"hi":7},
-                {"kind":"symbol","entity":263,"object":259,"lo":8,"hi":14}
-            ]));
-        }
+        assert_eq!(count, 2);
+        let selection = &wire["text_search"][0];
+        assert_eq!(selection["release"], "first");
+        assert_eq!(selection["build"], input.publication.target.fingerprint);
+        assert_eq!(selection["spans"], serde_json::json!([
+            {"kind":"symbol","entity":262,"object":259,"lo":0,"hi":7},
+            {"kind":"symbol","entity":263,"object":259,"lo":8,"hi":14}
+        ]));
         #[cfg(windows)]
         {
-            assert_eq!(count, 0);
-            assert!(wire.get("text_search").is_none());
+            assert_eq!(selection.get("vector_manifest").and_then(|p|p.as_str()),option_env!("TRIAI_INSTALLED_MODEL_SHA256"));
             assert!(bytes.model.is_none());
         }
     }
@@ -313,10 +314,7 @@ mod tests {
         let (bytes, count) = policy("w", &input, false).unwrap();
         let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(count, 0);
-        #[cfg(unix)]
         assert_eq!(wire["text_search"], serde_json::json!([]));
-        #[cfg(windows)]
-        assert!(wire.get("text_search").is_none());
         assert_eq!(wire["replay"], false);
         assert!(identifier("_名称2", false));
         assert!(identifier("$resolve", true));

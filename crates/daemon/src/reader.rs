@@ -3,9 +3,9 @@
 //! fetchers, credentials, model providers or database handles cross the pipe.
 use crate::protocol::{Error, Permission, Scope, VERSION};
 use serde::{Deserialize, Serialize};
-#[cfg(any(not(target_os = "macos"), feature = "native"))]
+#[cfg(all(not(windows), any(not(target_os = "macos"), feature = "native")))]
 use std::io::Read;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::io::Write;
 use std::path::Path;
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -25,16 +25,6 @@ pub(crate) mod wire;
 mod request;
 
 const MAX_TRANSFER: u64 = 64 * 1024 * 1024;
-
-// A packaged binary is not evidence of isolation. Keep unverified targets closed on the
-// host side too: spawning and writing the snapshot would otherwise race the
-// child's refusal. Enabling this requires a verified native confinement
-// boundary (no file/network access), hard resource limits, and verification
-// that only the two intended, directional pipes survive into the reader.
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-pub(crate) fn require_verified_reader() -> Result<(), Error> {
-    Err(Error::Forbidden)
-}
 
 #[cfg(any(target_os = "macos", windows))]
 const READY: &[u8] = b"TRIAI-READER/1\n";
@@ -94,12 +84,21 @@ pub enum Reply {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Comparison {
+    // A digest can request a comparison but cannot supply a membership bit.
+    previous: Option<[u8; 32]>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
     protocol: u16,
     workspace: String,
     release: String,
     rules: String,
     operation: Operation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    comparison: Option<Comparison>,
     budget: usize,
     ids: Vec<Nat>,
     rows: Vec<Row>,
@@ -123,6 +122,8 @@ fn map_store(e: catalog::Error) -> Error {
 pub struct Job<'a> {
     input: Input,
     lease: &'a ReadLease,
+    #[cfg(windows)]
+    worker: Option<WindowsReader>,
 }
 
 impl<'a> Job<'a> {
@@ -138,8 +139,11 @@ impl<'a> Job<'a> {
     }
     pub fn prepare_checked(store:&impl Catalog,grant:&Grant,lease:&'a ReadLease,scope:&Scope<'_>,
         operation:Operation,budget:usize,approved:impl FnOnce(&Package)->bool)->Result<Self,Error>{
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-        require_verified_reader()?;
+        Self::prepare_with_read(grant,lease,scope,operation,budget,approved,||store.read(grant,lease))
+    }
+    pub(crate) fn prepare_with_read(grant:&Grant,lease:&'a ReadLease,scope:&Scope<'_>,
+        operation:Operation,budget:usize,approved:impl FnOnce(&Package)->bool,
+        read:impl FnOnce()->catalog::Result<Package>)->Result<Self,Error>{
         let replay = matches!(operation, Operation::Explain { .. });
         if scope.workspace.trim().is_empty()
             || !scope.permissions.contains(&Permission::Read)
@@ -163,7 +167,7 @@ impl<'a> Job<'a> {
                 || plan.arity(relation)!=Some(args.len()) => return Err(Error::BadQuery),
             _ => ()
         }
-        let mut package = store.read(grant, lease).map_err(map_store)?;
+        let mut package = read().map_err(map_store)?;
         if package.release != revision.id || package.schema != revision.rules {
             return Err(Error::NoRelease);
         }
@@ -180,6 +184,7 @@ impl<'a> Job<'a> {
             release: package.release,
             rules: package.schema,
             operation,
+            comparison: None,
             budget,
             ids: package.ids,
             rows: package.rows,
@@ -188,7 +193,35 @@ impl<'a> Job<'a> {
             sources: package.sources,
             approvals: package.approvals,
         };
-        Ok(Self { input, lease })
+        Ok(Self {
+            input, lease,
+            #[cfg(windows)]
+            worker: None,
+        })
+    }
+
+    #[cfg(all(feature = "native", any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64"))
+    )))]
+    pub(crate) fn run_local(self, grant: &Grant, check: impl Fn() -> Result<(), Error>) -> Result<Reply, Error> {
+        check()?;
+        self.lease.revision(grant).map_err(map_store)?;
+        let reply = evaluate(self.input)?;
+        self.lease.revision(grant).map_err(map_store)?;
+        check()?;
+        Ok(reply)
+    }
+
+    #[cfg(all(feature = "native", any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64"))
+    )))]
+    pub(crate) fn compare_membership(mut self, previous: Option<[u8; 32]>) -> Self {
+        self.input.comparison = Some(Comparison { previous });
+        self
     }
 
     /// The executable path is a host installation setting. It is not a
@@ -199,15 +232,41 @@ impl<'a> Job<'a> {
 
     // Never let a platform requiring an authenticated launcher fall back to
     // a bare Command, even if the host-side readiness gate changes later.
-    #[cfg(any(windows, all(target_os = "macos", not(feature = "native"))))]
+    #[cfg(all(target_os = "macos", not(feature = "native")))]
     pub fn run_checked(self, _: &Path, _: &Grant, _: impl Fn() -> Result<(), Error>) -> Result<Reply, Error> {
         Err(Error::Forbidden)
     }
 
+    /// The dedicated host must already have excluded concurrent inheritance
+    /// during restricted startup. Query callbacks cannot attest to that.
+    /// Consuming the guard binds exactly one prepared request to the worker.
+    #[cfg(windows)]
+    pub fn with_windows_reader(mut self, worker: WindowsReader, grant: &Grant) -> Result<Self, Error> {
+        self.lease.revision(grant).map_err(map_store)?;
+        if self.worker.is_some() {
+            return Err(Error::Forbidden);
+        }
+        self.worker = Some(worker);
+        Ok(self)
+    }
+
+    #[cfg(windows)]
+    pub fn run_checked(mut self, installed_worker: &Path, grant: &Grant,
+                       check: impl Fn() -> Result<(), Error>) -> Result<Reply, Error> {
+        check()?;
+        self.lease.revision(grant).map_err(map_store)?;
+        let worker = match self.worker.take() {
+            Some(worker) => worker,
+            None => WindowsReader::start(|| {
+                check()?;
+                self.lease.revision(grant).map(|_| ()).map_err(map_store)
+            })?,
+        };
+        worker.run(installed_worker, self, grant, check)
+    }
+
     #[cfg(not(any(windows, all(target_os = "macos", not(feature = "native")))))]
     pub fn run_checked(self,installed_worker:&Path,grant:&Grant,check:impl Fn()->Result<(),Error>)->Result<Reply,Error>{
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-        require_verified_reader()?;
         self.lease.revision(grant).map_err(map_store)?;
         check()?;
         if !installed_worker.is_absolute() {
@@ -320,6 +379,12 @@ fn evaluate(input: Input) -> Result<Reply, Error> {
         sources: input.sources,
         approvals: input.approvals,
     };
+    if let Some(comparison) = input.comparison {
+        let Operation::Wire { request, after: None } = input.operation else {
+            return Err(Error::BadQuery);
+        };
+        return wire::membership(&input.workspace, &package, &request, input.budget, comparison.previous);
+    }
     match input.operation {
         Operation::Wire{request,after}=>wire::evaluate(&input.workspace,&package,&request,after.as_deref(),input.budget),
         Operation::Ask(expression) => {
@@ -362,14 +427,16 @@ fn evaluate(input: Input) -> Result<Reply, Error> {
 pub unsafe fn worker() -> Result<(), Error> {
     #[cfg(target_os = "macos")]
     return macos::worker();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return windows::worker();
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         isolate()?;
         stream_worker()
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn stream_worker() -> Result<(), Error> {
     let mut bytes = Vec::new();
     std::io::stdin()
@@ -392,8 +459,7 @@ fn stream_worker() -> Result<(), Error> {
 mod windows;
 #[cfg(windows)]
 pub use windows::{WindowsReader, start_windows_reader};
-#[cfg(windows)]
-use windows::isolate;
+
 
 #[cfg(target_os = "macos")]
 mod macos;

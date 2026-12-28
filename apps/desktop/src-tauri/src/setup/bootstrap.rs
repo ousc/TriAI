@@ -2,6 +2,13 @@
 use serde_json::Value;
 use std::path::Path;
 
+#[cfg(installed_bootstrap)]
+mod query_mode;
+#[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
+mod approvals;
+#[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+pub(super) mod grant;
+
 #[cfg(any(all(unix, installed_bootstrap), all(target_os = "linux", target_arch = "x86_64")))]
 mod unix;
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -16,11 +23,12 @@ pub(super) use windows::{installed_build_available, verify_edit_assets};
 // must never reopen a checkout, issue a reader grant or try another mode.
 #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
 pub(super) fn verify_published_selection(expected: &Value) -> Result<(), &'static str> {
+    #[cfg(target_os = "macos")]
     let id = workspace(expected, None).map_err(|_| "STALE")?;
     #[cfg(target_os = "macos")]
     let result = unix::verify_published_selection(expected, &id);
     #[cfg(windows)]
-    let result = windows::verify_published_selection(expected, &id);
+    let result = windows::verify_published_selection(expected).map(|_| ());
     result.map_err(|_| "STALE")
 }
 
@@ -51,30 +59,55 @@ fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'sta
 
 #[cfg(installed_bootstrap)]
 pub(crate) fn install_roots(resources: std::path::PathBuf, data: std::path::PathBuf) {
+    #[cfg(any(target_os = "macos", windows))]
+    grant::register(&data);
     #[cfg(windows)]
     windows::install_roots(resources, data);
     #[cfg(unix)]
     unix::install_roots(resources, data);
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(super) fn archive_allowed(request:&Value,response:Option<(&Value,u64)>)->bool {
+    unix::archive_allowed(request,response)
+}
+
+#[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+pub(super) use grant::archive_allowed;
+
+pub(super) fn archive_enabled() -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { unix::archive_enabled() }
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+    { grant::archive_enabled() }
+    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
+    { false }
+}
+
 pub(super) fn call_enabled() -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     { unix::call_enabled() }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+    { grant::call_enabled() }
+    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
     { false }
 }
 
 pub(super) fn source_enabled() -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     { unix::source_enabled() }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+    { grant::source_enabled() }
+    #[cfg(not(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64"))))]
     { false }
 }
 
 pub(super) fn open_enabled(expected: &Value) -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     { unix::reopen(expected).is_ok() }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+    { verify_published_selection(expected).is_ok() }
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), all(installed_bootstrap, any(target_os = "macos", windows)))))]
     { let _ = expected; false }
 }
 
@@ -92,7 +125,17 @@ pub(super) fn reopen(
         let (root, workspace, release, child) = host.start(active)?;
         bridge.activate(root, workspace, &release, child)
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+    {
+        if !active() { return Err("STALE"); }
+        verify_published_selection(expected)?;
+        #[cfg(target_os = "macos")]
+        let (root, workspace, release, child) = unix::macos_launch::start(expected, active)?;
+        #[cfg(windows)]
+        let (root, workspace, release, child) = windows::start(expected, active)?;
+        bridge.activate(root, workspace, &release, child)
+    }
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), all(installed_bootstrap, any(target_os = "macos", windows)))))]
     {
         let _ = (bridge, expected, active);
         Err("FORBIDDEN")
@@ -115,7 +158,17 @@ pub(super) fn connect(
         bridge.activate(root, workspace, &release, child)?;
         Ok(true)
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
+    {
+        if !active() { return Err("STALE"); }
+        #[cfg(target_os = "macos")]
+        let (root, workspace, release, child) = unix::macos_launch::after_build(expected, api_slot, active)?;
+        #[cfg(windows)]
+        let (root, workspace, release, child) = windows::after_build(expected, api_slot, active)?;
+        bridge.activate(root, workspace, &release, child)?;
+        Ok(true)
+    }
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), all(installed_bootstrap, any(target_os = "macos", windows)))))]
     {
         let _ = (bridge, expected, api_slot, active);
         Ok(false)
@@ -139,14 +192,15 @@ pub(super) fn run(
     active: impl Fn() -> bool,
 ) -> Result<Value, &'static str> {
     if !active() { return Err("STALE"); }
+    #[cfg(unix)]
     if api_slot {
-        #[cfg(all(installed_bootstrap, target_os = "linux"))]
+        #[cfg(installed_bootstrap)]
         return unix::configured_api(expected, roots)?.run(dir, expected, active);
-        #[cfg(not(all(installed_bootstrap, target_os = "linux")))]
+        #[cfg(not(installed_bootstrap))]
         return Err("FORBIDDEN");
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
-    { windows::run(dir, expected, roots, active) }
+    { windows::run(dir, expected, roots, api_slot, active) }
     #[cfg(any(all(unix, installed_bootstrap), all(target_os = "linux", target_arch = "x86_64")))]
     { unix::configured(expected, roots)?.run(dir, expected, active) }
     #[cfg(not(any(installed_bootstrap, all(any(windows, target_os = "linux"), target_arch = "x86_64"))))]

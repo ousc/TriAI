@@ -3,6 +3,7 @@
 mod comparison;
 mod import;
 mod review;
+mod search;
 
 use super::{DEADLINE, Policy, RULES, Service, TTL, failure, random_token};
 use crate::{
@@ -33,7 +34,7 @@ type Positions = BTreeMap<String, Position>;
 
 fn validate(request: &Request) -> Result<(), Error> {
     if !matches!(request.op.as_str(), "overview" | "history" | "symbol" | "compare"
-        | "review_queue" | "review_decide")
+        | "review_queue" | "review_decide" | "publication_search")
     {
         return Err(Error::Forbidden);
     }
@@ -53,7 +54,7 @@ fn validate(request: &Request) -> Result<(), Error> {
         return Err(Error::BadQuery);
     }
     if let Some(value) = request.args.get("cursor") {
-        if !matches!(request.op.as_str(), "history" | "compare" | "review_queue") {
+        if !matches!(request.op.as_str(), "history" | "compare" | "review_queue" | "publication_search") {
             return Err(Error::BadQuery);
         }
         if !value.as_str().is_some_and(|s| {
@@ -143,7 +144,7 @@ impl Drop for Session {
 }
 
 pub(super) fn bind(service: Arc<Service<Policy>>,
-    permits: &[crate::repository_sync::registry::CallPermit]) -> Result<PublicationReader, Error> {
+    permits: &[crate::repository_sync::registry::CallPermit], repository:&str) -> Result<PublicationReader, Error> {
     let calls = permits.iter().map(|p| (p.release.clone(), p.calls.iter().cloned().collect()))
         .collect::<BTreeMap<String, BTreeSet<[String; 3]>>>();
     let grant = service.catalog.connect("desktop-publications".into()).map_err(failure)?;
@@ -151,6 +152,7 @@ pub(super) fn bind(service: Arc<Service<Policy>>,
     session.service.authorize(&session.grant)?;
     let rights = BTreeSet::from([Permission::Read]);
     let reviews = review::Window::bind(&session.service);
+    let searches = Mutex::new(search::Window::bind(&session.service,repository));
     let positions = Mutex::new((Positions::new(), comparison::Positions::default(), reviews));
     Ok(Arc::new(move |request| {
         let Session {service, grant} = &session;
@@ -172,6 +174,13 @@ pub(super) fn bind(service: Arc<Service<Policy>>,
             approved: &service.policy.approved,
             authorize: &check,
         };
+        if request.op=="publication_search" {
+            let mut window=searches.try_lock().map_err(|error| match error {
+                TryLockError::WouldBlock => Error::Busy,
+                TryLockError::Poisoned(_) => Error::Internal,
+            })?;
+            return window.page(service,&viewer,request,now);
+        }
         let mut state = positions.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => Error::Busy,
             TryLockError::Poisoned(_) => Error::Internal,

@@ -156,7 +156,9 @@ fn archive() -> Package {
         "contexts":[[256,256]],"emits":[[256,256],[258,256]],"accepts":[[257,256],[259,256]],
         "routes":[{"operation":256,"sender":256,"receiver":257,"gate":256},
                   {"operation":257,"sender":258,"receiver":259,"gate":256}],
-        "gates":[{"gate":256,"context":256,"enabled":true,"evidence":"fixture-enabled"}]
+        "inputs":[{"deployment":256,"build":256,"context":256,"key":"active","value":true}],
+        "gates":[{"gate":256,"context":256,"evidence":{"deployment":256,"build":256,"context":256,"gate":256,
+            "routes":[[256,256,257],[257,258,259]],"when":{"flag":"active"}}}]
     }));
     add(&mut p, &manifest, routes::project(&manifest).unwrap());
     let wire = declaration(json!({
@@ -193,7 +195,7 @@ fn archive() -> Package {
     let proof = report(
         "observer",
         json!("coverage"),
-        json!({"run":256,"revision":1,"groups":[
+        json!({"run":256,"revision":1,"producer":"collector","version":"1","groups":[
         {"child":257,"group":256,"inputs":[{"parent":259,"role":257},{"parent":256,"role":256}]},
         {"child":258,"group":256,"inputs":[{"parent":257,"role":256}]}]}),
     );

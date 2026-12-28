@@ -71,24 +71,34 @@ def _name(raw):
     return raw.decode("ascii").lower()
 
 
-def _directories(path):
+def _reader(stream):
+    def read(offset, count):
+        stream.seek(offset)
+        data = stream.read(count)
+        require(len(data) == count, "truncated image")
+        return data
+    return read
+
+
+def _header(read, *, library):
+    header = read(0, 64)
+    pe = int.from_bytes(header[60:], "little")
+    require(header[:2] == b"MZ" and pe >= 64, "invalid DOS header")
+    coff = read(pe, 24)
+    sections, length, flags = struct.unpack_from("<H12xHH", coff, 6)
+    require(coff[:6] == b"PE\0\0\x64\x86" and 0 < sections <= 96 and flags & 2
+            and bool(flags & 0x2000) == library, "wrong x64 PE image or DLL type")
+    optional = read(pe + 24, length)
+    require(length >= 112 and optional[:2] == b"\x0b\x02", "expected PE32+")
+    return pe, sections, optional
+
+
+def _directories(path, *, library=False):
     """Check both descriptor lists, even if a tool omits a malformed block."""
     with path.open("rb") as stream:
-        def read(offset, count):
-            stream.seek(offset)
-            data = stream.read(count)
-            require(len(data) == count, "truncated image")
-            return data
-
-        header = read(0, 64)
-        pe = int.from_bytes(header[60:], "little")
-        require(header[:2] == b"MZ" and pe >= 64, "invalid DOS header")
-        coff = read(pe, 24)
-        sections, length, flags = struct.unpack_from("<H12xHH", coff, 6)
-        require(coff[:6] == b"PE\0\0\x64\x86" and 0 < sections <= 96 and flags & 2,
-                "expected x64 PE image")
-        optional = read(pe + 24, length)
-        require(length >= 112 and optional[:2] == b"\x0b\x02", "expected PE32+")
+        read = _reader(stream)
+        pe, sections, optional = _header(read, library=library)
+        length = len(optional)
         count = int.from_bytes(optional[108:112], "little")
         require(2 <= count <= 16 and 112 + 8 * count <= length, "invalid PE data directories")
         table = [struct.unpack_from("<IIII", read(pe + 24 + length + 40 * i, 40), 8)
@@ -125,6 +135,24 @@ def _directories(path):
         return names(1, 20, 12), names(13, 32, 4)
 
 
+def installed_dependencies(path, system):
+    """No LLVM or candidate execution on the clean installation machine."""
+    regular, delayed = _directories(path)
+    require(regular, "missing installed PE imports")
+    for name in sorted(set(regular + delayed)):
+        # API-set contracts are resolved by the loader, not physical files.
+        if API_SET.fullmatch(name):
+            continue
+        require(name in SYSTEM or name in VC_REDIST, "unapproved installed dependency: " + name)
+        # At installation time the redistributable must also be present.
+        # Never resolve through PATH, the current directory or a DLL search.
+        dependency = system / name
+        before = snapshot(dependency)
+        with dependency.open("rb") as stream:
+            _header(_reader(stream), library=True)
+        require(snapshot(dependency) == before, "installed dependency changed: " + name)
+
+
 def _report(data):
     lines = [line.strip() for line in data.splitlines() if line.strip()]
     require(len(lines) >= 5 and lines[0].startswith(b"File: ") and lines[1:4] == [
@@ -156,12 +184,12 @@ def _report(data):
     return sorted(groups[b"Import {"]), sorted(groups[b"DelayImport {"])
 
 
-def verify(path):
+def verify(path, *, library=False):
     path = Path(path).absolute()
     try:
         before = snapshot(path)
         checksum = digest(path)
-        regular, delayed = _directories(path)
+        regular, delayed = _directories(path, library=library)
         tool, system, env = _tools()
         result = subprocess.run([str(tool), "--coff-imports", str(path)], cwd=tool.parent,
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=60,

@@ -93,7 +93,7 @@ pub fn run() -> Result<(), ()> {
     serve(session::Session::default())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) fn run_desktop(workspace: String) -> Result<(), ()> {
     serve(session::Session::desktop(workspace))
 }

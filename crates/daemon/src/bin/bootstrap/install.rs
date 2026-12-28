@@ -21,6 +21,40 @@ use triai_store::{archive::Archive, catalog::{Catalog, commit::Native}};
 #[cfg(target_os = "linux")]
 mod model;
 
+// An installed model stays in the signed/approved resource tree. It does
+// not acquire a per-store copy or a location from a repository selection.
+fn installed_model(policy: &super::policy::PreparedPolicy) -> Result<(), &'static str> {
+    const ERR: &str = "STORE_MODEL";
+    let Some(pin) = option_env!("TRIAI_INSTALLED_MODEL_SHA256") else { return Ok(()) };
+    if policy.model.is_some() || std::env::var_os("TRIAI_LOCAL_MODEL_SHA256").is_some() {
+        return Err(ERR);
+    }
+    let exe = std::env::current_exe().map_err(|_| ERR)?;
+    #[cfg(target_os = "macos")]
+    let resources = {
+        if !exe.ends_with("triAI.app/Contents/MacOS/triai-bootstrap") { return Err(ERR); }
+        exe.ancestors().nth(2).ok_or(ERR)?.join("Resources")
+    };
+    #[cfg(target_os = "linux")]
+    let resources = {
+        if !exe.ends_with("bin/triai-bootstrap") { return Err(ERR); }
+        exe.ancestors().nth(2).ok_or(ERR)?.join("lib/triAI")
+    };
+    let root = resources.join("staged/assets/model");
+    if root.canonicalize().map_err(|_| ERR)? != root { return Err(ERR); }
+    let mut bytes = Vec::new();
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("installation.json")).map_err(|_| ERR)?;
+    let meta = file.metadata().map_err(|_| ERR)?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o022 != 0 || meta.len() > 1 << 20 {
+        return Err(ERR);
+    }
+    file.take((1 << 20) + 1).read_to_end(&mut bytes).map_err(|_| ERR)?;
+    let model = triai_search::embedding::preflight(&root, &bytes, pin).map_err(|_| ERR)?;
+    if model.launcher.file != Path::new("triai-embed-worker") { return Err(ERR); }
+    Ok(())
+}
+
 fn private_dir(path: &Path) -> Result<File, &'static str> {
     let file = OpenOptions::new().read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -191,6 +225,7 @@ pub(super) fn install(
     recheck: impl Fn() -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
     let p = &initial.package;
+    installed_model(policy)?;
     let publication = &initial.publication;
     if p.release != publication.release || p.parent.is_some() || p.schema != "triai/1" {
         return Err("STORE_PACKAGE");

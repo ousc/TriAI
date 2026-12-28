@@ -108,7 +108,7 @@ def build(target, debug, triple=None, *, probe=False, protocol=False):
     return binary
 
 
-def check(path):
+def check(path, *, package_only=False):
     dynamic = subprocess.check_output(["/usr/bin/readelf", "-d", path], text=True,
                                       env={"LC_ALL": "C"})
     if "(RPATH)" in dynamic or "(RUNPATH)" in dynamic:
@@ -116,6 +116,8 @@ def check(path):
     loaded = subprocess.check_output([LOADER, "--list", path], text=True, env={})
     if re.search(r"lib(?:stdc\+\+|c\+\+|lbug|ladybug)|not found", dynamic + loaded, re.I):
         raise ValueError("reader depends on C++ or a missing library")
+    if package_only:
+        return
     # Empty input is reported in-band after kernel isolation. A loader error
     # or failed seccomp setup cannot be mistaken for a successful self-check.
     probe = subprocess.run([path], input=b"", env={}, cwd="/", timeout=15,
@@ -335,6 +337,8 @@ def main():
     parser.add_argument("--target-dir", type=Path)
     parser.add_argument("--debug", action="store_true")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--package-only", action="store_true",
+                      help="internal Linux release packaging without starting the reader")
     mode.add_argument("--compile-only", choices=STATIC_HOSTS,
                       help="native macOS/Windows build and static inspection only")
     mode.add_argument("--probe-macos", choices=[t for t, (os_name, _) in STATIC_HOSTS.items() if os_name == "Darwin"],
@@ -364,13 +368,19 @@ def main():
                                  probe_macos=args.probe_macos is not None)
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise SystemExit("requires Linux x86_64 with glibc")
+    if args.package_only and (args.debug or stage.exists() or args.stage_dir.is_symlink()
+                              or os.environ.get("GITHUB_ACTIONS") != "true"
+                              or os.environ.get("GITHUB_REF_PROTECTED") != "true"
+                              or os.environ.get("GITHUB_REF_TYPE") != "branch"
+                              or os.environ.get("GITHUB_EVENT_NAME") not in {"workflow_dispatch", "schedule"}):
+        parser.error("expected a fresh protected internal packaging job")
     binary = build(target, args.debug)
     stage.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
         copy = Path(tmp) / NAME
         shutil.copyfile(binary, copy)
         copy.chmod(0o755)
-        check(copy)
+        check(copy, package_only=args.package_only)
         copy.replace(stage / NAME)
     print(stage / NAME)
 

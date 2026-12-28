@@ -2,13 +2,20 @@
 //! public read socket, and a broken exchange cannot be retried on a stale line.
 use super::{Bridge, DENIED, OFFLINE, Reply};
 use base64::{Engine, engine::general_purpose::STANDARD};
+#[cfg(unix)]
 use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl, fstat};
+#[cfg(unix)]
+use std::{fs::File, os::fd::OwnedFd};
+#[cfg(unix)]
+type Input = File;
+#[cfg(unix)]
+type Output = File;
+#[cfg(windows)]
+use std::process::{ChildStdin as Input, ChildStdout as Output};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    fs::File,
     io::{ErrorKind, Read, Write},
-    os::fd::OwnedFd,
     process::Child,
     sync::{Mutex, atomic::{AtomicBool, Ordering}},
     thread,
@@ -23,9 +30,10 @@ const MAX_SAFE: u64 = (1 << 53) - 1;
 pub(super) struct Pipe {
     release: String,
     closed: AtomicBool,
-    io: Mutex<Option<(File, File)>>,
+    io: Mutex<Option<(Input, Output)>>,
 }
 
+#[cfg(unix)]
 fn nonblocking(fd: impl Into<OwnedFd>) -> Reply<File> {
     let fd: OwnedFd = fd.into();
     let flags = fcntl_getfl(&fd).map_err(|_| OFFLINE)?;
@@ -38,16 +46,27 @@ impl Pipe {
         match (child.stdin.take(), child.stdout.take()) {
             (None, None) => Ok(None),
             (Some(input), Some(output)) => {
-                let a = fstat(&input).map_err(|_| DENIED)?;
-                let b = fstat(&output).map_err(|_| DENIED)?;
-                if FileType::from_raw_mode(a.st_mode) != FileType::Fifo
-                    || FileType::from_raw_mode(b.st_mode) != FileType::Fifo
-                    || (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
-                { return Err(DENIED); }
+                #[cfg(unix)]
+                let io = {
+                    let a = fstat(&input).map_err(|_| DENIED)?;
+                    let b = fstat(&output).map_err(|_| DENIED)?;
+                    let same = (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino);
+                    if FileType::from_raw_mode(a.st_mode) != FileType::Fifo
+                        || FileType::from_raw_mode(b.st_mode) != FileType::Fifo
+                        || (same && (!cfg!(target_os="macos") || a.st_ino != 0))
+                    { return Err(DENIED); }
+                    #[cfg(target_os="macos")]
+                    if fcntl_getfl(&input).map_err(|_| DENIED)? & OFlags::ACCMODE != OFlags::WRONLY
+                        || fcntl_getfl(&output).map_err(|_| DENIED)? & OFlags::ACCMODE != OFlags::RDONLY
+                    { return Err(DENIED); }
+                    (nonblocking(input)?, nonblocking(output)?)
+                };
+                #[cfg(windows)]
+                let io = (input, output);
                 Ok(Some(Self {
                     release: release.into(),
                     closed: AtomicBool::new(false),
-                    io: Mutex::new(Some((nonblocking(input)?, nonblocking(output)?))),
+                    io: Mutex::new(Some(io)),
                 }))
             }
             _ => Err(DENIED),
@@ -82,7 +101,25 @@ impl Pipe {
     }
 }
 
-fn idle(output: &mut File) -> Reply<()> {
+#[cfg(windows)]
+fn available(output: &Output) -> Reply<usize> {
+    use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let mut count = 0;
+    // SAFETY: the owned child stdout is live and this worker is its only reader.
+    if unsafe {
+        PeekNamedPipe(output.as_raw_handle(), null_mut(), 0, null_mut(), &mut count, null_mut())
+    } == 0 { return Err(OFFLINE); }
+    Ok(count as usize)
+}
+
+#[cfg(windows)]
+fn idle(output: &mut Output) -> Reply<()> {
+    if available(output)? == 0 { Ok(()) } else { Err(OFFLINE) }
+}
+
+#[cfg(unix)]
+fn idle(output: &mut Output) -> Reply<()> {
     match output.read(&mut [0]) {
         Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(()),
         _ => Err(OFFLINE),
@@ -90,7 +127,7 @@ fn idle(output: &mut File) -> Reply<()> {
 }
 
 fn line(
-    input: &mut File, output: &mut File, mut request: &[u8],
+    input: &mut Input, output: &mut Output, mut request: &[u8],
     timeout: Duration, active: impl Fn() -> bool,
 ) -> Reply<Vec<u8>> {
     let start = Instant::now();
@@ -100,7 +137,20 @@ fn line(
     loop {
         if !active() || start.elapsed() >= timeout { return Err(OFFLINE); }
         let writing = !request.is_empty();
-        let result = if writing { input.write(request) } else { output.read(&mut block) };
+        let result = if writing {
+            input.write(request)
+        } else {
+            #[cfg(windows)]
+            let n = available(output)?.min(block.len());
+            #[cfg(windows)]
+            if n == 0 {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            #[cfg(unix)]
+            let n = block.len();
+            output.read(&mut block[..n])
+        };
         match result {
             Ok(0) => return Err(OFFLINE),
             Ok(n) if writing => request = &request[n..],
@@ -129,6 +179,13 @@ fn valid(subject: &Value, workspace: &str, release: &str) -> bool {
     let Some(fields) = subject.as_object() else { return false };
     let keys: &[&str] = match fields.len() {
         5 => &["file", "entity"],
+        6 if fields.contains_key("relation") => {
+            if !subject["context_pages"].as_u64().is_some_and(|n| n<=64)
+                || !subject["args"].as_array().is_some_and(|ids| (2..=7).contains(&ids.len())
+                    && ids.iter().all(|v|v.as_str().is_some_and(decimal)))
+                || !crate::setup::archive_allowed(subject,None) {return false;}
+            &[]
+        }
         6 => &["target", "site", "callee"],
         _ => return false,
     };
@@ -167,6 +224,33 @@ struct CallSuccess {
 #[serde(deny_unknown_fields)]
 struct Failure { error: String }
 
+#[derive(Deserialize,serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveSuccess {
+    workspace:String,release:String,relation:String,args:Vec<String>,honey_id:String,context_pages:u8,
+    kind:String,object:String,revision:String,location:String,start:String,end:String,
+    size:String,more:bool,offset:String,chunk:String,
+}
+
+fn window(request:&Value,frame:&[u8])->Reply<Reply<Value>> {
+    let data:ArchiveSuccess=serde_json::from_slice(frame).map_err(|_|OFFLINE)?;
+    let value=serde_json::to_value(&data).map_err(|_|OFFLINE)?;
+    for key in ["workspace","release","relation","args","honey_id","context_pages"] {
+        if request[key]!=value[key] {return Err(OFFLINE);}
+    }
+    let index=|s:&str| s.parse::<u64>().ok().filter(|n|n.to_string()==s).ok_or(OFFLINE);
+    let (offset,start,end,size)=(index(&data.offset)?,index(&data.start)?,index(&data.end)?,index(&data.size)?);
+    if data.location.trim().is_empty() || data.location.chars().any(char::is_control)
+        || data.chunk.len()>MAX_CHUNK.div_ceil(3)*4 {return Err(OFFLINE);}
+    let bytes=STANDARD.decode(&data.chunk).map_err(|_|OFFLINE)?;
+    let text=std::str::from_utf8(&bytes).map_err(|_|OFFLINE)?;
+    let limit=offset.checked_add(bytes.len() as u64).ok_or(OFFLINE)?;
+    if bytes.len()>MAX_CHUNK || offset>start || start>=end || end>limit || limit>size
+        || !text.is_char_boundary((start-offset) as usize) || !text.is_char_boundary((end-offset) as usize)
+        || !crate::setup::archive_allowed(request,Some((&value,limit))) {return Err(OFFLINE);}
+    Ok(Ok(value))
+}
+
 // Only authenticated, complete business errors leave the channel aligned.
 fn decode(request: &Value, frame: &[u8]) -> Reply<Reply<Value>> {
     if !frame.starts_with(b"{") || !frame.ends_with(b"}") || frame.contains(&b'\r') {
@@ -180,6 +264,7 @@ fn decode(request: &Value, frame: &[u8]) -> Reply<Reply<Value>> {
             _ => Err(OFFLINE),
         };
     }
+    if request.get("relation").is_some() {return window(request,frame);}
     // Decode only the shape selected by the already validated request.
     // Optional fields would also admit a mixed envelope with explicit nulls.
     let (start, chunk) = if request.get("target").is_some() {
@@ -222,13 +307,17 @@ impl Bridge {
         if !self.position_enabled() || !valid(&subject, &session.workspace, &pipe.release) {
             return Err(DENIED);
         }
+        #[cfg(any(target_os = "macos", windows))]
+        if !crate::setup::approved_source(&subject) { return Err(DENIED); }
         let reply = pipe.exchange(&subject, Duration::from_secs(30))?;
+        #[cfg(any(target_os = "macos", windows))]
+        if !crate::setup::approved_source(&subject) { return Err(DENIED); }
         if !self.position_enabled() { return Err(DENIED); }
         Ok(reply)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use serde_json::json;

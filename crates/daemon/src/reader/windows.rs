@@ -1,8 +1,10 @@
-//! Windows startup boundary. A successful launch only establishes a checked
-//! process and handshake. No snapshot or query may cross this interface.
+//! Windows startup boundary. Only a fully verified, non-inheriting local
+//! channel can carry an authorized snapshot. Legacy stdio is diagnostic only.
 mod container;
 mod identity;
 mod suspended;
+mod local;
+pub(super) use local::worker;
 
 use suspended::SuspendedReader;
 
@@ -52,9 +54,8 @@ fn available(pipe: windows_sys::Win32::Foundation::HANDLE) -> io::Result<usize> 
     Ok(count as usize)
 }
 
-/// A startup acknowledgement cannot authorize reading. Until Windows
-/// confinement has been validated for data access, never return Ok here.
-pub(super) fn isolate() -> Result<(), crate::protocol::Error> {
+/// The diagnostic protocol always rejects stdin, including empty input.
+fn isolate() -> Result<(), crate::protocol::Error> {
     use crate::protocol::Error::Forbidden;
     let input = io::stdin();
     let output = io::stdout();
@@ -86,6 +87,13 @@ pub(super) fn isolate() -> Result<(), crate::protocol::Error> {
 pub struct WindowsReader(SuspendedReader);
 
 impl WindowsReader {
+    /// No host handles become inheritable, even transiently. The returned
+    /// worker is single-use and still needs the request's live grant.
+    pub fn start(check: impl Fn() -> Result<(), crate::protocol::Error>) -> Result<Self, crate::protocol::Error> {
+        local::production()?;
+        launch(check, None)
+    }
+
     /// Inspect the installed images only. This creates no process, opens no
     /// workspace and never returns a reader guard or authorizes data access.
     pub fn verify_installed_pair() -> io::Result<()> {
@@ -107,6 +115,15 @@ impl WindowsReader {
 pub unsafe fn start_windows_reader(
     check: impl Fn() -> Result<(), crate::protocol::Error>,
 ) -> Result<WindowsReader, crate::protocol::Error> {
+    check()?;
+    let pipes = ReaderPipes::new().map_err(|_| crate::protocol::Error::Forbidden)?;
+    launch(check, Some(pipes))
+}
+
+fn launch(
+    check: impl Fn() -> Result<(), crate::protocol::Error>,
+    diagnostic: Option<ReaderPipes>,
+) -> Result<WindowsReader, crate::protocol::Error> {
     use crate::protocol::Error::{Forbidden, Timeout};
     check()?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -122,9 +139,7 @@ pub unsafe fn start_windows_reader(
     };
     let worker = std::env::current_exe().map_err(failed("host"))?.with_file_name("triai-reader.exe");
     let job = ReaderJob::new(1024 * 1024 * 1024, Duration::from_secs(5)).map_err(failed("job"))?;
-    // SAFETY: the caller excludes concurrent inheritance. Identity::open
-    // authenticates the fixed sibling against the daemon's build-time digest.
-    let mut child = unsafe { job.create_suspended(&worker) }.map_err(failed("suspended process"))?;
+    let mut child = job.create_suspended(&worker, diagnostic).map_err(failed("suspended process"))?;
     guard()?;
     child.resume().map_err(failed("resume"))?;
     loop {
@@ -187,22 +202,26 @@ impl ReaderPipes {
         })
     }
 
-    fn into_launch(self) -> io::Result<(HostPipes, OwnedHandle, OwnedHandle)> {
-        fn child_copy(end: &OwnedHandle) -> io::Result<OwnedHandle> {
-            let child = end.as_handle().try_clone_to_owned()?;
-            // SAFETY: only this temporary copy is made inheritable. On any
-            // failure all copies and both original pipes drop automatically.
+    fn prepare_launch(self) -> io::Result<(HostPipes, OwnedHandle, OwnedHandle)> {
+        let input = self.read_request.as_handle().try_clone_to_owned()?;
+        let output = self.write_reply.as_handle().try_clone_to_owned()?;
+        check_pipe(&input, false)?;
+        check_pipe(&output, false)?;
+        Ok((self.host, input, output))
+    }
+
+    fn enable_inheritance(input: &OwnedHandle, output: &OwnedHandle) -> io::Result<()> {
+        for child in [input, output] {
+            // SAFETY: only the temporary child ends are made inheritable.
+            // Any failure immediately unwinds the caller's launch scope.
             if unsafe {
                 SetHandleInformation(child.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
             } == 0 {
                 return Err(Error::last_os_error());
             }
-            check_pipe(&child, true)?;
-            Ok(child)
+            check_pipe(child, true)?;
         }
-        let input = child_copy(&self.read_request)?;
-        let output = child_copy(&self.write_reply)?;
-        Ok((self.host, input, output))
+        Ok(())
     }
 }
 
@@ -222,6 +241,7 @@ pub(super) struct ReaderJob {
     job: OwnedHandle,
     memory: usize,
     ticks: i64,
+    process_limit: u32,
     used: bool,
 }
 
@@ -229,6 +249,16 @@ impl ReaderJob {
     /// The time limit is user CPU time, in 100 ns units. The caller must
     /// still enforce the wall deadline, cancellation and lease revocation.
     pub(super) fn new(memory: usize, cpu: Duration) -> io::Result<Self> {
+        Self::allocate(memory, cpu, 1)
+    }
+
+    // Outer containment only. The inner LPAC worker always has its own
+    // one-process job and cannot use this job as its sandbox.
+    fn launcher_job() -> io::Result<Self> {
+        Self::allocate(1536 * 1024 * 1024, Duration::from_secs(10), 2)
+    }
+
+    fn allocate(memory: usize, cpu: Duration, process_limit: u32) -> io::Result<Self> {
         let ticks = i64::try_from(cpu.as_nanos() / 100).map_err(|_| ErrorKind::InvalidInput)?;
         if memory == 0 || ticks == 0 {
             return Err(ErrorKind::InvalidInput.into());
@@ -244,7 +274,7 @@ impl ReaderJob {
         let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
             BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
                 LimitFlags: FLAGS,
-                ActiveProcessLimit: 1,
+                ActiveProcessLimit: process_limit,
                 PerProcessUserTimeLimit: ticks,
                 ..Default::default()
             },
@@ -260,7 +290,7 @@ impl ReaderJob {
         } == 0 {
             return Err(Error::last_os_error());
         }
-        let result = Self { job, memory, ticks, used: false };
+        let result = Self { job, memory, ticks, process_limit, used: false };
         result.verify_limits()?;
         Ok(result)
     }
@@ -285,7 +315,7 @@ impl ReaderJob {
             return Err(Error::last_os_error());
         }
         let basic = limits.BasicLimitInformation;
-        if written != LIMIT_SIZE || basic.LimitFlags != FLAGS || basic.ActiveProcessLimit != 1
+        if written != LIMIT_SIZE || basic.LimitFlags != FLAGS || basic.ActiveProcessLimit != self.process_limit
             || !(1..=self.ticks).contains(&basic.PerProcessUserTimeLimit)
             || !(1..=self.memory).contains(&limits.ProcessMemoryLimit)
             || !(1..=self.memory).contains(&limits.JobMemoryLimit)
@@ -300,21 +330,19 @@ impl ReaderJob {
     /// An opaque guard owns the process and both pipes before membership
     /// checks. Even a failed membership check must reap the original process.
     ///
-    /// # Safety
-    /// The host must authenticate its installed reader and exclude concurrent
-    /// process creation with ambient handle inheritance for this entire call.
-    /// Never call this with a path provided by a client or repository.
-    unsafe fn create_suspended(
+    /// Only the exclusive diagnostic caller supplies anonymous pipes.
+    /// The normal service path always uses non-inheritable endpoints.
+    fn create_suspended(
         mut self,
         installed_worker: &Path,
+        diagnostic: Option<ReaderPipes>,
     ) -> io::Result<SuspendedReader> {
-        if self.used {
+        if self.used || self.process_limit != 1 {
             return Err(denied());
         }
         self.used = true;
         self.verify_limits()?;
-        let image = suspended::Image::open(installed_worker)?;
-        let private = ReaderPipes::new()?;
+        let mut image = suspended::Image::open(installed_worker)?;
         let jobs = [self.job.as_raw_handle()];
         // Win32 PROCESS_CREATION_CHILD_PROCESS_RESTRICTED (DWORD). This is
         // additive to the active-process limit, not a substitute for confinement.
@@ -329,8 +357,18 @@ impl ReaderJob {
         }
         let mut storage = vec![0usize; size.div_ceil(size_of::<usize>())];
         let list: LPPROC_THREAD_ATTRIBUTE_LIST = storage.as_mut_ptr().cast();
-        let (host, input, output) = private.into_launch()?;
-        let pipes = [input.as_raw_handle(), output.as_raw_handle()];
+        let local = diagnostic.is_none();
+        let (host, ends) = match diagnostic {
+            Some(private) => {
+                let (host, input, output) = private.prepare_launch()?;
+                (host, Some((input, output)))
+            }
+            None => {
+                image.local_command(container.nonce());
+                (local::listen(&container)?, None)
+            }
+        };
+        let pipes;
         // SAFETY: storage is pointer-aligned, covers size bytes and is never
         // resized. The guard is dropped before storage and both handle arrays.
         if unsafe { InitializeProcThreadAttributeList(list, CAPACITY, 0, &mut size) } == 0 {
@@ -339,20 +377,14 @@ impl ReaderJob {
         let attributes = Attributes(list);
         // SAFETY: container is not moved until after attributes is destroyed.
         unsafe { container.apply(&attributes)? };
-        for (key, values) in [
-            (PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs.as_slice()),
-            (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pipes.as_slice()),
-        ] {
-            // SAFETY: each value points at the designated array of live
-            // Windows handles, valid until the list is destroyed.
-            if unsafe {
-                UpdateProcThreadAttribute(
-                    attributes.0, 0, key as usize, values.as_ptr().cast(),
-                    std::mem::size_of_val(values), null_mut(), null(),
-                )
-            } == 0 {
-                return Err(Error::last_os_error());
-            }
+        // SAFETY: the job and array remain live through list destruction.
+        if unsafe {
+            UpdateProcThreadAttribute(
+                attributes.0, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                jobs.as_ptr().cast(), std::mem::size_of_val(&jobs), null_mut(), null(),
+            )
+        } == 0 {
+            return Err(Error::last_os_error());
         }
         // SAFETY: child_policy remains live through attribute-list destruction.
         if unsafe {
@@ -363,8 +395,28 @@ impl ReaderJob {
         } == 0 {
             return Err(Error::last_os_error());
         }
-        let created = image.create(&attributes, input.as_handle(), output.as_handle());
+        // Keep all setup, filesystem checks, callbacks and diagnostic I/O
+        // outside the inheritable interval. This whitelist constrains only
+        // our child. The caller must still exclude other inheriting launches.
+        let created = if let Some((input, output)) = &ends {
+            ReaderPipes::enable_inheritance(input, output)?;
+            pipes = [input.as_raw_handle(), output.as_raw_handle()];
+            // SAFETY: both copies and their array outlive the attributes.
+            if unsafe {
+                UpdateProcThreadAttribute(
+                    attributes.0, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    pipes.as_ptr().cast(), std::mem::size_of_val(&pipes), null_mut(), null(),
+                )
+            } == 0 {
+                return Err(Error::last_os_error());
+            }
+            image.create(&attributes, Some((input.as_handle(), output.as_handle())))
+        } else {
+            image.create(&attributes, None)
+        };
         drop(attributes);
+        drop(ends);
+        let created = created.inspect_err(|e| suspended::startup_error("CreateProcessW", e));
         if created.is_err() && option_env!("TRIAI_READER_PROBE") == Some("1") {
             let mut nested = 0;
             // SAFETY: the current process pseudo-handle is valid and the output is writable.
@@ -376,9 +428,7 @@ impl ReaderJob {
                     info.TotalProcesses, info.ActiveProcesses, info.TotalTerminatedProcesses);
             }
         }
-        // No spare host-side copy of the worker's ends may suppress EOF.
-        drop((input, output));
-        SuspendedReader::verified(self, created?, host, image, &container)
+        SuspendedReader::verified(self, created?, host, image, &container, local)
     }
 
     /// Check the original process handle while its initial thread is still

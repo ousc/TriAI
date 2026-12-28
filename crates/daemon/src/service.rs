@@ -80,11 +80,13 @@ impl Drop for Slot<'_> {
     }
 }
 
-#[cfg(all(unix,feature="search-text"))]
+#[cfg(feature="search-text")]
 pub mod text;
-#[cfg(all(target_os="linux",feature="search-text"))]
+#[cfg(feature="repository-sync")]
+mod source_index;
+#[cfg(feature="search-text")]
 pub mod position_source;
-#[cfg(all(target_os="linux",feature="search-text"))]
+#[cfg(feature="search-text")]
 mod position_pipe;
 #[cfg(all(target_os="linux",feature="repository-sync"))]
 mod call_source;
@@ -99,7 +101,7 @@ pub struct Policy{
     workspace:String,
     replay:bool,
     approved:BTreeMap<String,String>,
-    #[cfg(all(unix,feature="search-text"))]
+    #[cfg(feature="search-text")]
     #[serde(default)]
     text_search:Vec<text::Selection>,
 }
@@ -109,17 +111,28 @@ fn digest(package:&Package)->Result<String,Error>{
 }
 impl Policy {
     pub fn read(root:&Path,workspace:&str)->Result<Self,Error>{
-        Self::stamped(root,workspace).map(|(value,_)|value)
+        Self::stamped(root,workspace,false).map(|(value,_)|value)
     }
-    fn stamped(root:&Path,workspace:&str)->Result<(Self,Stamp),Error>{
+    fn stamped(root:&Path,workspace:&str,terminal:bool)->Result<(Self,Stamp),Error>{
         let (bytes,stamp)=private_stamped(&root.join("policy.json"))?;
         let value:Self=serde_json::from_slice(&bytes).map_err(|_|Error::Forbidden)?;
-        if workspace.trim().is_empty()||workspace!=value.workspace||value.approved.is_empty(){
+        if workspace.trim().is_empty()||workspace!=value.workspace{
             return Err(Error::Forbidden)
         }
-        #[cfg(windows)]
-        if value.replay{return Err(Error::Forbidden)}
-        #[cfg(all(unix,feature="search-text"))]
+        if value.approved.is_empty() {
+            // Only a managed Linux terminal may attach before the first
+            // readable package. An empty allowlist grants no read authority.
+            if !cfg!(all(target_os="linux",feature="repository-sync")) || !terminal
+                || value.replay || bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{')
+                || !matches!(root.join("initial.json").symlink_metadata(),
+                    Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(Error::Forbidden)
+            }
+            #[cfg(feature="search-text")]
+            if !value.text_search.is_empty(){return Err(Error::Forbidden)}
+        }
+        #[cfg(feature="search-text")]
         text::validate(&value)?;
         Ok((value,stamp))
     }
@@ -132,12 +145,32 @@ impl Policy {
 // Launch-time authorities (publisher and private host ports) stay at epoch 0.
 // Never acquire a catalog lock while holding this mutex. Publication checks
 // the policy from within the catalog transaction.
-struct PolicyWatch(Mutex<(u64,Option<Stamp>)>);
+// Owned by the desktop, outside the repository and client protocol.
+// Absence keeps unattended and pre-existing installations isolated.
+fn local_consent(root: &Path, workspace: &str) -> Result<Option<Stamp>, Error> {
+    let path = root.join("query-mode");
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if meta.is_file() && meta.len() <= 4096 => (),
+        _ => return Err(Error::Forbidden),
+    }
+    let (bytes, stamp) = private_stamped(&path)?;
+    if bytes == format!("local\n{workspace}\n").as_bytes() {
+        Ok(Some(stamp))
+    } else if bytes == format!("isolated\n{workspace}\n").as_bytes() {
+        Ok(None)
+    } else {
+        Err(Error::Forbidden)
+    }
+}
+
+struct PolicyWatch(Mutex<(u64,Option<Stamp>)>, Option<Stamp>);
 impl PolicyWatch {
     fn epoch(&self,root:&Path,policy:&Policy)->Result<u64,Error>{
         let mut state=self.0.lock().map_err(|_|Error::Forbidden)?;
-        let stamp=match Policy::stamped(root,&policy.workspace){
-            Ok((actual,stamp)) if &actual==policy=>stamp,
+        let stamp=match Policy::stamped(root,&policy.workspace,policy.approved.is_empty()){
+            Ok((actual,stamp)) if &actual==policy && self.1.is_none_or(|consent|
+                matches!(local_consent(root, &policy.workspace), Ok(Some(now)) if now == consent)) => stamp,
             _=>{
                 state.1=None;
                 return Err(Error::Forbidden)
@@ -186,6 +219,8 @@ fn failure(e:catalog::Error)->Error{
 /// The per-connection authorization is part of every index job, never returned
 /// to the requesting peer. Implementations must reject mismatched job bindings.
 pub trait SearchProvider:Send+Sync{
+    #[cfg(all(target_os="linux",feature="repository-sync",feature="search-text"))]
+    fn desktop_index(&self,_workspace:&str,_release:&str)->Option<text::DesktopIndex<'_>>{None}
     fn text_ready(&self,_workspace:&str,_release:&str)->bool{false}
     fn search(&self,package:&Package,scope:&Scope<'_>,request:&Request,authorization:&str)->Result<Value,Error>;
 }
@@ -194,6 +229,12 @@ type QueueObserver = Arc<dyn Fn(&Request, Duration) + Send + Sync>;
 
 /// Host-injected catalog, verifier and installed sibling worker.
 pub struct Service<V>{
+    #[cfg(feature="repository-sync")]
+    source_calls:source_index::Cache,
+    #[cfg(feature="repository-sync")]
+    routes:std::sync::OnceLock<crate::repository_sync::fleet::Routes>,
+    #[cfg(feature="repository-sync")]
+    installed_sync:std::sync::OnceLock<()>,
     pub catalog:Native<V>,
     root:PathBuf,
     policy:Policy,
@@ -203,6 +244,7 @@ pub struct Service<V>{
     search:Option<Arc<dyn SearchProvider>>,
     queue_observer:Option<QueueObserver>,
     membership:Shared,
+    membership_stats:triai_core::incremental::reuse::ReuseStats,
     admission:Admission,
     // Hold the directory handles until the catalog and its consumers have dropped.
     #[cfg(windows)]
@@ -222,8 +264,37 @@ struct ReplaySession {
     // immutable proof. The deterministic byte offset stays inside the host.
     continuation: Option<(String,String)>,
 }
+// One answer on one authenticated socket. No old read lease, row, object,
+// honey handle or cursor is retained. Replay always projects the new package.
+struct Membership {
+    owner: triai_core::session::Binding,
+    release: String,
+    context: [u8; 32],
+    inputs: [u8; 32],
+    member: bool,
+}
+
+#[cfg(feature="repository-sync")]
+use crate::repository_sync::fleet::Route;
+#[cfg(feature="repository-sync")]
+struct BranchRead {
+    approval: Option<(String,Stamp)>,
+    route: Route,
+    grant: Grant,
+    state: Box<State>,
+}
+#[cfg(feature="repository-sync")]
+impl Drop for BranchRead {
+    fn drop(&mut self){let _=self.route.store.revoke(&self.grant);}
+}
 #[derive(Default)]
 struct State{
+    #[cfg(feature="repository-sync")]
+    branches:BTreeMap<String,BranchRead>,
+    #[cfg(feature="repository-sync")]
+    delivering:Option<String>,
+    membership: Option<Membership>,
+    pending_membership: Option<Membership>,
     positions:BTreeMap<String,Position>,
     subjects:BTreeMap<String,Subject>,
     export:Option<ReplaySession>,
@@ -233,6 +304,14 @@ struct State{
 }
 impl State{
     fn finish_cursor(&mut self, delivered: bool) {
+        #[cfg(feature="repository-sync")]
+        if let Some(id)=self.delivering.take(){
+            if let Some(branch)=self.branches.get_mut(&id){branch.state.finish_cursor(delivered);}
+            return;
+        }
+        if let Some(answer) = self.pending_membership.take() {
+            if delivered { self.membership = Some(answer); }
+        }
         let Some(token) = self.provisional_cursor.take() else { return };
         if delivered { return; }
         self.positions.remove(&token);
@@ -244,6 +323,11 @@ impl State{
     }
 
     fn prune(&mut self, grant: &Grant) {
+        #[cfg(feature="repository-sync")]
+        self.branches.retain(|_,b|{
+            b.state.prune(&b.grant);
+            b.route.authorize().is_ok()
+        });
         self.positions.retain(|_, pos| pos.lease.revision(grant).is_ok());
         if self.export.as_ref().is_some_and(|page| page.pin.revision(grant).is_err()) {
             self.export = None;
@@ -257,6 +341,8 @@ impl State{
 }
 
 struct Running<'a,V>{
+    #[cfg(feature="repository-sync")]
+    routed:Option<(&'a Route,&'a Grant,&'a Option<(String,Stamp)>)>,
     host:&'a Service<V>,
     grant:&'a Grant,
     epoch:u64,
@@ -268,25 +354,70 @@ struct Running<'a,V>{
     frame:usize,
 }
 impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
+    fn approved_digest(&self,id:&str)->Option<&String>{
+        #[cfg(feature="repository-sync")]
+        if let Some((route,_,approval))=self.routed{
+            if route.release!=id{return None}
+            if let Some((hash,_))=approval{return Some(hash)}
+        }
+        self.host.policy.approved.get(id)
+    }
+    fn allows_package(&self,p:&Package)->bool{
+        self.approved_digest(&p.release).is_some_and(|hash|digest(p).as_ref()==Ok(hash))
+    }
+    fn read(&self,lease:&ReadLease)->catalog::Result<Package>{
+        #[cfg(feature="repository-sync")]
+        if let Some((route,_,_))=self.routed{return route.store.read(self.grant,lease)}
+        self.host.catalog.read(self.grant,lease)
+    }
+    fn authorize(&self)->Result<(),Error>{
+        #[cfg(feature="repository-sync")]
+        if let Some((route,parent,approval))=self.routed{
+            self.host.authorize_at(parent,self.epoch)?;
+            return self.host.check_branch(route,approval)
+        }
+        self.host.authorize_at(self.grant,self.epoch)
+    }
     fn check(&self)->Result<(),Error>{
         self.host.watch.active(self.epoch)?;
         self.stop.check(self.deadline)
     }
+    fn dispatch(&self, job: Job<'_>, check: impl Fn() -> Result<(),Error>) -> Result<Reply,Error> {
+        if self.host.watch.1.is_some() {
+            job.run_local(self.grant, || {
+                check()?;
+                self.authorize()
+            })
+        } else {
+            job.run_checked(&self.host.worker, self.grant, check)
+        }
+    }
     fn execute(&self,lease:&ReadLease,op:Operation)->Result<Reply,Error>{
         self.check()?;
-        let job=Job::prepare_checked(&self.host.catalog,self.grant,lease,&self.scope,op,BUDGET,
-            |p|self.host.policy.allows(p))?;
-        job.run_checked(&self.host.worker,self.grant,||self.check())
+        let job=Job::prepare_with_read(self.grant,lease,&self.scope,op,BUDGET,
+            |p|self.allows_package(p),||self.read(lease))?;
+        self.dispatch(job, ||self.check())
     }
 
-    fn membership(&self, lease:&ReadLease, req:Request)->Result<Value,Error>{
+    fn membership(&self, state:&mut State, lease:&ReadLease, req:Request)->Result<Value,Error>{
         let revision = lease.revision(self.grant).map_err(failure)?;
+        // Preserve every query and access parameter except the published
+        // revision. The worker compares the actual domain, plan and read set.
+        let mut args = req.args.clone();
+        args.as_object_mut().ok_or(Error::BadQuery)?.remove("release");
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &(
+            self.client.0, self.epoch, self.scope.workspace, self.scope.permissions,
+            &revision.rules, self.frame, BUDGET, &req.op, &args,
+        )).map_err(|_|Error::BadQuery)?;
+        let context: [u8;32] = hash.finalize().into();
+        let mut receipt = None;
         // IDs belong to transports and are deliberately excluded. The
         // service instance owns the immutable plan, worker and grant policy.
         let key = QueryKey {
             canonical: serde_json::to_string(&(
                 self.client.0, self.epoch, self.scope.workspace, self.scope.permissions,
-                &revision.id, &revision.rules, &revision.target.fingerprint,
+                &revision.id, self.approved_digest(&revision.id), &revision.rules, &revision.target.fingerprint,
                 self.frame, BUDGET, &req.op, &req.args,
             )).map_err(|_|Error::BadQuery)?,
             index_generation: revision.target.generation,
@@ -303,10 +434,18 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
             // This worker keeps the original read pin until process exit.
             // Its stop condition covers all waiters, not the initiating peer.
             worker.check()?;
-            let job=Job::prepare_checked(&self.host.catalog,self.grant,lease,&self.scope,
-                Operation::Wire{request:req,after:None},BUDGET,|p|self.host.policy.allows(p))?;
-            let Reply::Wire{value,next:None,issued}=job.run_checked(
-                &self.host.worker,self.grant,||{
+            let mut previous = None;
+            let job=Job::prepare_with_read(self.grant,lease,&self.scope,
+                Operation::Wire{request:req,after:None},BUDGET,|p|{
+                    if !self.allows_package(p) { return false; }
+                    previous = state.membership.as_ref().filter(|old|
+                        old.owner.check(self.grant).is_ok() && old.context == context
+                        && p.parent.as_ref() == Some(&old.release)
+                        && self.host.policy.approved.contains_key(&old.release)
+                    ).map(|old| (old.inputs, old.member));
+                    true
+                },||self.read(lease))?.compare_membership(previous.map(|(inputs,_)| inputs));
+            let Reply::Wire{value,next:None,issued}=self.dispatch(job, ||{
                     self.host.watch.active(self.epoch)?;
                     worker.check()
                 }
@@ -315,11 +454,33 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
                 || value["release"]!=revision.id || value["result"]["op"]!="ask" {
                 return Err(Error::BadFrame)
             }
-            value["result"]["member"].as_bool().ok_or(Error::BadFrame)
+            let result = &value["result"];
+            let inputs: [u8;32] = serde_json::from_value(result["inputs"].clone())
+                .map_err(|_|Error::BadFrame)?;
+            let (answer, reused) = match result.get("member") {
+                Some(Value::Bool(member)) => (*member, false),
+                Some(Value::Null) => {
+                    let (_, member) = previous.filter(|(old,_)| *old == inputs)
+                        .ok_or(Error::BadFrame)?;
+                    (member, true)
+                }
+                _ => return Err(Error::BadFrame),
+            };
+            receipt = Some((inputs, reused));
+            Ok(answer)
         })?;
-        self.host.authorize_at(self.grant,self.epoch)?;
+        self.authorize()?;
         lease.revision(self.grant).map_err(failure)?;
         self.check()?;
+        if let Some((inputs, reused)) = receipt {
+            let stats = &self.host.membership_stats;
+            let counter = if reused { &stats.refreshed } else { &stats.recomputed };
+            counter.fetch_add(1, Ordering::Relaxed);
+            state.pending_membership = Some(Membership {
+                owner: self.grant.binding(), context, inputs, member,
+                release: revision.id.clone(),
+            });
+        }
         Ok(json!({"workspace":self.scope.workspace,"release":revision.id,
                   "result":{"op":"ask","member":member}}))
     }
@@ -381,35 +542,95 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
         self.check()?;
         let store=&self.host.catalog;
         if req.args.get("workspace").is_some_and(|w|w!=self.scope.workspace){return Err(Error::Forbidden)}
+        if self.host.policy.approved.is_empty() {
+            // Management-only startup cannot transition into a reader. A
+            // later publication needs a fresh approved policy and startup.
+            if req.op!="context"{return Err(Error::Forbidden)}
+            req.validate(&self.scope,|_,_|false,&self.host.plan)?;
+            return Err(Error::NoRelease)
+        }
         if !matches!(req.op.as_str(),"context"|"search"|"references"|"trace"|"calls"|"impact"|"query"|"explain"){
             return Err(Error::Forbidden)
         }
-        let release=match req.args.get("release"){
-            Some(Value::String(id))=>id.clone(),
-            None if req.op=="context"=>store.current(self.grant).map_err(failure)?.ok_or(Error::NoRelease)?,
-            _=>return Err(Error::BadQuery)
+        let selector=match req.args.get("release"){
+            Some(Value::String(id))=>Some(id.as_str()),
+            None if req.op=="context"=>None,
+            _=>return Err(Error::BadQuery),
+        };
+        #[cfg(feature="repository-sync")]
+        if let Some(routes)=self.host.routes.get().filter(|_| {
+            // The installed application's context stays pinned to its own
+            // catalog. A branch query always names an approved release.
+            selector.is_some() || self.host.installed_sync.get().is_none()
+        }){
+            if let Some(route)=routes.resolve(selector)?{
+                let release=route.release.clone();
+                let approval=self.host.branch_approval(&release)?;
+                if selector.is_some_and(|id|id!=release) {return Err(Error::NoRelease)}
+                route.authorize()?;
+                if !state.branches.contains_key(&release){
+                    if state.branches.len()>=32 {
+                        let vacant=state.branches.iter().find(|(_,b)|b.state.positions.is_empty()
+                            && b.state.export.is_none() && b.state.subjects.is_empty())
+                            .map(|(k,_)|k.clone()).ok_or(Error::Busy)?;
+                        state.branches.remove(&vacant);
+                    }
+                    let grant=route.store.connect(format!("branch:{}:{}",self.client.0,self.scope.workspace))
+                        .map_err(failure)?;
+                    state.branches.insert(release.clone(),BranchRead{
+                        approval,route:route.clone(),grant,state:Box::default(),
+                    });
+                }
+                let branch=state.branches.get_mut(&release).ok_or(Error::Internal)?;
+                self.host.check_branch(&route,&branch.approval)?;
+                if !branch.route.same(&route){return Err(Error::StaleParent)}
+                let pin=route.store.pin(&branch.grant,&release,RULES,Instant::now()+TTL).map_err(failure)?;
+                let revision=pin.revision(&branch.grant).map_err(failure)?;
+                if revision.id!=release || revision.target.fingerprint!=route.fingerprint
+                    || !routes.resolve(selector)?.is_some_and(|r|r.same(&route)){
+                    return Err(Error::StaleParent)
+                }
+                let run=Running{
+                    routed:Some((&route,self.grant,&branch.approval)),host:self.host,grant:&branch.grant,epoch:self.epoch,
+                    scope:Scope{workspace:self.scope.workspace,permissions:self.scope.permissions},
+                    authorization:self.authorization,client:self.client,stop:self.stop,
+                    deadline:self.deadline,frame:self.frame,
+                };
+                state.delivering=Some(release.clone());
+                let out=run.process_pin(&mut branch.state,req,release,pin)?;
+                run.authorize()?;
+                return Ok(out)
+            }
+            if selector.is_some_and(|id|state.branches.contains_key(id)){return Err(Error::NoRelease)}
+        }
+        let release=match selector{
+            Some(id)=>id.to_owned(),
+            None=>store.current(self.grant).map_err(failure)?.ok_or(Error::NoRelease)?,
         };
         if !self.host.policy.approved.contains_key(&release){return Err(Error::NoRelease)}
         let pin=store.pin(self.grant,&release,RULES,Instant::now()+TTL).map_err(failure)?;
+        self.process_pin(state,req,release,pin)
+    }
+    fn process_pin(&self,state:&mut State,req:Request,release:String,pin:ReadLease)->Result<Value,Error>{
         req.validate(&self.scope,|_,r|r==release,&self.host.plan)?;
         // Search, pagination, honey and issued handles require independent
         // connection state. Only the validated boolean operation is shareable.
         if req.op=="query" && req.args["request"]["op"]=="ask" {
-            return self.membership(&pin,req);
+            return self.membership(state,&pin,req);
         }
         if let ("search",Some(provider))=(req.op.as_str(),&self.host.search){
             if req.args.get("cursor").is_some(){return Err(Error::BadCursor)}
-            let mut package=store.read(self.grant,&pin).map_err(failure)?;
-            if package.release!=release||package.schema!=RULES||!self.host.policy.allows(&package){
+            let mut package=self.read(&pin).map_err(failure)?;
+            if package.release!=release||package.schema!=RULES||!self.allows_package(&package){
                 return Err(Error::Forbidden)
             }
             package.objects.clear();
             package.sources.clear();
             package.approvals.clear();
-            self.host.authorize_at(self.grant,self.epoch)?;
+            self.authorize()?;
             self.check()?;
             let result=provider.search(&package,&self.scope,&req,self.authorization)?;
-            self.host.authorize_at(self.grant,self.epoch)?;
+            self.authorize()?;
             self.check()?;
             pin.revision(self.grant).map_err(failure)?;
             if result["workspace"]!=self.scope.workspace||result["release"]!=release{
@@ -418,15 +639,26 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
             return Ok(result)
         }
         if req.op=="explain"{return self.explain(state,&req,&release,pin)}
+        let entity_page=matches!(req.op.as_str(),"references"|"calls"|"trace"|"impact");
         let mut key=req.args.clone();
-        let supplied=key["request"].get("cursor").and_then(Value::as_str).map(str::to_owned);
-        if let Some(query)=key.get_mut("request").and_then(Value::as_object_mut){query.remove("cursor");}
+        let page=if entity_page{Some(&mut key)}else{key.get_mut("request")};
+        let supplied=page.and_then(Value::as_object_mut).and_then(|obj|obj.remove("cursor"))
+            .and_then(|token|token.as_str().map(str::to_owned));
+        let key=json!([req.op,key]);
         let (lease,after)=if let Some(token)=supplied{
             if state.positions.get(&token).is_none_or(|p|p.key!=key){return Err(Error::BadCursor)}
             let pos=state.positions.remove(&token).ok_or(Error::BadCursor)?;
             (pos.lease,Some(pos.after))
         }else{(pin,None)};
-        let Reply::Wire{mut value,next,issued}=self.execute(&lease,Operation::Wire{request:req,after})?
+        let reply=if req.op=="query" && req.args["request"]["op"]=="source_symbols" {
+            #[cfg(feature="repository-sync")]
+            { self.source_page(&lease,&req,after.as_deref())? }
+            #[cfg(not(feature="repository-sync"))]
+            { return Err(Error::IndexNotReady); }
+        }else{
+            self.execute(&lease,Operation::Wire{request:req,after})?
+        };
+        let Reply::Wire{mut value,next,issued}=reply
             else{return Err(Error::Internal)};
         // Reserve the entire reply before exposing any new honey handles.
         let additional=issued.iter().map(|(id,_,_)|id)
@@ -437,7 +669,8 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
             static TOKEN:AtomicU64=AtomicU64::new(1);
             let id=TOKEN.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).map_err(|_|Error::Busy)?;
             let token=format!("s{id}");
-            value["result"]["next_cursor"]=json!(token);
+            if entity_page { value["next_cursor"]=json!(token); }
+            else { value["result"]["next_cursor"]=json!(token); }
             state.provisional_cursor=Some(token.clone());
             state.positions.insert(token,Position{key,after,lease});
         }
@@ -454,16 +687,79 @@ fn response(id:String,out:Result<Value,Error>)->Response{
 }
 
 impl<V:EvidenceVerifier+Send+Sync> Service<V>{
+    // Separate host consent, scoped to one immutable package. A writable
+    // repository and its registry cannot grant access to query clients.
+    #[cfg(feature="repository-sync")]
+    fn branch_approval(&self, release:&str)->Result<Option<(String,Stamp)>,Error>{
+        if self.policy.approved.contains_key(release){return Ok(None)}
+        let hex=|v:&str|v.len()==64 && v.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'));
+        if self.installed_sync.get().is_none() || !release.strip_prefix("sync-").is_some_and(hex){
+            return Err(Error::NoRelease)
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Approval {workspace:String,release:String,sha256:String}
+        let (bytes,stamp)=private_stamped(&self.root.join(format!("read-{release}.json")))
+            .map_err(|_|Error::NoRelease)?;
+        let a:Approval=serde_json::from_slice(&bytes).map_err(|_|Error::NoRelease)?;
+        if a.workspace!=self.policy.workspace || a.release!=release || !hex(&a.sha256){
+            return Err(Error::NoRelease)
+        }
+        Ok(Some((a.sha256,stamp)))
+    }
+    #[cfg(feature="repository-sync")]
+    fn check_branch(&self,route:&Route,approval:&Option<(String,Stamp)>)->Result<(),Error>{
+        route.authorize()?;
+        if &self.branch_approval(&route.release)?!=approval{return Err(Error::Forbidden)}
+        Ok(())
+    }
+
+    #[cfg(feature="repository-sync")]
+    fn installed_repositories(self: &Arc<Self>)
+        -> Result<Option<(
+            Option<crate::repository_sync::installed::control::Control>,
+            crate::repository_sync::fleet::Fleet,
+        )>, Error>
+    where V: 'static {
+        use crate::repository_sync::installed::control;
+        let entries = crate::repository_sync::installed::entries(&self.root, &self.policy.workspace)?;
+        if entries.is_empty() { return Ok(None); }
+        self.installed_sync.set(()).map_err(|_| Error::Busy)?;
+        let fleet = self.start_repositories(entries)?;
+        let host = Arc::downgrade(self);
+        let live = Arc::new(move || host.upgrade().ok_or(Error::Forbidden)?.initial_policy());
+        let channel = control::serve(&self.root, &self.policy.workspace, &fleet, live)?;
+        // Tuple drop order stops the receiver before revoking its routes.
+        Ok(Some((channel, fleet)))
+    }
+
+    /// Bind an explicitly provisioned set of branch workers to this service.
+    /// The caller retains the fleet. Its shutdown revokes every route.
+    #[cfg(feature="repository-sync")]
+    pub fn start_repositories(
+        self: &Arc<Self>, entries: Vec<crate::repository_sync::fleet::Startup>,
+    ) -> Result<crate::repository_sync::fleet::Fleet, Error> {
+        use crate::repository_sync::fleet::Fleet;
+        self.initial_policy()?;
+        if self.routes.get().is_some() { return Err(Error::Busy); }
+        let fleet = Fleet::start(&self.root, &self.policy.workspace, entries)?;
+        self.initial_policy()?;
+        self.routes.set(fleet.routes()).map_err(|_|Error::Busy)?;
+        Ok(fleet)
+    }
+
     pub fn open(instance:&Instance,policy:Policy,verifier:V,worker:PathBuf)->Result<Self,Error>{
-        // Embedders can supply an existing instance and bypass prepare().
-        #[cfg(any(target_os="macos",windows))]
-        crate::reader::require_verified_reader()?;
+        Self::open_inner(instance,policy,verifier,worker,false)
+    }
+
+    fn open_inner(instance:&Instance,policy:Policy,verifier:V,worker:PathBuf,terminal:bool)->Result<Self,Error>{
         let root=instance.root().to_owned();
-        let (observed,stamp)=Policy::stamped(&root,&policy.workspace)?;
-        if !worker.is_absolute()||!worker.is_file()||observed!=policy{
+        let (observed,stamp)=Policy::stamped(&root,&policy.workspace,terminal)?;
+        let consent = local_consent(&root, &policy.workspace)?;
+        if observed != policy || (consent.is_none() && (!worker.is_absolute() || !worker.is_file())) {
             return Err(Error::Forbidden)
         }
-        let watch=Arc::new(PolicyWatch(Mutex::new((0,Some(stamp)))));
+        let watch=Arc::new(PolicyWatch(Mutex::new((0,Some(stamp))), consent));
         #[cfg(unix)]
         let objects=host::prepare_root(&root,&policy.workspace)?;
         #[cfg(windows)]
@@ -480,7 +776,10 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
         #[cfg(windows)]
         let store=Native::open_existing(db,archive,verifier).map_err(failure)?;
         let grant=store.connect("bootstrap".into()).map_err(failure)?;
-        if store.current(&grant).map_err(failure)?.is_none(){
+        let current=store.current(&grant).map_err(failure)?;
+        if policy.approved.is_empty() {
+            if current.is_some(){return Err(Error::Forbidden)}
+        } else if current.is_none(){
             #[cfg(windows)]
             return Err(Error::Forbidden);
             #[cfg(unix)]
@@ -495,20 +794,29 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
                     .map_err(|_|catalog::Error::Denied)).map_err(failure)?;
             }
         }
-        let current=store.current(&grant).map_err(failure)?.ok_or(Error::NoRelease)?;
-        let lease=store.pin(&grant,&current,RULES,Instant::now()+TTL).map_err(failure)?;
-        if !policy.allows(&store.read(&grant,&lease).map_err(failure)?){return Err(Error::Forbidden)}
+        if !policy.approved.is_empty() {
+            let current=store.current(&grant).map_err(failure)?.ok_or(Error::NoRelease)?;
+            let lease=store.pin(&grant,&current,RULES,Instant::now()+TTL).map_err(failure)?;
+            if !policy.allows(&store.read(&grant,&lease).map_err(failure)?){return Err(Error::Forbidden)}
+        }
         store.revoke(&grant).map_err(failure)?;
         let quota=Quota{queued:1,running:READ_LIMIT,parallelism:READ_LIMIT,
             bytes:READ_LIMIT*crate::protocol::MAX_FRAME as usize};
         let membership=Shared::new(Scheduler::new(Limits{global:quota,per_client:quota})?);
         let service=Self{
+            #[cfg(feature="repository-sync")]
+            source_calls:Default::default(),
+            #[cfg(feature="repository-sync")]
+            routes:std::sync::OnceLock::new(),
+            #[cfg(feature="repository-sync")]
+            installed_sync:std::sync::OnceLock::new(),
             root,policy,watch,worker,catalog:store,plan:Plan::embedded().map_err(|_|Error::Internal)?,
             search:None,queue_observer:None,membership,admission:Admission::default(),
+            membership_stats:Default::default(),
             #[cfg(windows)]
             _root_guard:root_guard,
         };
-        #[cfg(all(unix,feature="search-text"))]
+        #[cfg(feature="search-text")]
         let service=service.configure_search()?;
         service.initial_policy()?;
         Ok(service)
@@ -529,6 +837,13 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
     /// Host-side aggregate only. No grant, expression or release leaves here.
     pub fn active_membership_readers(&self)->usize { self.membership.readers() }
 
+    /// Completed isolated asks (full evaluations, equal-input reuses).
+    /// Waiters sharing an in-flight computation do not count as new jobs.
+    pub fn membership_counts(&self) -> (u64, u64) {
+        (self.membership_stats.recomputed.load(Ordering::Relaxed),
+         self.membership_stats.refreshed.load(Ordering::Relaxed))
+    }
+
     /// Explicit host maintenance only. Never expose historical identifiers
     /// through the reader socket, or return a partial count for hidden roots.
     pub fn audit_retention(&self, grant: &Grant) -> Result<crate::retention::Report, Error> {
@@ -542,12 +857,13 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
         Ok(report)
     }
 
-    /// Confirm the installed worker can enter isolation, decode the wire
-    /// protocol and read the current release before reporting readiness.
+    /// Read the current release through the selected query mode before READY.
     pub fn check_worker(&self)->Result<(),Error>{
         let grant=self.catalog.connect("readiness".into()).map_err(failure)?;
         let rights=BTreeSet::from([Permission::Read]);
         let run=Running{
+            #[cfg(feature="repository-sync")]
+            routed:None,
             host:self,grant:&grant,epoch:0,scope:Scope{workspace:&self.policy.workspace,permissions:&rights},
             authorization:"",client:Client(0),stop:&Stop::default(),deadline:Instant::now()+DEADLINE,
             frame:crate::protocol::MAX_FRAME as usize,
@@ -649,7 +965,10 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
                     let deadline = enqueued + DEADLINE;
-                    let run=Running{host:self,grant:&grant,epoch,scope:scope(),authorization:&authorization,client,stop:&stop,deadline,frame};
+                    let run=Running{
+                        #[cfg(feature="repository-sync")]
+                        routed:None,
+                        host:self,grant:&grant,epoch,scope:scope(),authorization:&authorization,client,stop:&stop,deadline,frame};
                     let pending=queued.lock().unwrap().remove(&id);
                     let out=self.admission.acquire(deadline,||run.check()).and_then(|_slot|{
                         let (req,_ticket)=pending.ok_or(Error::Cancelled)?;
@@ -662,6 +981,12 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
                     let mut delivery=writer.lock().unwrap();
                     active.lock().unwrap().remove(&id);
                     let access=self.authorize_at(&grant,epoch);
+                    #[cfg(feature="repository-sync")]
+                    let access=access.and_then(|_|match &state.delivering {
+                        Some(id)=>state.branches.get(id).ok_or(Error::Forbidden)
+                            .and_then(|b|self.check_branch(&b.route,&b.approval)),
+                        None=>Ok(()),
+                    });
                     let retired=access.is_err();
                     let out=access.and_then(|_|run.check()).and(out);
                     let success=out.is_ok();
@@ -708,14 +1033,24 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
 
 #[cfg(unix)]
 fn prepare(root:&Path,workspace:&str,worker:&Path)->Result<(Instance,Arc<Service<Policy>>),Error>{
+    prepare_inner(root,workspace,worker,false)
+}
+
+#[cfg(unix)]
+fn prepare_inner(root:&Path,workspace:&str,worker:&Path,terminal:bool)->Result<(Instance,Arc<Service<Policy>>),Error>{
     if !root.is_absolute(){return Err(Error::Forbidden)}
-    // Refuse unsupported confinement before creating the lock or socket.
-    #[cfg(target_os="macos")]
-    crate::reader::require_verified_reader()?;
     let instance=Instance::acquire(root).map_err(|_|Error::Forbidden)?;
-    let policy=Policy::read(instance.root(),workspace)?;
-    let service=Arc::new(Service::open(&instance,policy.clone(),policy,worker.to_owned())?);
-    service.check_worker()?;
+    let (policy,stamp)=Policy::stamped(instance.root(),workspace,terminal)?;
+    let service=Arc::new(Service::open_inner(&instance,policy.clone(),policy,worker.to_owned(),terminal)?);
+    if service.policy.approved.is_empty() {
+        // There is no reader in this mode. Recheck identity before the
+        // management supervisor can accept work and on every later probe.
+        let (current,observed)=Policy::stamped(instance.root(),workspace,terminal)?;
+        if !terminal || current!=service.policy || stamp!=observed{return Err(Error::Forbidden)}
+        service.initial_policy()?;
+    } else {
+        service.check_worker()?;
+    }
     Ok((instance,service))
 }
 
@@ -753,10 +1088,9 @@ pub fn launch_tui(image:&Path)->Result<(),Error>{
 
 #[cfg(unix)]
 fn launch_inner(terminal:Option<&Path>,publisher_enabled:bool)->Result<(),Error>{
-    // Darwin serves only the read socket. Reject inherited private grants
-    // before opening the store, even if the corresponding feature was built.
+    // Excerpt access has its own parent-bound channel.
     #[cfg(not(target_os="linux"))]
-    if publisher_enabled || terminal.is_some() || ["TRIAI_POSITION_GRANT","TRIAI_REPOSITORY_SYNC_FD","TRIAI_TUI_FD"]
+    if publisher_enabled || terminal.is_some() || ["TRIAI_REPOSITORY_SYNC_FD","TRIAI_TUI_FD"]
         .into_iter().any(|key|std::env::var_os(key).is_some()){
         return Err(Error::Forbidden)
     }
@@ -764,9 +1098,13 @@ fn launch_inner(terminal:Option<&Path>,publisher_enabled:bool)->Result<(),Error>
     let workspace=std::env::var("TRIAI_WORKSPACE").map_err(|_|Error::Forbidden)?;
     let worker=std::env::current_exe().map_err(|_|Error::Internal)?.with_file_name("triai-reader");
     let (instance,service)=prepare(&root,&workspace,&worker)?;
-    #[cfg(all(target_os="linux",feature="search-text"))]
+    #[cfg(feature="repository-sync")]
+    let _fleet = if terminal.is_none() && !publisher_enabled {
+        service.installed_repositories()?
+    } else { None };
+    #[cfg(feature="search-text")]
     let positions=position_pipe::configured(&service.policy)?;
-    #[cfg(all(target_os="linux",not(feature="search-text")))]
+    #[cfg(not(feature="search-text"))]
     if std::env::var_os("TRIAI_POSITION_GRANT").is_some(){return Err(Error::Forbidden)}
     #[cfg(target_os="linux")]
     let mut tui=if let Some(image)=terminal{
@@ -779,7 +1117,7 @@ fn launch_inner(terminal:Option<&Path>,publisher_enabled:bool)->Result<(),Error>
     if publisher_enabled {
         publisher::start(Arc::clone(&service))?;
     }
-    #[cfg(all(target_os="linux",feature="search-text"))]
+    #[cfg(feature="search-text")]
     if let Some(pipe)=positions{pipe.start(Arc::clone(&service))?;}
     let mut workers:Vec<std::thread::JoinHandle<()>>=Vec::new();
     loop{
@@ -809,10 +1147,12 @@ fn launch_inner(terminal:Option<&Path>,publisher_enabled:bool)->Result<(),Error>
 
 #[cfg(all(target_os="linux",feature="repository-sync"))]
 pub use installation::{RepositoryService,launch_with_repositories};
+#[cfg(all(target_os="linux",feature="repository-sync"))]
+pub(crate) use installation::launch_terminal_repositories;
 
 #[cfg(all(target_os="linux",feature="repository-sync"))]
 mod installation {
-    use super::{Error,Instance,Policy,Service,Shutdown,prepare,ready};
+    use super::{Error,Instance,Policy,Service,Shutdown,prepare_inner,ready};
     use crate::repository_sync::fleet::{Fleet,Startup};
     use crate::review::persistent::{Rebuild,Submission};
     use std::{
@@ -932,14 +1272,18 @@ mod installation {
         /// Separate opt-in for workspace release summaries. Neither an archive
         /// grant nor the ability to sync a repository implies history access.
         pub fn open_desktop_with_publications(&mut self,repository:&str,image:&Path)->Result<(),Error>{
+            self.open_authorized_window(repository,image,None)
+        }
+        pub(crate) fn open_authorized_window(&mut self,repository:&str,image:&Path,
+            bindings:Option<crate::repository_sync::port::editor::Grant>)->Result<(),Error>{
             if !self.running(){return Err(Error::Internal)}
             if !self.repository_running(repository){return Err(Error::Forbidden)}
             let directory=super::directory::authorized(Arc::clone(&self.service),repository)?;
             let fleet=self.fleet.as_mut().ok_or(Error::Internal)?;
             let permits=fleet.call_permits(repository)?;
             let source=super::call_source::authorized(Arc::clone(&self.service),repository,permits)?;
-            let read=super::publications::bind(Arc::clone(&self.service),permits)?;
-            fleet.open_desktop_with_publications(repository,image,&self.instance,read,directory,source)
+            let read=super::publications::bind(Arc::clone(&self.service),permits,repository)?;
+            fleet.open_desktop_with_publications(repository,image,&self.instance,read,(directory,source),bindings)
         }
         /// A release can span several repositories. The trusted installation
         /// must select the exact R18 tuples approved for this repository.
@@ -1000,8 +1344,20 @@ mod installation {
     pub fn launch_with_repositories(
         root:&Path,workspace:&str,reader:&Path,entries:Vec<Startup>,
     )->Result<RepositoryService,Error>{
+        launch_repositories(root,workspace,reader,entries,false)
+    }
+
+    pub(crate) fn launch_terminal_repositories(
+        root:&Path,workspace:&str,reader:&Path,entries:Vec<Startup>,
+    )->Result<RepositoryService,Error>{
+        launch_repositories(root,workspace,reader,entries,true)
+    }
+
+    fn launch_repositories(
+        root:&Path,workspace:&str,reader:&Path,entries:Vec<Startup>,terminal:bool,
+    )->Result<RepositoryService,Error>{
         if entries.is_empty(){return Err(Error::BadQuery)}
-        let (instance,service)=prepare(root,workspace,reader)?;
+        let (instance,service)=prepare_inner(root,workspace,reader,terminal)?;
         instance.set_nonblocking(true).map_err(|_|Error::Internal)?;
         let instance=Arc::new(instance);
         // Bind the window to the same policy epoch as its private readers.
@@ -1010,6 +1366,7 @@ mod installation {
         let fleet=Fleet::start_checked(instance.root(),workspace,entries,Some(Arc::new(move||
             authority.upgrade().ok_or(Error::Forbidden)?.initial_policy()
         )))?;
+        service.routes.set(fleet.routes()).map_err(|_|Error::Internal)?;
         let endpoint=Arc::clone(&instance);
         let (commands,requests)=mpsc::channel();
         let serving=Arc::clone(&service);

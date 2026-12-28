@@ -44,6 +44,16 @@ struct Image{
     revision:String,
     proposals:BTreeMap<String,Submission>,
     jobs:BTreeMap<String,Rebuild>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    withdrawals:BTreeMap<String,Withdrawal>,
+}
+
+#[derive(Serialize,Deserialize,Clone,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Withdrawal {
+    pub reviewer:String,
+    pub previous:String,
+    pub job_id:String,
 }
 
 fn digest(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
@@ -81,6 +91,13 @@ impl Image {
             }
             queue.reviewed.insert(id.clone(),(job.decision.clone(),job.job_id.clone()));
         }
+        for (id,w) in &self.withdrawals {
+            if self.jobs.contains_key(id) || !self.proposals.contains_key(id)
+                || w.reviewer.trim().is_empty() || w.previous.is_empty()
+                || w.job_id != key(("review-withdraw/1",&self.workspace,&self.release,
+                    &self.revision,&w.reviewer,id,&w.previous))?
+            { return Err(Error::ReplayMismatch); }
+        }
         Ok(queue)
     }
 
@@ -114,7 +131,7 @@ impl<'a> Session<'a>{
         authorize()?;
         let storage=Storage::new(dir,heads,workspace,release)?;
         storage.initialize(&Image{workspace:workspace.into(),release:release.into(),revision:revision.into(),
-            proposals:BTreeMap::new(),jobs:BTreeMap::new()},authorize)
+            proposals:BTreeMap::new(),jobs:BTreeMap::new(),withdrawals:BTreeMap::new()},authorize)
     }
 
     pub fn open(dir:&Path,heads:&Path,workspace:&str,release:&str,revision:&str,actor:Actor<'a>,plan:&'a Plan)->Result<Self,Error>{
@@ -192,6 +209,7 @@ impl<'a> Session<'a>{
         let queue = image.restore()?;
         let rows = queue.candidates.into_iter().map(|(id, proposal)| {
             let status = match queue.reviewed.get(&id) {
+                None if image.withdrawals.contains_key(&id) => "withdrawn",
                 None => "pending",
                 Some((vote, _)) if vote.accept => "confirmed",
                 Some(_) => "rejected",
@@ -241,7 +259,7 @@ impl<'a> Session<'a>{
         };
         let mut image = self.read()?;
         image.restore()?;
-        if !image.proposals.contains_key(proposal) {
+        if !image.proposals.contains_key(proposal) || image.withdrawals.contains_key(proposal) {
             return Err(Error::StaleParent);
         }
         let decision = Decision {
@@ -262,6 +280,68 @@ impl<'a> Session<'a>{
         image.jobs.insert(proposal.to_owned(), vote);
         self.storage.commit_checked(&image, &check)?;
         Ok(job_id)
+    }
+
+    /// The parent package is pinned by the authenticated desktop service.
+    /// A withdrawal schedules a child decision, never rewrites a vote.
+    pub(crate) fn withdraw(&self, scope:&Scope<'_>, proposal:&str, previous:&str,
+        parent:&triai_core::package::Package, authorize:&dyn Fn()->Result<(),Error>,
+    )->Result<String,Error>{
+        use triai_core::package::Nat;
+        let reviewer=self.reviewer(scope)?;
+        let _lock=WRITE.lock().map_err(|_|Error::Internal)?;
+        authorize()?;
+        if parent.release!=self.release {return Err(Error::StaleParent)}
+        let head=self.storage.current()?;
+        let check=||{
+            authorize()?;
+            if self.storage.current()?!=head{return Err(Error::StaleParent)}
+            Ok(())
+        };
+        let mut image=self.read()?;
+        image.restore()?;
+        if image.jobs.contains_key(proposal){return Err(Error::StaleParent)}
+        let submission=image.proposals.get(proposal).ok_or(Error::StaleParent)?;
+        let row=&submission.proposal;
+        let nat=|s:&str|->Result<Nat,Error>{
+            if s.len()>128{return Err(Error::BadSource)}
+            let n:Nat=serde_json::from_str(s).map_err(|_|Error::BadSource)?;
+            if n.to_string()!=s{return Err(Error::BadSource)}
+            Ok(n)
+        };
+        let snapshot=nat(previous)?;
+        let item=nat(&row.item)?;
+        let task=nat(&row.task)?;
+        let fragment=nat(&row.fragment)?;
+        let claim=nat(&row.claim)?;
+        let full=|name:&str,args:Vec<Nat>,bytes:&[u8]|parent.sources.iter().any(|s|
+            s.0.0==name && s.0.1==args && s.2==Nat::default()
+            && s.3==Nat::from(bytes.len() as u64)
+            && parent.objects.iter().any(|(id,raw)|id==&s.1&&raw.as_slice()==bytes));
+        if !parent.rows.contains(&("published".into(),vec![snapshot.clone(),item.clone()]))
+            || !parent.rows.contains(&("candidateAt".into(),vec![snapshot,fragment.clone(),claim.clone(),item.clone()]))
+            || !full("taskInput",vec![task.clone(),fragment],&submission.input)
+            || !full("candidateItem",vec![task,item,claim],&submission.response)
+        {return Err(Error::BadSource)}
+        let job_id=key(("review-withdraw/1",&self.workspace,&self.release,&self.revision,
+            reviewer,proposal,previous))?;
+        let w=Withdrawal{reviewer:reviewer.into(),previous:previous.into(),job_id:job_id.clone()};
+        check()?;
+        if let Some(old)=image.withdrawals.get(proposal){
+            if old!=&w{return Err(Error::StaleParent)}
+            return Ok(job_id);
+        }
+        image.withdrawals.insert(proposal.into(),w);
+        image.restore()?;
+        self.storage.commit_checked(&image,&check)?;
+        Ok(job_id)
+    }
+
+    pub fn withdrawals(&self,scope:&Scope<'_>)->Result<BTreeMap<String,Withdrawal>,Error>{
+        self.reviewer(scope)?;
+        let image=self.read()?;
+        image.restore()?;
+        Ok(image.withdrawals)
     }
 
     /// Admit a trusted manifest with one head switch, independent of its size.
@@ -395,7 +475,8 @@ impl Archive for Transaction<'_,'_>{
         }
         let id=self.session.decisions.values().find(|job|&job.decision==d).ok_or(Error::Forbidden)?;
         if self.image.job_id(d,&id.original)?!=id.job_id{return Err(Error::BadSource)}
-        if self.image.jobs.insert(d.proposal.clone(),id.clone()).is_some(){return Err(Error::StaleParent)}
+        if self.image.withdrawals.contains_key(&d.proposal)
+            || self.image.jobs.insert(d.proposal.clone(),id.clone()).is_some(){return Err(Error::StaleParent)}
         self.dirty=true;
         Ok(id.job_id.clone())
     }

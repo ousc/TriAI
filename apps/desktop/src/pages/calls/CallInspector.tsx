@@ -1,6 +1,7 @@
 import type { Release } from '../../api/contracts'
 import { navigate } from '../../navigation/routes'
 import { EventTimeline, type TimedEvent } from './EventTimeline'
+export { DispatchInspector } from './DispatchInspector'
 
 export type Hop = {
   name:string; location:string; repository:string; commit:string; target:string

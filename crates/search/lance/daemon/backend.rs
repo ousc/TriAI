@@ -1,12 +1,16 @@
 //! Offline only. A job can reopen a partition only after the host prepared
 //! its exact scope, selection and independently approved installation.
 use sha2::{Digest, Sha256};
+#[cfg(all(target_os="linux",target_arch="x86_64"))]
 use std::{
-    cell::Cell,
     fs::{self, OpenOptions},
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::{Component, Path, PathBuf},
+    path::Component,
+};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -16,7 +20,7 @@ use triai_daemon::{protocol::Error, service::text::{VectorBackend, VectorPartiti
 use triai_search_lance::{
     catalog::{Catalog, Key},
     chunks::Corpus,
-    embedding::Installation,
+    embedding::{Installation,InstalledWorker},
     vector::{LocalEncoder, Vector},
 };
 
@@ -24,13 +28,23 @@ const MAX_MANIFEST: u64 = 1 << 20;
 const TIMEOUT: Duration = Duration::from_secs(25);
 
 struct Binding {
+    #[cfg(all(target_os="linux",target_arch="x86_64"))]
     root: PathBuf,
     manifest: String,
     generation: String,
+    bundled: Option<Arc<Bundle>>,
+}
+
+struct Bundle {
+    directory: PathBuf,
+    bytes: Vec<u8>,
+    pin: String,
+    worker: Arc<dyn InstalledWorker>,
 }
 
 pub struct Backend {
     runtime: Arc<Runtime>,
+    bundled: Option<Arc<Bundle>>,
 }
 
 struct Partition {
@@ -40,10 +54,30 @@ struct Partition {
     key: Key,
 }
 
+#[cfg(all(target_os="linux",target_arch="x86_64"))]
 pub fn new() -> Result<Backend, Error> {
+    backend(None)
+}
+
+/// This installation is read-only. The host retains the asset locks in
+/// the worker; no file is copied to or discovered from a repository. The
+/// separately approved policy must name this exact manifest too.
+pub(crate) fn bundled(directory:PathBuf, bytes:Vec<u8>, pin:String, worker:Arc<dyn InstalledWorker>)
+    -> Result<Backend,Error> {
+    if !digest(&pin) || !directory.is_absolute() || bytes.len() as u64 > MAX_MANIFEST
+        || format!("{:x}",Sha256::digest(&bytes)) != pin || !worker.authorized(&directory,&pin)
+        || directory.canonicalize().map_err(|_|Error::Forbidden)? != directory {
+        return Err(Error::Forbidden);
+    }
+    triai_search_lance::embedding::preflight(&directory,&bytes,&pin).map_err(|_|Error::Forbidden)?;
+    if !worker.authorized(&directory,&pin){return Err(Error::Forbidden)}
+    backend(Some(Arc::new(Bundle{directory,bytes,pin,worker})))
+}
+
+fn backend(bundled:Option<Arc<Bundle>>) -> Result<Backend, Error> {
     let runtime = Builder::new_multi_thread().worker_threads(2).enable_all()
         .build().map_err(|_| Error::Internal)?;
-    Ok(Backend { runtime: Arc::new(runtime) })
+    Ok(Backend { runtime: Arc::new(runtime), bundled })
 }
 
 // A denial must survive nested I/O errors and cannot become a hybrid
@@ -62,6 +96,7 @@ fn digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+#[cfg(all(target_os="linux",target_arch="x86_64"))]
 fn private_dir(path: &Path) -> Result<(), Error> {
     let meta = path.symlink_metadata().map_err(|_| Error::IndexNotReady)?;
     if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o7077 != 0 {
@@ -71,9 +106,27 @@ fn private_dir(path: &Path) -> Result<(), Error> {
 }
 
 impl Binding {
-    fn load(&self, corpus: &Corpus) -> Result<(PathBuf, Vec<u8>, VectorConfig), Error> {
-        if !digest(&self.manifest) || !digest(&self.generation) ||
-            self.root.canonicalize().map_err(|_| Error::Forbidden)? != self.root {
+    fn authorized(&self) -> bool {
+        match &self.bundled {
+            Some(bundle) => self.manifest == bundle.pin &&
+                bundle.worker.authorized(&bundle.directory,&self.manifest),
+            None => cfg!(all(target_os="linux",target_arch="x86_64")),
+        }
+    }
+    fn encoder<'a>(&'a self,dir:&'a Path,bytes:&'a [u8],config:&VectorConfig)
+        ->Result<LocalEncoder<'a>,Error> {
+        if !self.authorized(){return Err(Error::Forbidden)}
+        let encoder=LocalEncoder::open(dir,bytes,&self.manifest,TIMEOUT,config)
+            .map_err(|_|Error::IndexNotReady)?;
+        match &self.bundled {
+            Some(bundle)=>encoder.with_worker(bundle.worker.as_ref()).map_err(|_|Error::Forbidden),
+            None=>Ok(encoder),
+        }
+    }
+
+    #[cfg(all(target_os="linux",target_arch="x86_64"))]
+    fn store_assets(&self) -> Result<(PathBuf,Vec<u8>,Installation),Error> {
+        if self.root.canonicalize().map_err(|_| Error::Forbidden)? != self.root {
             return Err(Error::Forbidden);
         }
         let models = self.root.join("search-models");
@@ -108,6 +161,23 @@ impl Binding {
                 }
             }
         }
+        Ok((dir,bytes,spec))
+    }
+
+    fn load(&self, corpus: &Corpus) -> Result<(PathBuf, Vec<u8>, VectorConfig), Error> {
+        if !digest(&self.manifest) || !digest(&self.generation) || !self.authorized() {
+            return Err(Error::Forbidden);
+        }
+        let (dir,bytes,spec) = match &self.bundled {
+            Some(bundle) => {
+                let spec:Installation=serde_json::from_slice(&bundle.bytes).map_err(|_|Error::Forbidden)?;
+                (bundle.directory.clone(),bundle.bytes.clone(),spec)
+            }
+            #[cfg(all(target_os="linux",target_arch="x86_64"))]
+            None=>self.store_assets()?,
+            #[cfg(not(all(target_os="linux",target_arch="x86_64")))]
+            None=>return Err(Error::IndexNotReady),
+        };
         let config = VectorConfig {
             model: format!("{}@{}", spec.model, spec.weights.sha256),
             tokenizer: spec.tokenizer.sha256,
@@ -121,18 +191,26 @@ impl Binding {
 }
 
 impl VectorBackend for Backend {
-    fn prepare(&self, root: &Path, catalog: &Catalog, corpus: &Corpus, manifest: &str,
+    fn prepare(&self, _root: &Path, catalog: &Catalog, corpus: &Corpus, manifest: &str,
         generation: &str, authorized: &dyn Fn() -> bool)
         -> Result<(VectorConfig, Box<dyn VectorPartition>), Error> {
         let denied = Cell::new(false);
-        let allowed = latched(authorized, &denied);
-        if !allowed() { return Err(Error::Forbidden); }
+        if let Some(bundle)=&self.bundled {
+            if bundle.pin != manifest {return Err(Error::IndexNotReady)}
+            if bundle.directory.starts_with(catalog.directory()) ||
+                catalog.directory().starts_with(&bundle.directory) {return Err(Error::Forbidden)}
+        }
         let binding = Binding {
-            root: root.into(), manifest: manifest.into(), generation: generation.into(),
+            #[cfg(all(target_os="linux",target_arch="x86_64"))]
+            root:_root.into(),
+            manifest: manifest.into(), generation: generation.into(),
+            bundled:self.bundled.clone(),
         };
+        let live=||authorized() && binding.authorized();
+        let allowed = latched(&live, &denied);
+        if !allowed() { return Err(Error::Forbidden); }
         let (dir, bytes, config) = binding.load(corpus)?;
-        let encoder = LocalEncoder::open(&dir, &bytes, manifest, TIMEOUT, &config)
-            .map_err(|_| Error::IndexNotReady)?;
+        let encoder = binding.encoder(&dir, &bytes, &config)?;
         let key = Key::new(corpus.scope(), &Source::Vector(config.clone())).map_err(|_| Error::Internal)?;
         if !allowed() { return Err(Error::Forbidden); }
         // Build only on absence. Corrupt generations must stay unavailable.
@@ -143,6 +221,11 @@ impl VectorBackend for Backend {
                     return Err(Error::IndexNotReady);
                 }
                 encoder.build_guarded(catalog, corpus, allowed).await.map_err(|_| Error::IndexNotReady)?;
+            } else if self.bundled.is_some() {
+                // An old table proves nothing about the currently authorized
+                // worker. Send no corpus fragment for this readiness check.
+                let probe=encoder.encode_guarded("triAI",allowed).map_err(|_|Error::IndexNotReady)?;
+                if probe.iter().all(|v|*v==0.0){return Err(Error::IndexNotReady)}
             }
             Ok::<(), Error>(())
         });
@@ -160,7 +243,8 @@ impl VectorPartition for Partition {
     fn search(&self, corpus: &Corpus, job: &search::Job, text: &str,
         authorized: &dyn Fn() -> bool) -> Result<search::Batch, Error> {
         let denied = Cell::new(false);
-        let allowed = latched(authorized, &denied);
+        let live=||authorized() && self.binding.authorized();
+        let allowed = latched(&live, &denied);
         let Source::Vector(requested) = &job.source else { return Err(Error::BadQuery) };
         if !allowed() || &job.scope != corpus.scope() || job.request.is_empty() {
             return Err(Error::Forbidden);
@@ -169,8 +253,7 @@ impl VectorPartition for Partition {
         if key != self.key { return Err(Error::Forbidden); }
         let (dir, bytes, config) = self.binding.load(corpus)?;
         if &config != requested { return Err(Error::Forbidden); }
-        let encoder = LocalEncoder::open(&dir, &bytes, &self.binding.manifest, TIMEOUT, &config)
-            .map_err(|_| Error::IndexNotReady)?;
+        let encoder = self.binding.encoder(&dir, &bytes, &config)?;
         if !allowed() { return Err(Error::Forbidden); }
         let result = self.runtime.block_on(async {
             let vector = Vector::open(&self.catalog, corpus, &config).await

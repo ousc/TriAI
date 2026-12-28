@@ -4,6 +4,8 @@ use crate::{contract::Report, runtime};
 use std::{collections::BTreeSet, ops::Range};
 use triai_core::package::{Nat, Row};
 
+pub mod native;
+
 pub struct Foreign {
     pub declaration: Nat,
     pub symbol: Nat,

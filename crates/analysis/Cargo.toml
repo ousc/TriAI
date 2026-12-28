@@ -11,6 +11,8 @@ name = "triai-analyzer"
 path = "src/bin/triai-analyzer.rs"
 
 [dependencies]
+base64 = "0.22"
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 notify = "8"
 cap-std = "3"
 gix = { version = "=0.73.0", default-features = false }
@@ -27,3 +29,9 @@ tree-sitter-json = "=0.24.8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem", "Win32_System_Threading",
+] }
