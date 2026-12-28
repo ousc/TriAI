@@ -284,7 +284,7 @@ fn project(flow:&Flow)->Option<Vec<Value>>{
         if applicable.is_none()&&has_doc&&!unknown{applicable=Some(false);}
         let excluded=covered&&applicable==Some(true)&&cert.is_some()&&evaluator.member("R69",&key).ok()?;
         for member in members{
-            let rejected=evaluator.member("R68",&[snap.clone(),member.item,claim.clone()]).ok()?;
+            let rejected=evaluator.member("R68",&[snap.clone(),member.item.clone(),claim.clone()]).ok()?;
             let history=history::project(&package,&evaluator,&origins,&key,&member,
                 &bindings.get(&member.id)?.history,&mut history_budget);
             scopes.push(json!({"proposal":member.id,"snapshot":snap.to_string(),"certificate":cert,
