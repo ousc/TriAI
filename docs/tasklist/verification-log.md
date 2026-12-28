@@ -1290,3 +1290,10 @@
 ### 2026-12-28 · 资源与安装包清单
 
 25.04 已接入锁定归档的库声明、许可参考文本与前端来源映射。27.06 使用本机 GPG 签署五件安装包的摘要清单，构建不持有签名凭据。开发 380/380，测试 53/106。本轮仅静态核对，未生成安装包或实际签名。实际随包许可、分发审批和成品验签仍待核对。
+
+### 2026-12-28 · 安装包与脱仓查询
+
+- Ubuntu 24.04 x86_64，8d555c9。运行 tools/dev/linux_desktop.py 和 tools/release/linux/verify_package.py。Deb 与 AppImage 解包后分别打开生产窗口，核对 CLI、两种语法的字节区间及独立服务的两页结果。7d6825b 分开验证 SquashFS 原始权限与运行时解包权限。未做系统级安装或验签。
+- Linux 原生构建启用 native、repository-sync、search-text，使用 tools/ci/linux_link.py 隔离 Zstd。bootstrap、first_run、initial、mcp 均通过已锁定语法与独立程序的专项用例，包括双仓脱仓读取和 MCP 离线重放。sync_release 以独立 sync_desktop 进程复核手动任务与定时同步。安装器人工验收单独记录。
+- honey_stream 拒绝跨版本、跨主体及重复游标，保留原请求的续页能力。installed_service 核对明确选版、撤权、停机与重启。recovery 5 项通过，solver_publication 重试通过。
+- [CLI 与分析器](https://github.com/ousc/TriAI/actions/runs/52257918907) 在 Windows x64、Mac Intel 和 Apple Silicon 的独立目录通过。[Windows 桌面](https://github.com/ousc/TriAI/actions/runs/52259986589) 宿主通过。[受限模式](https://github.com/ousc/TriAI/actions/runs/52260744260) 未通过，临时配置对照在 READY 前返回 0xc0000142。

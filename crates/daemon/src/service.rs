@@ -525,7 +525,15 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
         let mut replay=state.export.take().ok_or(Error::BadCursor)?;
         replay.pin.revision(self.grant).map_err(failure)?;
         let internal=replay.continuation.as_ref().map(|(_,raw)|raw.as_str());
-        let mut out=replay.export.page(&self.scope,release,&id,internal)?;
+        let mut out=match replay.export.page(&self.scope,release,&id,internal) {
+            // Export checks the release and subject before advancing. A
+            // mismatched request must not consume another query's cursor.
+            Err(Error::BadCursor) if cursor.is_some() => {
+                state.export=Some(replay);
+                return Err(Error::BadCursor);
+            }
+            result=>result?,
+        };
         self.check()?;
         replay.pin.revision(self.grant).map_err(failure)?;
         if let Some(raw)=out["result"]["next_cursor"].as_str(){

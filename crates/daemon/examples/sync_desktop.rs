@@ -67,14 +67,15 @@ mod fixture{
             loop{
                 let state=self.status();
                 assert_eq!(state.default_tracking.as_deref(),Some("trunk"));
-                assert!(state.enabled&&!state.paused&&!state.manual_pending);
+                assert!(state.enabled&&!state.paused);
                 assert_eq!(state.branches.len(),1);
                 let branch=&state.branches[0];
                 assert_eq!(branch.tracking,"trunk");
                 assert_eq!(branch.selection,Selection::Branch("main".into()));
                 assert_eq!(branch.profile,"standard");
                 assert_eq!(branch.dependencies,"base");
-                if !state.running&&!branch.missing&&branch.failure.is_none()
+                // A resumed job may still be queued until the scheduler claims it.
+                if !state.manual_pending&&!state.running&&!branch.missing&&branch.failure.is_none()
                     &&branch.release.is_some()&&branch.published_commit.is_some()
                     &&branch.published_commit==branch.remote_commit&&branch.last_success.is_some()
                     &&previous.is_none_or(|old|{

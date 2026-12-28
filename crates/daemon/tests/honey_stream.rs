@@ -179,8 +179,11 @@ impl Client{
         Self{stream,limit}
     }
     fn page(&mut self,release:&str,cursor:Option<&str>)->Result<Value,Error>{
+        self.page_for(release,cursor,"258")
+    }
+    fn page_for(&mut self,release:&str,cursor:Option<&str>,revision:&str)->Result<Value,Error>{
         let mut args=json!({"workspace":"w","release":release,"view":"replay",
-            "subject":{"relation":"R01","args":["256","257","258"]}});
+            "subject":{"relation":"R01","args":["256","257",revision]}});
         if let Some(token)=cursor{args["cursor"]=json!(token);}
         write_frame(&mut self.stream,&Request{id:"proof".into(),op:"explain".into(),args},self.limit)?;
         match read_frame::<Response>(&mut self.stream,self.limit)?{
@@ -233,6 +236,9 @@ fn negotiated_replay_pages_remain_bound_to_connection_and_release(){
                 let mut foreign=Client::connect(path,limit);
                 assert_eq!(foreign.page("a",Some(&initial)),Err(Error::BadCursor));
             }
+            // A different subject on the original connection must neither
+            // consume this token nor advance the authorized byte offset.
+            assert_eq!(client.page_for("a",Some(&initial),"257"),Err(Error::BadCursor));
             let id=part["honey_id"].clone();
             let mut bytes=Vec::new();
             let mut index=0;
