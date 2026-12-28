@@ -25,7 +25,6 @@ enum Operation {
     Publication(Request),
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn task_output(id: String, op: &str, reply: Result<LocalOutput, Error>) -> Result<Response, Error> {
     match reply {
         Ok(output) => {
