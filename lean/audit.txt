@@ -46,6 +46,17 @@
 'TriAI.Closure.expandMono' does not depend on any axioms
 'TriAI.Closure.reach' does not depend on any axioms
 'TriAI.Closure.noSelfSupport' does not depend on any axioms
+'TriAI.Composition.eval_mono' does not depend on any axioms
+'TriAI.Composition.eval_run' does not depend on any axioms
+'TriAI.Composition.fixed' does not depend on any axioms
+'TriAI.Composition.summary_sound' does not depend on any axioms
+'TriAI.Composition.least' does not depend on any axioms
+'TriAI.Composition.lift_sound' does not depend on any axioms
+'TriAI.Composition.lift_exact' does not depend on any axioms
+'TriAI.Composition.exact_of_witness' does not depend on any axioms
+'TriAI.Composition.grounded_sound' does not depend on any axioms
+'TriAI.Composition.summary_exact' does not depend on any axioms
+'TriAI.Composition.noSelfSupport' does not depend on any axioms
 'TriAI.Constraints.enumerate_iff' depends on axioms: [propext, Quot.sound]
 'TriAI.Constraints.solutions_iff' depends on axioms: [propext, Quot.sound]
 'TriAI.Constraints.hasType_iff' depends on axioms: [propext, Quot.sound]
@@ -330,6 +341,18 @@
 'TriAI.FieldWitness.positionFile' does not depend on any axioms
 'TriAI.FieldWitness.requiredFlagValue' does not depend on any axioms
 'TriAI.FieldWitness.suppliedFlagValue' does not depend on any axioms
+'TriAI.GeneratorClosure.closed_generated' does not depend on any axioms
+'TriAI.GeneratorClosure.least' does not depend on any axioms
+'TriAI.GeneratorClosure.monotone' does not depend on any axioms
+'TriAI.GeneratorClosure.idempotent' does not depend on any axioms
+'TriAI.GeneratorClosure.complete_hits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.GeneratorClosure.separation' does not depend on any axioms
+'TriAI.GeneratorClosure.complete_iff_hits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.GeneratorClosure.impossible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.GeneratorClosure.minimum_iff_minimum_hitting_set' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.GeneratorClosure.certify_minimum' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.GeneratorClosure.packing_lower_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.GeneratorClosure.certify_by_packing' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TriAI.Horn.readyIff' depends on axioms: [propext, Quot.sound]
 'TriAI.Horn.planChecks' depends on axioms: [propext]
 'TriAI.Horn.explainChecks' depends on axioms: [propext]
@@ -378,6 +401,13 @@
 'TriAI.Limits.noConstantOutputBound' depends on axioms: [propext, Quot.sound]
 'TriAI.Limits.coverIff' depends on axioms: [propext]
 'TriAI.Limits.cheaperPair' depends on axioms: [propext]
+'TriAI.ListenerComposition.dispatch_iff' does not depend on any axioms
+'TriAI.ListenerComposition.twice' depends on axioms: [propext, Quot.sound]
+'TriAI.ListenerComposition.first_mode' depends on axioms: [propext, Quot.sound]
+'TriAI.ListenerComposition.add_unique' depends on axioms: [propext, Quot.sound]
+'TriAI.ListenerComposition.unique_id' depends on axioms: [propext, Quot.sound]
+'TriAI.ListenerComposition.recover' depends on axioms: [propext, Quot.sound]
+'TriAI.ListenerComposition.distinguish' depends on axioms: [propext, Quot.sound]
 'TriAI.Optimizer.enumerates' depends on axioms: [propext, Quot.sound]
 'TriAI.Optimizer.enumerateCount' depends on axioms: [propext]
 'TriAI.Optimizer.bestCorrect' depends on axioms: [propext, Quot.sound]
