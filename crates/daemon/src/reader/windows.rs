@@ -55,24 +55,36 @@ fn available(pipe: windows_sys::Win32::Foundation::HANDLE) -> io::Result<usize> 
 }
 
 /// The diagnostic protocol always rejects stdin, including empty input.
-fn isolate() -> Result<(), crate::protocol::Error> {
+fn isolate(probe: bool) -> Result<(), crate::protocol::Error> {
     use crate::protocol::Error::Forbidden;
+    // Stderr is deliberately absent. In the empty-input control only, report
+    // a fixed failure phase via process status, never via the response pipe.
+    // No phase code is accepted in place of the READY / EOF / 77 sequence.
+    let reject = |code: i32| {
+        if probe { std::process::exit(code); }
+        Forbidden
+    };
     let input = io::stdin();
     let output = io::stdout();
     let mut member = 0;
     // SAFETY: current process pseudo-handle, live standard handles, and a
     // writable membership result. The host validates the specific job.
     let process = unsafe { GetCurrentProcess() };
-    if unsafe { IsProcessInJob(process, null_mut(), &mut member) } == 0 || member == 0
-        || unsafe { GetFileType(input.as_raw_handle()) } != FILE_TYPE_PIPE
-        || unsafe { GetFileType(output.as_raw_handle()) } != FILE_TYPE_PIPE
-        || available(input.as_raw_handle()).ok() != Some(0)
-    {
-        return Err(Forbidden);
+    if unsafe { IsProcessInJob(process, null_mut(), &mut member) } == 0 || member == 0 {
+        return Err(reject(80));
     }
-    container::verify(process, None).map_err(|_| Forbidden)?;
+    if unsafe { GetFileType(input.as_raw_handle()) } != FILE_TYPE_PIPE {
+        return Err(reject(81));
+    }
+    if unsafe { GetFileType(output.as_raw_handle()) } != FILE_TYPE_PIPE {
+        return Err(reject(82));
+    }
+    if available(input.as_raw_handle()).ok() != Some(0) {
+        return Err(reject(83));
+    }
+    container::verify(process, None).map_err(|_| reject(84))?;
     let mut reply = output.lock();
-    reply.write_all(super::READY).and_then(|_| reply.flush()).map_err(|_| Forbidden)?;
+    reply.write_all(super::READY).and_then(|_| reply.flush()).map_err(|_| reject(85))?;
     // No snapshot is permitted. Fail on data, peer loss or wall timeout
     // without reading even a byte of the request.
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -140,11 +152,20 @@ fn launch(
     let worker = std::env::current_exe().map_err(failed("host"))?.with_file_name("triai-reader.exe");
     let job = ReaderJob::new(1024 * 1024 * 1024, Duration::from_secs(5)).map_err(failed("job"))?;
     let mut child = job.create_suspended(&worker, diagnostic).map_err(failed("suspended process"))?;
+    if option_env!("TRIAI_READER_PROBE") == Some("1") {
+        eprintln!("Windows reader: checked suspended image, token and job");
+    }
     guard()?;
     child.resume().map_err(failed("resume"))?;
+    if option_env!("TRIAI_READER_PROBE") == Some("1") {
+        eprintln!("Windows reader: resumed, waiting for READY");
+    }
     loop {
-        guard()?;
-        if child.ready().map_err(failed("ready"))? {
+        guard().inspect_err(|_| child.report_before_ready(deadline))?;
+        if child.ready().inspect_err(|_| child.report_before_ready(deadline)).map_err(failed("ready"))? {
+            if option_env!("TRIAI_READER_PROBE") == Some("1") {
+                eprintln!("Windows reader: READY and running identity verified");
+            }
             guard()?;
             return Ok(WindowsReader(child));
         }

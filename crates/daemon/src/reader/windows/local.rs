@@ -173,7 +173,10 @@ fn connect(parent: u32, nonce: [u8; 16], request: bool) -> Result<File, Error> {
 
 pub(in crate::reader) fn worker() -> Result<(), Error> {
     let mut args = std::env::args_os().skip(1);
-    let Some(flag) = args.next() else { return super::isolate(); };
+    let Some(flag) = args.next() else { return super::isolate(false); };
+    if flag == "--probe-empty-reader" && args.next().is_none() {
+        return super::isolate(true);
+    }
     production()?;
     if flag != "--local-reader" { return Err(Error::Forbidden); }
     let (Some(pid), Some(key), None) = (args.next(), args.next(), args.next()) else {

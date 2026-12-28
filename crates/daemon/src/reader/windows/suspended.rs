@@ -103,7 +103,12 @@ impl Image {
         full.parent().ok_or_else(denied)?;
         Ok(Self {
             executable: full.as_os_str().encode_wide().chain([0]).collect(),
-            command: WORKER.encode_utf16().chain([0]).collect(),
+            // local_command replaces the entire buffer for the real service.
+            command: if option_env!("TRIAI_READER_PROBE") == Some("1") {
+                format!("{WORKER} --probe-empty-reader").encode_utf16().chain([0]).collect()
+            } else {
+                WORKER.encode_utf16().chain([0]).collect()
+            },
             environment: startup_environment().inspect_err(|e| startup_error("environment", e))?,
             directory: system_directory().inspect_err(|e| startup_error("system directory", e))?,
             identity,
@@ -195,6 +200,39 @@ pub(super) struct SuspendedReader {
 }
 
 impl SuspendedReader {
+    pub(super) fn report_before_ready(&mut self, deadline: std::time::Instant) {
+        if self.local || option_env!("TRIAI_READER_PROBE") != Some("1") { return; }
+        let pipe = super::available(self.reply.as_raw_handle());
+        eprintln!("Windows reader: before READY available={:?} pipe_error={:?}",
+                  pipe.as_ref().ok(), pipe.as_ref().err().and_then(Error::raw_os_error));
+        // A loader failure or child-side rejection can close stdout just
+        // before the process becomes signalled. Never report a parent kill
+        // as the worker's exit. Keep this wait within the original deadline.
+        let wait = deadline.saturating_duration_since(std::time::Instant::now())
+            .as_millis().min(200) as u32;
+        // SAFETY: the original process handle is retained for this wait.
+        unsafe { WaitForSingleObject(self.process.handle.as_raw_handle(), wait); }
+        match self.process.exit_code() {
+            Ok(Some(code)) => {
+                let stage = match code {
+                    80 => "job",
+                    81 => "stdin type",
+                    82 => "stdout type",
+                    83 => "stdin peek",
+                    84 => "self token",
+                    85 => "READY write",
+                    0xc000_0135 => "DLL not found",
+                    0xc000_0142 => "DLL initialization",
+                    0xc000_0022 => "access denied",
+                    _ => "other",
+                };
+                eprintln!("Windows reader: before READY exit={code:#010x} stage={stage}");
+            }
+            Ok(None) => eprintln!("Windows reader: still running before READY"),
+            Err(_) => eprintln!("Windows reader: exit status unavailable before READY"),
+        }
+    }
+
     pub(super) fn verified(job: ReaderJob, process: Process, pipes: HostPipes, image: Image,
                            expected: &container::Container, local: bool) -> io::Result<Self> {
         let child = Self {

@@ -91,33 +91,54 @@ impl WindowsReader {
     /// The caller must exclude concurrent process creation with ambient
     /// handle inheritance for the duration of this diagnostic.
     pub unsafe fn verify_restricted_startup() -> Result<(), Error> {
+        let trace = |message: &str| {
+            if option_env!("TRIAI_READER_PROBE") == Some("1") {
+                eprintln!("Windows reader: {message}");
+            }
+        };
         Self::verify_installed_pair().map_err(|_| Error::Forbidden)?;
         // Stay inside the worker's own five-second idle cutoff so an
         // unresponsive pipe cannot pass merely by timing out in the child.
         let deadline = Instant::now() + Duration::from_secs(5);
         // SAFETY: exclusive process creation is required by the caller above.
-        let WindowsReader(mut child) = unsafe { crate::reader::windows::start_windows_reader(|| Ok(())) }?;
-        child.verify_running().map_err(|_| Error::Forbidden)?;
+        let WindowsReader(mut child) = unsafe { crate::reader::windows::start_windows_reader(|| Ok(())) }
+            .inspect_err(|_| trace("restricted startup did not finish"))?;
+        child.verify_running().inspect_err(|_| trace("running identity changed after READY"))
+            .map_err(|_| Error::Forbidden)?;
         if available(child.reply.as_raw_handle()).ok() != Some(0) {
+            trace("unexpected response or closed pipe before input EOF");
             return Err(Error::BadFrame);
         }
         drop(child.input.take().ok_or(Error::Forbidden)?);
+        trace("input EOF sent");
         loop {
             if Instant::now() >= deadline {
+                trace("timeout awaiting empty-input refusal");
                 child.cancel_and_wait().map_err(|_| Error::Internal)?;
                 return Err(Error::Timeout);
             }
-            match child.process.exit_code()? {
+            match child.process.exit_code().inspect_err(|_| trace("refusal status unavailable"))? {
                 None => thread::sleep(POLL),
                 Some(77) => break,
-                Some(_) => return Err(Error::Forbidden),
+                Some(code) => {
+                    if option_env!("TRIAI_READER_PROBE") == Some("1") {
+                        eprintln!("Windows reader: unexpected refusal status {code:#010x}");
+                    }
+                    return Err(Error::Forbidden);
+                }
             }
         }
         // No response bytes, surviving writer, or host-forced termination.
         match available(child.reply.as_raw_handle()) {
             Err(e) if e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32)
-                && Instant::now() < deadline => Ok(()),
-            _ => Err(Error::BadFrame),
+                && Instant::now() < deadline => {
+                    trace("empty input refused with 77 and output EOF");
+                    Ok(())
+                }
+            _ => {
+                trace("exit 77 without timely output EOF");
+                Err(Error::BadFrame)
+            }
         }
     }
 

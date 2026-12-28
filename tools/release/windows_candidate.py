@@ -121,12 +121,15 @@ def _profile_control(output: Path, daemon: str, pin: str, probe_id: str) -> None
                 and digest(reader) == pin, "changed pair before control")
         print("Windows reader: same SID, temporary profile, fixed system folders, empty input",
               flush=True)
+        started = time.monotonic()
         result = subprocess.run([host, "--verify-reader-startup"], cwd=pair, env=env,
                                 stdin=subprocess.DEVNULL, close_fds=True, timeout=30, check=False)
+        elapsed_ms = round((time.monotonic() - started) * 1000)
         require(_stage_snapshot(pair, names) == before and digest(host) == daemon
                 and digest(reader) == pin and _stage_snapshot(pair, names) == before,
                 "changed control pair")
-        print("Windows reader: profile control exit", result.returncode, flush=True)
+        print("Windows reader: profile control exit", result.returncode,
+              f"duration_ms={elapsed_ms} diagnostic_only=true", flush=True)
     finally:
         try:
             for item in (actual, expected):
@@ -163,6 +166,9 @@ def build(output: Path, *, probe_startup=False) -> Path:
                       probe_startup=probe_startup)
     except subprocess.CalledProcessError as error:
         if probe_id is not None and error.cmd[-1] == "--verify-reader-startup":
+            print("Windows reader: no-profile restricted startup failed",
+                  f"exit={error.returncode}; ordinary user-authorized queries not exercised",
+                  flush=True)
             try:
                 _profile_control(output, daemon, pin, probe_id)
             except Exception as control_error:
