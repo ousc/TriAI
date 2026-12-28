@@ -1,7 +1,5 @@
-//! Hosted empty-input diagnostic after a failed policy check. No descriptor
-//! is attached to an object. No impersonation, process control or grant.
-#![cfg(not(feature = "native"))]
-
+//! Two in-memory access checks on a query-only identification copy of
+//! the same token. No object grants and no thread impersonation.
 use std::{
     ffi::c_void,
     io::{self, Write},
@@ -10,7 +8,7 @@ use std::{
     ptr::null_mut,
 };
 use windows_sys::Win32::{
-    Foundation::{HANDLE, LocalFree},
+    Foundation::LocalFree,
     Security::{
         AccessCheck,
         Authorization::{
@@ -18,11 +16,9 @@ use windows_sys::Win32::{
             SDDL_REVISION_1,
         },
         DuplicateTokenEx, EqualSid, GENERIC_MAPPING, GetTokenInformation, PRIVILEGE_SET, PSID,
-        SecurityIdentification, TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE,
-        TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenAppContainerSid, TokenCapabilities,
-        TokenImpersonation, TokenIsAppContainer, TokenIsLessPrivilegedAppContainer, TokenUser,
+        SecurityIdentification, TOKEN_APPCONTAINER_INFORMATION, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenAppContainerSid, TokenCapabilities,
+        TokenImpersonation, TokenIsAppContainer, TokenUser,
     },
-    System::Threading::OpenProcessToken,
 };
 
 type Observation<T> = Result<T, &'static str>;
@@ -37,14 +33,7 @@ impl Drop for Local {
     }
 }
 
-fn identification_token(process: HANDLE) -> Observation<OwnedHandle> {
-    let mut primary = null_mut();
-    // SAFETY: the caller retains the suspended process handle for this call.
-    if unsafe { OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &mut primary) } == 0 {
-        return Err("open token");
-    }
-    // SAFETY: successful OpenProcessToken transfers one owned handle.
-    let primary = unsafe { OwnedHandle::from_raw_handle(primary) };
+fn identification_token(primary: &OwnedHandle) -> Observation<OwnedHandle> {
     let mut copy = null_mut();
     // SAFETY: the source remains open. Request only a non-inheritable,
     // query-only identification token, never install it on a thread.
@@ -74,24 +63,7 @@ unsafe fn sid_text(sid: PSID) -> Observation<String> {
     }
 }
 
-// Match the primary-token query's buffer and length. The returned bytes
-// are deliberately neither interpreted nor used to authorize anything.
-fn observe_class(token: &OwnedHandle) {
-    let mut words = [0usize; 128];
-    let mut length = 0;
-    let class = TokenIsLessPrivilegedAppContainer;
-    // SAFETY: the identification handle is live and the output buffer is
-    // aligned and writable for the exact capacity passed to the system.
-    let success = unsafe {
-        GetTokenInformation(token.as_raw_handle(), class, words.as_mut_ptr().cast(),
-                            size_of_val(&words) as u32, &mut length)
-    } != 0;
-    let error = if success { 0 } else { io::Error::last_os_error().raw_os_error().unwrap_or(-1) };
-    let _ = writeln!(io::stderr().lock(),
-        "Windows reader: identification class={class} success={success} length={length} win32={error}");
-}
-
-fn identities(token: &OwnedHandle, expected: &super::Container) -> Observation<(String, String)> {
+fn identities(token: &OwnedHandle, expected: Option<&super::Container>) -> Observation<(String, String)> {
     let mut words = [0usize; 128];
     let query = |class: TOKEN_INFORMATION_CLASS, buffer: &mut [usize; 128]| {
         let mut size = 0;
@@ -106,13 +78,11 @@ fn identities(token: &OwnedHandle, expected: &super::Container) -> Observation<(
         Ok(size as usize)
     };
     let app = query(TokenIsAppContainer, &mut words)? == 4 && words[0] as u32 == 1;
-    let _ = writeln!(io::stderr().lock(), "Windows reader: identification app_container={app}");
     if !app {
         return Err("not AppContainer");
     }
     query(TokenCapabilities, &mut words)?;
     let empty = words[0] as u32 == 0;
-    let _ = writeln!(io::stderr().lock(), "Windows reader: identification empty_capabilities={empty}");
     if !empty {
         return Err("unexpected capabilities");
     }
@@ -123,10 +93,10 @@ fn identities(token: &OwnedHandle, expected: &super::Container) -> Observation<(
     // until conversion, before the next query reuses the buffer.
     let package = unsafe {
         let sid = (*words.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer;
-        let pinned = expected.capabilities.AppContainerSid;
-        let matched = !sid.is_null() && !pinned.is_null() && EqualSid(sid, pinned) != 0;
-        let _ = writeln!(io::stderr().lock(), "Windows reader: identification package_matches={matched}");
-        if !matched {
+        if sid.is_null() || expected.is_some_and(|container| {
+            let pinned = container.capabilities.AppContainerSid;
+            pinned.is_null() || EqualSid(sid, pinned) == 0
+        }) {
             return Err("unexpected package");
         }
         sid_text(sid)?
@@ -182,31 +152,26 @@ fn allows(token: &OwnedHandle, user: &str, package: &str) -> Observation<bool> {
     }
 }
 
-pub(super) fn observe(process: HANDLE, expected: &super::Container) {
-    if option_env!("TRIAI_READER_PROBE") != Some("1")
-        || option_env!("TRIAI_WINDOWS_ENV_PROBE") != Some("1")
-    {
-        return;
-    }
+pub(super) fn verify(
+    primary: &OwnedHandle, expected: Option<&super::Container>, diagnostic: bool,
+) -> io::Result<()> {
     let result = (|| {
-        let token = identification_token(process)?;
-        observe_class(&token);
+        let token = identification_token(primary)?;
         let (user, package) = identities(&token, expected)?;
         let exact = allows(&token, &user, &package)?;
         let all = allows(&token, &user, ALL_PACKAGES)?;
         Ok::<_, &'static str>((exact, all))
     })();
-    // Diagnostic output must never change the policy result or abort cleanup.
-    let mut log = io::stderr().lock();
-    match result {
-        Ok((true, all)) => {
-            let _ = writeln!(log, "Windows reader: memory DACL package=true all_packages={all}");
-        }
-        Ok((false, all)) => {
-            let _ = writeln!(log, "Windows reader: memory DACL inconclusive package=false all_packages={all}");
-        }
-        Err(stage) => {
-            let _ = writeln!(log, "Windows reader: memory DACL inconclusive stage={stage}");
+    if diagnostic {
+        let mut log = io::stderr().lock();
+        match result {
+            Ok((exact, all)) => {
+                let _ = writeln!(log, "Windows reader: memory DACL package={exact} all_packages={all}");
+            }
+            Err(stage) => {
+                let _ = writeln!(log, "Windows reader: memory DACL inconclusive stage={stage}");
+            }
         }
     }
+    if result == Ok((true, false)) { Ok(()) } else { Err(super::denied()) }
 }

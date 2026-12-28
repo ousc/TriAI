@@ -2,8 +2,8 @@
 //! only the SID. Never create a profile, grant a directory ACL or add a
 //! network capability to make a failing launch succeed.
 use super::{Attributes, denied};
-#[cfg(not(feature = "native"))]
 mod access_probe;
+mod lpac;
 use std::{
     io::{self, Error},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -13,9 +13,8 @@ use windows_sys::Win32::{
     Foundation::HANDLE,
     Security::{
         EqualSid, FreeSid, GetTokenInformation, PSID, SECURITY_CAPABILITIES,
-        TOKEN_APPCONTAINER_INFORMATION, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+        TOKEN_APPCONTAINER_INFORMATION, TOKEN_INFORMATION_CLASS, TOKEN_DUPLICATE, TOKEN_QUERY,
         TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer,
-        TokenIsLessPrivilegedAppContainer,
     },
     System::Threading::{
         OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
@@ -132,7 +131,7 @@ pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Resul
     let diagnostic = expected.is_some() && option_env!("TRIAI_READER_PROBE") == Some("1");
     let mut raw = null_mut();
     // SAFETY: the host owns the process or the worker uses its own pseudo-handle.
-    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &mut raw) } == 0 {
         return Err(Error::last_os_error());
     }
     // SAFETY: OpenProcessToken transferred one token handle.
@@ -161,20 +160,8 @@ pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Resul
         }
         Ok(written as usize)
     };
-    for class in [TokenIsAppContainer, TokenCapabilities, TokenIsLessPrivilegedAppContainer] {
-        let result = query(class, &mut words);
-        #[cfg(not(feature = "native"))]
-        if diagnostic && class == TokenIsLessPrivilegedAppContainer
-            && option_env!("TRIAI_WINDOWS_ENV_PROBE") == Some("1")
-            && result.as_ref().is_err_and(|e| e.raw_os_error() == Some(87))
-        {
-            // Observe the suspended control token, then propagate the original
-            // error. No result of the observation authorizes resumption.
-            if let Some(container) = expected {
-                access_probe::observe(process, container);
-            }
-        }
-        let len = result?;
+    for class in [TokenIsAppContainer, TokenCapabilities] {
+        let len = query(class, &mut words)?;
         // In TOKEN_GROUPS the first DWORD is GroupCount.
         let value = words[0] as u32;
         if (class == TokenCapabilities && value != 0)
@@ -198,5 +185,5 @@ pub(super) fn verify(process: HANDLE, expected: Option<&Container>) -> io::Resul
             return Err(denied());
         }
     }
-    Ok(())
+    lpac::verify(&token, expected, diagnostic)
 }
