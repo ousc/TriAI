@@ -122,9 +122,13 @@ impl Tools {
             ) {
             // The local shape check cannot know which releases exist. On an
             // invalid expression, check the exact version before reporting a
-            // syntax error. Never forward the rejected payload or consult Head.
+            // syntax error. Unknown envelope fields (including assertions of
+            // authority) must fail locally without even a context lookup.
             if error == Error::BadQuery && matches!(op, "query" | "explain")
                 && text(&request.args["workspace"]) && text(&request.args["release"])
+                && CATALOG.operations.get(op).is_some_and(|spec|
+                    request.args.as_object().is_some_and(|args|
+                        args.keys().all(|key| spec.input.contains(key))))
             {
                 let scope = serde_json::json!({
                     "workspace": workspace,

@@ -14,7 +14,7 @@ from resources import verify_validation_resources
 from seal import seal
 
 
-LOCK = "c80f1af1f0159bf80866b3e49ec47b0a080ee14848cb61f9e5afc0d6adc928ca"
+LOCK = "a89853a19945050e6a9f1c2fd9f77b3c4258e8b410b3a28ea12976c6ed79c9da"
 
 
 def check_event(local):

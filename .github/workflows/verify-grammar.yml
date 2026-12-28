@@ -64,7 +64,7 @@ jobs:
           # No signing, distribution approval or artifact upload in this job.
           "$py" -B tools/release/resources/seal.py "$TARGET" "$RUNNER_TEMP/cangjie" \
             "$RUNNER_TEMP/arkts" tools/analysis "$RUNNER_TEMP/sealed" \
-            --review-lock c80f1af1f0159bf80866b3e49ec47b0a080ee14848cb61f9e5afc0d6adc928ca
+            --review-lock a89853a19945050e6a9f1c2fd9f77b3c4258e8b410b3a28ea12976c6ed79c9da
       - name: Read both languages through the production analyzer
         run: |
           set -euo pipefail

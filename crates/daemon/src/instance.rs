@@ -158,6 +158,23 @@ fn remove_stale(path: &Path, remove: impl FnOnce((u64, u64)) -> io::Result<()>) 
     }
 }
 
+// A concurrent fork can retain the open file description until exec, even
+// with CLOEXEC. Release the flock explicitly on every post-lock error and
+// after the listener closes, without waiting for that unrelated descriptor.
+#[derive(Debug)]
+struct WriterLock {
+    file: File,
+    owner: u32,
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        if self.owner == std::process::id() {
+            let _ = flock(&self.file, FlockOperation::Unlock);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Instance {
     root: PathBuf,
@@ -167,7 +184,7 @@ pub struct Instance {
     #[cfg(target_os = "macos")]
     run: darwin::Run,
     // Drop after the listener. Never unlink or replace the locked inode.
-    _lock: File,
+    lock: WriterLock,
 }
 
 impl Instance {
@@ -177,9 +194,10 @@ impl Instance {
             Err(Errno::WOULDBLOCK) => return Err(ErrorKind::AddrInUse.into()),
             other => other?,
         }
+        let lock = WriterLock { file: lock, owner: std::process::id() };
         let endpoint = endpoint(&root, true)?;
         #[cfg(target_os = "macos")]
-        let run = darwin::Run::open(&lock, &endpoint)?;
+        let run = darwin::Run::open(&lock.file, &endpoint)?;
         #[cfg(target_os = "macos")]
         remove_stale(&endpoint, |old| run.remove(old))?;
         #[cfg(target_os = "linux")]
@@ -193,7 +211,7 @@ impl Instance {
             listener,
             #[cfg(target_os = "macos")]
             run,
-            _lock: lock,
+            lock,
         };
         #[cfg(target_os = "linux")]
         fs::set_permissions(&instance.endpoint, Permissions::from_mode(0o600))?;
@@ -244,6 +262,7 @@ impl Instance {
 
 impl Drop for Instance {
     fn drop(&mut self) {
+        if self.lock.owner != std::process::id() { return; }
         #[cfg(target_os = "linux")]
         let _ = remove_if_same(&self.endpoint, self.socket);
         #[cfg(target_os = "macos")]
@@ -281,6 +300,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn inherited_descriptor_does_not_outlive_writer_lease() {
+        let temp = Temp::new();
+        let service = Instance::acquire(&temp.0).unwrap();
+        // Like a fork before exec, try_clone keeps the same file description.
+        let inherited = service.lock.file.try_clone().unwrap();
+        assert_eq!(Instance::acquire(&temp.0).unwrap_err().kind(), ErrorKind::AddrInUse);
+        let path = service.endpoint().to_owned();
+        drop(service);
+        fs::write(&path, b"untouched").unwrap();
+        assert_eq!(Instance::acquire(&temp.0).unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"untouched");
+        fs::remove_file(path).unwrap();
+        let restarted = Instance::acquire(&temp.0).unwrap();
+        drop(inherited);
+        assert_eq!(Instance::acquire(&temp.0).unwrap_err().kind(), ErrorKind::AddrInUse);
+        drop(restarted);
     }
 
     #[test]
