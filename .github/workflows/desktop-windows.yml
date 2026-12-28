@@ -3,8 +3,14 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - 'tools/release/windows/verify_package.py'
+      - 'tools/release/resources/validation.py'
       - '.github/workflows/desktop-windows.yml'
-      - 'tools/release/windows/imports.py'
+      - 'tools/release/windows/**'
+      - 'tools/release/resources/**'
+      - 'tools/release/internal_build.py'
+      - 'tools/analysis/**'
+      - 'tools/ci/lbug/**'
       - 'tools/release/verify_artifacts.py'
       - 'tools/rules/plan.json'
       - 'lean/model/columns.txt'
@@ -13,12 +19,9 @@ on:
       - 'apps/**'
       - 'assets/**'
       - 'crates/**'
-      # Platform confinement is compiled and exercised by verify-reader.yml.
-      - '!crates/daemon/src/reader/windows*'
-      - '!crates/daemon/src/reader/windows/**'
+      # Include Windows reader changes in the installed daemon/reader check.
       - '!crates/daemon/src/reader/macos*'
       - '!crates/daemon/src/reader/macos/**'
-      - '!crates/daemon/build_reader.py'
       - 'integrations/**'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
@@ -34,3 +37,129 @@ jobs:
     uses: ./.github/workflows/verify-desktop.yml
     with:
       windows: true
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      CARGO_BUILD_JOBS: '2'
+      LBUG_BUILD_FROM_SOURCE: '1'
+    steps:
+      - name: Preserve source and notice bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      - name: Build desktop production assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo fetch --locked --target "$TARGET"
+          pnpm install --frozen-lockfile
+          node integrations/check.cjs
+          pnpm run build
+      - name: Provision Unicode NSIS
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --version=3.11 -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Install OpenSSL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install openssl:x64-windows-static-md --classic
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows-static-md'
+          if (!(Test-Path "$root/include/openssl/ssl.h")) { throw 'Missing OpenSSL headers' }
+          foreach ($name in 'libcrypto', 'libssl') {
+            if (!(Test-Path "$root/lib/$name.lib" -PathType Leaf)) { throw "Missing $name static archive" }
+            if (Test-Path "$root/bin/$name*.dll") { throw "Unexpected $name runtime" }
+          }
+          "OPENSSL_DIR=$root" >> $env:GITHUB_ENV
+          "OPENSSL_ROOT_DIR=$root" >> $env:GITHUB_ENV
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC x64 tools' }
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion') {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if (!$value) { throw "Missing MSVC variable $key" }
+            "$key=$value" >> $env:GITHUB_ENV
+          }
+          foreach ($tool in 'ninja.exe','cl.exe','link.exe','dumpbin.exe','rc.exe','mt.exe') {
+            $exe = Get-Command $tool -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($tool -in 'cl.exe','link.exe','dumpbin.exe') {
+              $expected = Join-Path $env:VCToolsInstallDir "bin/Hostx64/x64/$tool"
+              if ($exe.Source -ne (Get-Item $expected).FullName) { throw "Unexpected MSVC tool $tool" }
+            }
+            $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
+          }
+          "Physical memory bytes: $((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
+          "MSVC: $((Get-Item (Get-Command cl.exe).Source).VersionInfo.FileVersion)"
+          ninja --version
+      - name: Record OpenSSL and isolate bundled Zstd on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -IB tools/release/resources/inspect_ssl.py
+          toolchain=$(cygpath -am "$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake")
+          test -f "$toolchain"
+          echo "CMAKE_TOOLCHAIN_FILE=$toolchain" >> "$GITHUB_ENV"
+      - name: Prepare local-only grammar and integration inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            git init --bare "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          pin=$(python -B tools/release/resources/validation.py "$TARGET" "$RUNNER_TEMP/cangjie" \
+            "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
+            --openssl-root "$OPENSSL_DIR" --openssl-license "$OPENSSL_DIR/share/openssl/copyright" | tr -d '\r')
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          echo "VERIFICATION_RESOURCE_PIN=$pin" >> "$GITHUB_ENV"
+      - name: Build the full client and inspect the NSIS payload
+        shell: pwsh
+        run: python -IB tools/release/windows/verify_package.py
+
+      - name: Seal private installation files for the local recipient
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/encrypted"
+          mkdir "$out"
+          count=0
+          for file in "$RUNNER_TEMP/verification-installer"/*; do
+            case "$file" in
+              *.exe|*.dmg|*.AppImage|*.deb) ;;
+              *) continue ;;
+            esac
+            test -s "$file" && test ! -L "$file" || exit 1
+            openssl smime -encrypt -aes256 -binary -outform DER -in "$file" \
+              -out "$out/$(basename "$file").p7m" tools/release/validation-recipient.crt
+            count=$((count+1))
+          done
+          test "$count" = 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-installers-${{ env.TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/encrypted/*.p7m
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

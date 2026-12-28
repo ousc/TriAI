@@ -362,4 +362,3 @@ pub(in crate::runtime) fn verify_projection(
     if model.sites(package)? != archive.sites { return Err(INVALID); }
     model.rows(&archive,Some((report,endpoints)))
 }
-}

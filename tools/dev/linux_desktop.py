@@ -235,6 +235,7 @@ def install(args):
         pins = {"TRIAI_INSTALLED_" + role.upper() + "_SHA256": hashes[out / ("triai-" + role)]
                 for role in ("daemon", "bootstrap", "reader")}
         pins["TRIAI_LOCAL_GRAMMAR_SHA256"] = args.grammar_sha256
+        pins["TRIAI_INSTALLED_CLI_SHA256"] = hashes[out / "triai"]
         model_dirs, launcher = set(), None
         if model:
             model_dirs, launcher = stage_model(model, bundle.parent / "model", args.model_sha256, hashes)

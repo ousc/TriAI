@@ -39,7 +39,8 @@ impl Draft<'_> {
         implementation:Id, rules:String) -> Result<(release::Candidate,lifecycle::Run),Error>
     {
         let (package,run,frozen) = self.admit(registry,history,host,gate,implementation)?;
-        let target = self.request.publication.target.clone();
+        let pin = &self.request.publication.target;
+        let target = triai_core::session::Target { generation: pin.generation, fingerprint: pin.fingerprint.clone() };
         let candidate = release::seal(history,gate,target,rules,package,&frozen).map_err(Error::Release)?;
         if !self.allowed(registry,host) { return Err(Error::Denied); }
         Ok((candidate,run))

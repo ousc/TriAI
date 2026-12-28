@@ -95,8 +95,21 @@ export function NativeSymbols(props:Props){
     return null
   }
   if(revoked||!natural(props.target)||props.selection!==undefined&&!natural(props.selection))return null
-  return <Rows key={JSON.stringify([props.context.workspace,props.context.release,props.target,props.selection,binding.epoch])}
+  return <SymbolPanel key={JSON.stringify([props.context.workspace,props.context.release,props.target,props.selection,binding.epoch])}
     {...props}/>
+}
+
+function SymbolPanel(props:Props){
+  const {context,target,selection}=props
+  const [open,setOpen]=useReadingFilter('symbols.open.'+JSON.stringify([
+    context.workspace,context.release,target,selection,
+  ]),false)
+  // A default build target alone is not a request for the scope inventory.
+  // Mounting Rows starts R07 or R09/R10, so defer it until explicit expansion.
+  return <details className="aux-card" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary><BookOpen size={16} aria-hidden/> {selection?'候选绑定':'声明与引用'}</summary>
+    {open&&<Rows {...props}/>}
+  </details>
 }
 
 function Rows(props:Props){
@@ -154,7 +167,6 @@ function Rows(props:Props){
   return <section aria-label={selection?'候选绑定':'作用域中的符号'} className="aux">
     {selection&&<NativeDocuments {...props} selection={selection}/>}
     <div className="workspace-line">
-      <h2>{selection?'候选绑定':'声明与引用'}</h2>
       <Field label="模块" value={module} onChange={event=>setModule(event.target.value)}>
         <option value="">全部</option>
         {[...modules].map(id=><option key={id} value={id}>{id}</option>)}

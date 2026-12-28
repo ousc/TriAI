@@ -106,12 +106,21 @@ impl Tool{
     pub fn staged(root:&Path,expected:&str)->Result<Self,Error>{
         platform()?;
         let entries:Vec<Asset>=manifest(root,"resources.json",expected)?;
+        // A private build admits one exact non-distribution manifest. It
+        // cannot opt in at runtime, and cannot mix in approved assets.
+        let validation=option_env!("TRIAI_VALIDATION_RESOURCES_SHA256");
+        if let Some(pin)=validation {
+            if pin!=expected || entries.iter().any(|row|row.redistribute)
+                || !entries.iter().any(|row|row.path=="components.json"
+                    && row.kind=="runtime" && row.source=="triAI local validation only")
+            {return Err(Error::Inventory)}
+        }
         let mut tools=entries.iter().filter(|a|a.path.eq_ignore_ascii_case(STAGED));
         let entry=tools.next().ok_or(Error::Inventory)?;
         let (cj,ark)=locks()?;
         let source=[&cj,&ark].map(|s|format!("{}#{}",s["repository"].as_str().unwrap_or_default(),s["commit"].as_str().unwrap_or_default())).join(" ");
         let version=format!("cangjie@{} + arkts@{}",cj["version"].as_str().unwrap_or_default(),ark["version"].as_str().unwrap_or_default());
-        if tools.next().is_some() || entry.path!=STAGED || entry.kind!="grammar" || !entry.redistribute ||
+        if tools.next().is_some() || entry.path!=STAGED || entry.kind!="grammar" || entry.redistribute!=validation.is_none() ||
             entry.license!=NOTICE || entry.source!=source || entry.version!=version{return Err(Error::Inventory)}
         let assets=root.join("assets");
         if hash(&regular(&assets,NOTICE)?)?!=entry.license_sha256{return Err(Error::Integrity)}

@@ -114,7 +114,7 @@ pub struct Diagnostic {
     pub message: String,
 }
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Report {
     /// Spans point into the exact archived input, before any text conversion.
     pub facts: Vec<(Row, Range<usize>)>,

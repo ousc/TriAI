@@ -56,6 +56,7 @@ def _package_mode(target, package_only):
 
 
 def preflight(target, info, *, package_only=None):
+    require("TRIAI_VALIDATION_RESOURCES_SHA256" not in os.environ, "verification-only resources are not allowed in release builds")
     package_only = _package_mode(target, package_only)
     if package_only:
         # Internal installers never need a publisher identity or a notary.

@@ -4,6 +4,21 @@
 
 #[path = "../../../apps/desktop/src-tauri/src/policy.rs"]
 mod policy;
+// Match local::position_pipe's headless target. Use the actual launcher's
+// private publication and allowlist checks for both requests and replies.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "../../../apps/desktop/src-tauri/src/setup/bootstrap"]
+mod setup {
+    mod approvals;
+    mod unix;
+
+    pub(crate) fn archive_allowed(
+        request: &serde_json::Value,
+        response: Option<(&serde_json::Value, u64)>,
+    ) -> bool {
+        unix::archive_allowed(request, response)
+    }
+}
 #[path = "../../../apps/desktop/src-tauri/src/service/local.rs"]
 mod local;
 

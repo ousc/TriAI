@@ -64,10 +64,15 @@ fn grammar(pins: &mut Vec<File>, stage: &Path, expected: &str) -> Result<(), &'s
         return Err(DENY);
     }
     let assets: Vec<Asset> = serde_json::from_slice(&bytes).map_err(|_| DENY)?;
+    let validation = option_env!("TRIAI_VALIDATION_RESOURCES_SHA256");
+    if validation.is_some_and(|pin| pin != expected || assets.iter().any(|row| row.redistribute)
+        || option_env!("TRIAI_INSTALLED_MODEL_SHA256").is_some()) {
+        return Err(DENY);
+    }
     let mut entries = assets.iter().filter(|entry| entry.path.eq_ignore_ascii_case(SYNTAX));
     let entry = entries.next().ok_or(DENY)?;
     if entries.next().is_some() || entry.path != SYNTAX || entry.kind != "grammar"
-        || entry.license != NOTICE || !entry.redistribute
+        || entry.license != NOTICE || entry.redistribute != validation.is_none()
     {
         return Err(DENY);
     }

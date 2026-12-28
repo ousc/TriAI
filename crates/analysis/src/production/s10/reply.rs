@@ -10,6 +10,7 @@ pub enum Mode { OneWay, Synchronous, Asynchronous }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terminal { Reject, LocalDefault }
 
+#[derive(Debug)]
 pub struct Selector {
     pub transaction: u32,
     pub interface: Interface,

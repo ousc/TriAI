@@ -30,6 +30,34 @@ def regular(root, name):
 
 
 def verify_resources(root, entries):
+    return _verify_resources(root, entries, redistribute=True)
+
+
+def verify_validation_resources(root, entries, pin):
+    """Only for private validation trees. Never grant distribution approval."""
+    require(re.fullmatch(r"[0-9a-f]{64}", pin) is not None, "invalid validation pin")
+    encoded = json.dumps(entries, sort_keys=True).encode("utf-8")
+    require(sha256(encoded).hexdigest() == pin and
+            regular(root.parent, "resources.json").read_bytes() == encoded,
+            "different validation manifest")
+    status = _verify_resources(root, entries, redistribute=False)
+    index = integration_index(root, entries)
+    require(index.get("validation_only") is True and index.get("redistribute") is False
+            and index.get("review", {}).get("status") == "pending", "not a local validation inventory")
+    syntax = "grammar/triai-syntax" + (".exe" if index["target"].endswith("msvc") else "")
+    paths = {"components.json", syntax}
+    if index["target"] != "x86_64-unknown-linux-gnu":
+        paths.update("integrations/" + name for name in AGENT_FILES)
+        verify_agent_assets(root, entries)
+    require({row["path"] for row in entries} == paths and status == "INDEX_NOT_READY"
+            and all(row["kind"] == ("grammar" if row["path"] == syntax else "runtime")
+                    for row in entries)
+            and any(row["path"] == "components.json" and row["source"] == "triAI local validation only"
+                    for row in entries), "unexpected validation resources")
+    return status
+
+
+def _verify_resources(root, entries, *, redistribute):
     require(isinstance(entries,list) and entries and not root.is_symlink(), "empty resources")
     known = set()
     seen = set()
@@ -40,7 +68,7 @@ def verify_resources(root, entries):
                 "resource fields")
         name = item["path"]
         require(item["kind"] in ("library","grammar","model","tool","runtime"), "resource kind")
-        require(item["redistribute"] is True, "distribution not confirmed")
+        require(item["redistribute"] is redistribute, "distribution not confirmed")
         for key in ("source","version"):
             require(isinstance(item[key],str) and item[key].strip(), key)
         resource = regular(root,name)

@@ -3,6 +3,8 @@ on:
   push:
     branches: ['verification/triai-*']
     paths:
+      - 'tools/release/macos/verify_package.py'
+      - 'tools/release/resources/validation.py'
       - 'tools/rules/plan.json'
       - 'lean/model/columns.txt'
       - 'lean/model/*.rules'
@@ -11,13 +13,13 @@ on:
       - 'tools/release/macos/**'
       - 'tools/release/build_identity.py'
       - 'tools/release/verify_artifacts.py'
-      - 'tools/release/resources/__init__.py'
+      - 'tools/release/resources/**'
+      - 'tools/analysis/runner.lock'
+      - 'tools/ci/native_deps.py'
+      - 'tools/ci/lbug/**'
       - 'tools/release/internal_archives.py'
       - 'tools/release/stage_bundle.py'
       - 'crates/**'
-      # Platform confinement is compiled and exercised by verify-reader.yml.
-      - '!crates/daemon/src/reader/macos*'
-      - '!crates/daemon/src/reader/macos/**'
       - 'integrations/**'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
@@ -31,7 +33,6 @@ on:
       - '.github/workflows/desktop-unix.yml'
       - '!crates/daemon/src/reader/windows*'
       - '!crates/daemon/src/reader/windows/**'
-      - '!crates/daemon/build_reader.py'
 
 permissions:
   contents: read
@@ -41,3 +42,105 @@ jobs:
     uses: ./.github/workflows/verify-desktop.yml
     with:
       windows: false
+
+  installer:
+    name: Internal verification DMG / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      TRIAI_COMMIT: ${{ github.sha }}
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CARGO_BUILD_JOBS: '2'
+      LBUG_BUILD_FROM_SOURCE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - name: Check native host and build embedded frontend
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc -vV | grep -Fx "host: $TARGET"
+          cargo fetch --locked --target "$TARGET"
+          test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
+          pnpm install --frozen-lockfile
+          node integrations/check.cjs
+          pnpm run build
+      - name: Collect pinned grammar sources and license texts for verification only
+        run: |
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            git init --bare "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          mkdir "$RUNNER_TEMP/resources"
+          prefix=$(brew --prefix openssl@3)
+          license="$prefix/LICENSE.txt"
+          if [[ ! -f "$license" ]]; then license="$prefix/LICENSE"; fi
+          test -s "$license"
+          pin=$(python3 -B tools/release/resources/validation.py "$TARGET" "$RUNNER_TEMP/cangjie" \
+            "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
+            --openssl-root "$prefix" --openssl-license "$license")
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          echo "TRIAI_VALIDATION_RESOURCES_SHA256=$pin" >> "$GITHUB_ENV"
+      - name: Configure static OpenSSL and isolated native storage
+        run: |
+          prefix=$(brew --prefix openssl@3)
+          root=$(python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import mac_static_ssl; print(mac_static_ssl(*sys.argv[1:]))' "$prefix" "$RUNNER_TEMP/triai-openssl")
+          test -f "$root/include/openssl/ssl.h"
+          test -f "$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
+          echo "OPENSSL_DIR=$root" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$root" >> "$GITHUB_ENV"
+          echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake" >> "$GITHUB_ENV"
+      - name: Build all five sidecars and verify the mounted verification DMG
+        run: |
+          python3 -IB tools/release/macos/verify_package.py
+          git diff --exit-code --quiet
+
+      - name: Seal private installation files for the local recipient
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/encrypted"
+          mkdir "$out"
+          count=0
+          for file in "$RUNNER_TEMP/verify-installers"/*; do
+            case "$file" in
+              *.exe|*.dmg|*.AppImage|*.deb) ;;
+              *) continue ;;
+            esac
+            test -s "$file" && test ! -L "$file" || exit 1
+            openssl smime -encrypt -aes256 -binary -outform DER -in "$file" \
+              -out "$out/$(basename "$file").p7m" tools/release/validation-recipient.crt
+            count=$((count+1))
+          done
+          test "$count" = 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: private-installers-${{ env.TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/encrypted/*.p7m
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

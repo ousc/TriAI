@@ -292,8 +292,8 @@ pub fn produce(registry: &Registry, req: &Request<'_>, host: &impl Host) -> Resu
         .filter(|e| matches!(e, Event::Callback { .. })).collect();
     if callbacks.len() != summary.order.len() || callbacks.iter().zip(&summary.order)
         .any(|(e, span)| !host.callback(e, span)) || !matches!((&summary.exit, proof.port.1),
-            (verify::Exit::Threw(_), Exit::Exception(_))
-            | (verify::Exit::Exhausted | verify::Exit::ShortCircuit(_), Exit::Normal))
+            (super::Exit::Threw(_), Exit::Exception(_))
+            | (super::Exit::Exhausted | super::Exit::ShortCircuit(_), Exit::Normal))
     { return Err(Error::Scope); }
     if req.coordinates.len() != summary.calls.len() {
         return Ok(Stage::Collect("compiler call coordinates"));

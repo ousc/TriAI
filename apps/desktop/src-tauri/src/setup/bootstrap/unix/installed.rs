@@ -100,8 +100,20 @@ fn resource_root(exe: &Path, bin: &Path, store: &Path) -> Reply<PathBuf> {
 #[cfg(not(all(target_os = "linux", feature = "local-grammar")))]
 fn grammar_root(resources: &Path) -> Reply<(PathBuf, &'static str)> {
     let digest = option_env!("TRIAI_INSTALLED_RESOURCES_SHA256").filter(|pin| valid_handle(pin)).ok_or(DENY)?;
+    let validation = option_env!("TRIAI_VALIDATION_RESOURCES_SHA256");
+    if validation.is_some_and(|pin|
+        pin != digest || option_env!("TRIAI_INSTALLED_MODEL_SHA256").is_some()) {
+        return Err(DENY);
+    }
     let grammar = resources.join("staged");
     verify(&grammar.join("resources.json"), Some(digest), false)?;
+    let mut raw = Vec::new();
+    File::open(grammar.join("resources.json")).map_err(|_| DENY)?
+        .take(65537).read_to_end(&mut raw).map_err(|_| DENY)?;
+    let rows: Vec<Value> = serde_json::from_slice(&raw).map_err(|_| DENY)?;
+    if raw.len() > 65536 || format!("{:x}", Sha256::digest(&raw)) != digest
+        || rows.is_empty() || rows.iter().any(|row| row["redistribute"] != validation.is_none())
+    { return Err(DENY); }
     executable(&grammar.join("assets/grammar/triai-syntax"))?;
     if let Some(pin) = option_env!("TRIAI_INSTALLED_MODEL_SHA256") {
         let model = grammar.join("assets/model");

@@ -14,6 +14,7 @@ ACL = {
     "src/source-capability.json": ("repository-source-local", ["allow-triai-repository-source"]),
     "src/directory-capability.json": ("repository-directory-local", ["allow-triai-repository-directory"]),
     "src/publication-capability.json": ("publication-local", ["allow-triai-publication"]),
+    "src/bindings-capability.json": ("repository-bindings-local", ["allow-triai-repository-bindings"]),
 }
 
 
@@ -67,7 +68,18 @@ def guarded(commands, channel):
     handler = commands.split(f"pubasyncfntriai_repository_{channel}(", 1)[1].split("}", 1)[0]
     dispatch = commands.split("asyncfndispatch(", 1)[1].split("#[tauri::command]", 1)[0]
     before, after = dispatch.split("port.exchange(&reader,frame)")
-    exchange = commands.split("fnexchange(", 1)[1].split("self.finish_exchange(response)", 1)[0]
+    # The file-backed client handles sync/tasks only. The source and directory
+    # branches live behind a different, inherited transport and its own grant.
+    router, _, inherited = commands.split("fnexchange(", 1)[1].partition("fnexchange_inherited(")
+    binding = commands.partition("Some(Portable{binding:Binding{")[2].partition("},client,")[0]
+    portable = router.partition("letreq=matchrequest{")[2].partition("};letgrant=reader.grant();")[0]
+    if ('self.exchange_inherited(reader,request)}' not in router
+            or not binding.endswith('source:false,directory:false,publications:false,')
+            or re.findall(r"Operation::(\w+)", portable) != ["Sync", "Task"]
+            or not portable.endswith('_=>returnErr("FORBIDDEN"),')
+            or 'self.finish_exchange(response)' not in inherited):
+        raise ValueError("portable management must not grant private reads")
+    exchange = inherited.split("self.finish_exchange(response)", 1)[0]
     check = 'if!check(&repositories,bridge.grant()){returnErr("FORBIDDEN")'
     authorize = 'boundary::authorize(&webview,&bridge)?'
     if (not handler.endswith(f"dispatch(webview,bridge,repositories,request,{channel}::parse).await")
@@ -110,10 +122,14 @@ class SourceBoundary(unittest.TestCase):
         self.assertEqual(main.count('"directory-capability.json"'), 1)
         self.assertIn('letdirectory=repositories.directory_enabled(grant)&&app.add_capability('
                       'include_str!("directory-capability.json")).is_ok();', main)
-        self.assertIn('boundary::initialization(grant,repository,source,directory,publications)', main)
+        self.assertIn('letbindings=repositories.bindings_enabled(grant)&&app.add_capability('
+                      'include_str!("bindings-capability.json")).is_ok();', main)
+        self.assertIn('boundary::initialization(grant,repository,source,directory,publications,bindings)', main)
         self.assertIn('repositories::triai_repository_directory', main)
         self.assertIn('"triai_repository_directory"', compact(HOST / "build.rs"))
         boundary = compact(HOST / "src/boundary.rs")
+        self.assertIn('initializer(grant,repository,source,directory,(publications,bindings),'
+                      'PositionAcl::None,(false,false))', boundary)
         js = compact(HOST / "src/bridge.js")
         for name in ("source", "directory"):
             self.assertIn(f'"{name}Enabled":repository.is_some()&&{name},', boundary)
@@ -175,6 +191,10 @@ class SourceBoundary(unittest.TestCase):
                 commands.replace(f"!client.{name}_enabled()", "false"),
                 commands.replace(f"|b|b.{name}", f"|b|b.{other}"),
                 commands.replace(f"client.{name}(&req)", f"client.{other}(&req)"),
+                commands.replace("self.exchange_inherited(reader,request)", 'Err("FORBIDDEN")'),
+                commands.replace(f"{name}:false,", f"{name}:true,"),
+                commands.replace("Operation::Sync(req)=>req,",
+                                 f"Operation::Sync(req)|Operation::{name.capitalize()}(req)=>req,"),
             ):
                 with self.subTest(channel=name), self.assertRaises(ValueError):
                     guarded(altered, name)

@@ -13,7 +13,8 @@ from export_sources import export
 from preflight import verify
 
 
-def seal(target, cj, ark, review, destination, review_lock=None, *, package_only=False):
+def seal(target, cj, ark, review, destination, review_lock=None, *, package_only=False,
+         validation_stage=None):
     if package_only:
         require(review_lock is None and os.environ.get("GITHUB_ACTIONS") == "true"
                 and os.environ.get("GITHUB_REF_PROTECTED") == "true"
@@ -56,6 +57,10 @@ triai-analysis = {{ path = {json.dumps((ROOT / "crates/analysis").as_posix(), en
         verify(runner)
         require(digest(lock) == expected_lock, "changed runner lock")
         probe = regular(runner, "build/" + target + "/release/probe" + (".exe" if target.endswith("msvc") else ""))
+        if validation_stage is not None:
+            require(review_lock and not package_only, "validation needs its independent source lock")
+            validation_stage(target, destination, probe, lock)
+            return
         args = [sys.executable, "-B", DIST / "bundle.py", target, destination, "--seal", probe, lock]
         if package_only:
             args.append("--package-only")

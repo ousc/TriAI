@@ -117,7 +117,7 @@ pub(super) fn anchors(md: &Markdown<'_>, base: &Package, document: &Nat)
         let end = usize::try_from(&hi.0).map_err(|_| Failure::Source)?;
         let mut matches = md.anchors().filter(|a| {
             if a.bytes != (start..end) { return false; }
-            let expected = identity_key(&[&key, a.title.as_deref().unwrap_or(""),
+            let expected = identity_key(&[key.as_str(), a.title.as_deref().unwrap_or(""),
                 &lo.to_string(), &hi.to_string()]);
             base.dictionary.iter().any(|(id, kind, value)| {
                 id == fragment && kind == "fragment" && value == &expected
