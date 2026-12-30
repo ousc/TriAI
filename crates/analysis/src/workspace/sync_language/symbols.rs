@@ -63,7 +63,7 @@ impl SyntaxVerifier {
     }
 
     fn symbol_index(&self, p: &Package, empty: Option<&EmptyFiles>) -> Option<Vec<Symbol>> {
-        let verifier = Inventory { allowed: &|tag|self.allowed.contains_key(tag),
+        let verifier = Inventory { allowed: &|tag|self.allowed.contains_key(tag)||self.documents.contains(tag),
             producer: identity_key(&[NAME, self.tool.digest()]) };
         // The unique inventory witness checks the release, object digests,
         // slot-qualified paths and one-to-one dictionary before parser reuse.
@@ -92,6 +92,7 @@ impl SyntaxVerifier {
             if !(self.authorized)() { return None; }
             let [_, file, path, blob] = fields.as_slice() else { return None };
             let [tag]: [String; 1] = serde_json::from_str(paths.get(path)?).ok()?;
+            if self.documents.contains(&tag){continue}
             let language = *self.allowed.get(&tag)?;
             let key = *blobs.get(blob)?;
             if let Some(empty) = empty {

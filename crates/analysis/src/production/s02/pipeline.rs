@@ -9,6 +9,7 @@ pub mod llvm_flow;
 pub mod authority;
 pub mod arkts;
 pub mod lexical;
+mod source_types { pub(super) use crate::workspace::{capture::File, sync::Failure, sync_language::{Symbol, SymbolRole}}; }
 pub mod source_semantics;
 pub mod project;
 pub mod review;

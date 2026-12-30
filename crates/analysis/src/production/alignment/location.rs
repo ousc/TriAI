@@ -435,12 +435,17 @@ pub fn anchor(d: &Duty, p: &Point, s: &Slice) -> Option<Value> {
             witnesses.push(ctrl)
         }
     }
-    Some(
-        json!({"kind":"source_location","subject":d.subject,"action":d.action,
+    // A rejection at a return position can explain the distinction between
+    // positions. It is never an implementation witness for an input slot.
+    let kind = if operation == "contrast_return_site" {
+        "contrast_location"
+    } else {
+        "source_location"
+    };
+    Some(json!({"kind":kind,"subject":d.subject,"action":d.action,
         "witnesses":witnesses,"type_term":term,"origin":origin,"operation":operation,
         "unresolved":{"point":reason_kinds(&p.unknown),"slice":reason_kinds(&s.unknown)},
-        "scope":"local syntax only; applicability and rule satisfaction unproven"}),
-    )
+        "scope":"local syntax only; applicability and rule satisfaction unproven"}))
 }
 
 fn selected_type_arm(guard: &str, term: &str, truth: bool) -> bool {
@@ -515,12 +520,13 @@ pub(super) fn projected_site(
     target: &Point,
     edge: &Call,
     text: &str,
+    target_text: &str,
 ) -> Option<Value> {
     if caller.op != "projection"
         || caller.outcome != "call"
         || target.outcome != "generate"
         || target.controls.len() < 2
-        || target.decl == caller.decl
+        || (text == target_text && target.decl == caller.decl)
         || !matches!(target.op.as_str(), "<" | ">" | "<=" | ">=" | "==" | "!=")
         || edge.id.is_empty()
         || edge.site.text != edge.definition.text
@@ -531,25 +537,20 @@ pub(super) fn projected_site(
     {
         return None;
     }
-    let mut spans = vec![
+    let mut spans = vec![&caller.decl, &caller.guard, &caller.effect, &edge.site];
+    spans.extend(&caller.controls);
+    spans.extend(caller.operands.iter().map(|r| &r.span));
+    let split = spans.len();
+    spans.extend([
         &target.decl,
         &target.guard,
         &target.effect,
-        &caller.decl,
-        &caller.guard,
-        &caller.effect,
-        &edge.site,
         &edge.definition,
-    ];
-    spans.extend(target.controls.iter().chain(&caller.controls));
-    spans.extend(
-        caller
-            .operands
-            .iter()
-            .chain(&target.operands)
-            .map(|r| &r.span),
-    );
-    if !spans.iter().all(|w| {
+    ]);
+    spans.extend(&target.controls);
+    spans.extend(target.operands.iter().map(|r| &r.span));
+    if !spans.iter().enumerate().all(|(i, w)| {
+        let text = if i < split { text } else { target_text };
         span_ok(w)
             && text.get(w.start..w.end) == Some(w.text.as_str())
             && text.as_bytes()[..w.start]
@@ -566,7 +567,7 @@ pub(super) fn projected_site(
         .trim()
         .strip_prefix('(')?
         .strip_suffix(')')?;
-    let params = text
+    let params = target_text
         .get(edge.definition.end..target.decl.end)?
         .trim()
         .strip_prefix('(')?
@@ -640,7 +641,7 @@ pub(super) fn projected_site(
     }
     Some(
         json!({"kind":"source_location","action":duty.action,"subject":duty.subject,
-        "origin":"navigation_projection","operation":"generated_branch","witnesses":spans,
+        "origin":"navigation_projection","operation":"generated_branch","witnesses":spans,"caller_witness_count":split,
         "caller_origin":parent["origin"],"navigation":edge,"positional_candidates":mapping,
         "unresolved":{"point":reason_kinds(&target.unknown),"caller":reason_kinds(&caller.unknown),
             "binding":"positional only; overload and generated target unverified"},
@@ -738,6 +739,28 @@ mod context_tests {
         q.decl = p.decl.clone();
         q.effect = sample("node.valid = false");
         assert!(local_context(&p, &q).is_none());
+    }
+    #[test]
+    fn output_diagnostic_is_only_contrast_for_an_input_rule() {
+        for subject in ["Packet", "Widget"] {
+            let mut duty = Duty {
+                subject: subject.into(),
+                action: "parameter".into(),
+                ..Default::default()
+            };
+            let point = Point {
+                decl: sample("void ValidateReturn(Type t)"),
+                guard: sample(&format!("Is<{subject}>(t)")),
+                effect: sample("diagnose(t)"),
+                outcome: "diagnostic".into(),
+                controls: vec![sample("isVisible(t)")],
+                ..Default::default()
+            };
+            let at = |d: &Duty| anchor(d, &point, &Slice::default()).unwrap();
+            assert_eq!(at(&duty)["kind"], "contrast_location");
+            duty.action = "return".into();
+            assert_eq!(at(&duty)["kind"], "source_location");
+        }
     }
     #[test]
     fn negative_position_needs_an_actual_predicate() {

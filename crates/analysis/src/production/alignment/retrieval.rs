@@ -110,7 +110,22 @@ struct Posting {
     ids: Vec<u32>,
     digest: [u8; 32],
 }
+type Scope = (usize, usize);
+type DispatchSites = BTreeSet<(usize, Scope)>;
+
 pub(super) struct Index {
+    // Keep the originating point on each imported dispatch. An endpoint-only
+    // projection cannot distinguish callers sharing a callee.
+    dispatch_sites: HashMap<Scope, DispatchSites>,
+    // Incoming navigation is indexed by destination declaration and unit.
+    // This is a reverse view of imported locations, never a new call binding.
+    incoming: HashMap<(usize, usize), Vec<usize>>,
+    // Source spans of enclosing conditions and projected inputs, only on
+    // diagnostic or assertion points. This is a retrieval hint, not proof.
+    control_inputs: HashMap<usize, Vec<(usize, usize, String)>>,
+    control_points: HashMap<(usize, usize, usize, usize, String), Vec<usize>>,
+    negative_exits: HashMap<(usize, usize), Vec<usize>>,
+    decl_end: Vec<usize>,
     markers: Vec<u8>,
     pub checked_returns: BTreeMap<String, Vec<usize>>,
     ranges: Vec<(usize, usize)>,
@@ -166,6 +181,12 @@ impl Index {
             }
         }
         Self {
+            incoming: Default::default(),
+            control_inputs: Default::default(),
+            control_points: Default::default(),
+            dispatch_sites: Default::default(),
+            negative_exits: Default::default(),
+            decl_end: vec![],
             markers: vec![],
             checked_returns: Default::default(),
             ranges: vec![],
@@ -225,16 +246,63 @@ impl Index {
         }
         self.sites.push((i, offset));
         self.decl.push(p.decl.start);
+        self.decl_end.push(p.decl.end);
         let g = &p.guard.text;
         let typed = g.contains('<') && g.contains('>') && g.contains('(');
         let discriminant = typed || g.contains("::") || g.contains(".Is");
         let outcome = p.outcome.starts_with("diagnostic") || p.outcome == "throw";
+        if (outcome || p.outcome == "assertion") && !p.controls.is_empty() {
+            let mut inputs = vec![];
+            for operand in p.operands.iter().filter(|v| {
+                !v.owner.is_empty() && (v.span.text.contains('.') || v.span.text.contains("->"))
+            }) {
+                for c in &p.controls {
+                    if (p.outcome != "assertion"
+                        || (c.start <= p.guard.start && p.guard.end <= c.end))
+                        && inputs.len() < 16
+                    {
+                        inputs.push((c.start, c.end, operand.owner.clone()));
+                    }
+                }
+            }
+            if !inputs.is_empty() {
+                if p.outcome == "assertion" {
+                    for (a, b, name) in inputs {
+                        self.control_points
+                            .entry((i, p.decl.start, a, b, name))
+                            .or_default()
+                            .push(id as usize);
+                    }
+                } else {
+                    self.control_inputs.insert(id as usize, inputs);
+                }
+            }
+        }
         self.markers.push(
             u8::from(discriminant)
                 | (u8::from(typed) << 1)
                 | (u8::from(outcome) << 2)
-                | (u8::from(p.outcome == "generate") << 3),
+                | (u8::from(p.outcome == "generate") << 3)
+                | (u8::from(
+                    p.op == "projection" || p.outcome == "type" || p.outcome == "return" && typed,
+                ) << 5)
+                | (u8::from(p.outcome == "assertion" && !p.controls.is_empty()) << 6)
+                | (u8::from(
+                    (p.outcome == "return"
+                        && p.guard.text.starts_with('!')
+                        && p.guard.text.contains('('))
+                        || (p.outcome == "branch"
+                            && p.effect.text.contains("return ")
+                            && p.effect.text.contains('('))
+                        || (outcome && p.guard.text.starts_with('!')),
+                ) << 7),
         );
+        if self.markers[id as usize] & 128 != 0 {
+            self.negative_exits
+                .entry((i, p.decl.start))
+                .or_default()
+                .push(id as usize);
+        }
         self.ranges.push((
             p.guard.start.min(p.effect.start),
             p.guard.end.max(p.effect.end),
@@ -315,7 +383,7 @@ impl Index {
     pub fn navigation(
         &mut self,
         edges: &HashMap<usize, Vec<Call>>,
-        same_file: impl Fn(usize, &File) -> bool,
+        locate: impl Fn(&File) -> Option<usize>,
     ) {
         // Join exact existing source navigation endpoints. No lookup by spelling.
         for (i, start) in std::mem::take(&mut self.projected) {
@@ -323,17 +391,17 @@ impl Index {
             let Some(es) = edges.get(&unit) else { continue };
             let first = es.partition_point(|e| e.site.start < start);
             for edge in es[first..].iter().take_while(|e| e.site.start == start) {
-                if !same_file(unit, &edge.callee) {
+                let Some(destination) = locate(&edge.callee) else {
                     continue;
-                }
+                };
                 let Some((&(other, _), (end, targets))) = self
                     .generated
-                    .range(..=(unit, edge.definition.start))
+                    .range(..=(destination, edge.definition.start))
                     .next_back()
                 else {
                     continue;
                 };
-                if other == unit && edge.definition.end <= *end {
+                if other == destination && edge.definition.end <= *end {
                     self.forward
                         .entry(i)
                         .or_default()
@@ -342,11 +410,48 @@ impl Index {
             }
         }
         self.generated.clear();
+        let targets: std::collections::BTreeSet<_> = edges
+            .values()
+            .flatten()
+            .filter_map(|e| locate(&e.callee))
+            .collect();
+        let mut destinations = BTreeMap::new();
+        for (i, &(unit, _)) in self.sites.iter().enumerate() {
+            if targets.contains(&unit) {
+                destinations.insert((unit, self.decl[i]), self.decl_end[i]);
+            }
+        }
+        self.decl_end.clear();
+        self.decl_end.shrink_to_fit();
         for (i, (a, b)) in self.ranges.drain(..).enumerate() {
             if let Some(es) = edges.get(&self.sites[i].0) {
                 let n = es.partition_point(|e| e.site.start < a);
-                if es.get(n).is_some_and(|e| e.site.start < b) {
+                for edge in es[n..].iter().take_while(|edge| edge.site.start < b) {
                     self.markers[i] |= 16;
+                    let Some(unit) = locate(&edge.callee) else {
+                        continue;
+                    };
+                    let site = &edge.site;
+                    let def = &edge.definition;
+                    if site.start >= site.end || site.end > b || def.start >= def.end {
+                        continue;
+                    }
+                    let Some((&key, &end)) = destinations.range(..=(unit, def.start)).next_back()
+                    else {
+                        continue;
+                    };
+                    if key.0 == unit && def.end <= end {
+                        if self.markers[i] & 128 != 0 {
+                            self.dispatch_sites
+                                .entry((self.sites[i].0, self.decl[i]))
+                                .or_default()
+                                .insert((i, key));
+                        }
+                        let ids = self.incoming.entry(key).or_default();
+                        if ids.last() != Some(&i) {
+                            ids.push(i)
+                        }
+                    }
                 }
             }
         }
@@ -374,6 +479,82 @@ impl Index {
             p.digest = h.finalize().into()
         }
     }
+    // A lexical seed can reach a diagnostic even when neither downstream
+    // declaration survived lexical top-k. Follow two actual site occurrences
+    // and require a terminal rejection in the exact destination scope.
+    fn rejection_paths(
+        &self,
+        starts: impl Iterator<Item = Scope>,
+        trace: &mut Vec<(String, usize, [u8; 32])>,
+        cuts: &mut Vec<(String, usize, usize)>,
+    ) -> Vec<[usize; 3]> {
+        const WIDTH: usize = 8;
+        const MAX_MIDDLES: usize = 32;
+        let mut reads = BTreeMap::new();
+        let mut exits = BTreeMap::new();
+        let mut paths = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut expanded = 0;
+        for start in starts {
+            if !seen.insert(start) {
+                continue;
+            }
+            let first = self.dispatch_sites.get(&start);
+            reads.insert(start, first);
+            let Some(first) = first else { continue };
+            if first.len() > WIDTH {
+                cuts.push(("dispatch_first".into(), first.len(), WIDTH))
+            }
+            for &(call, middle) in first.iter().take(WIDTH) {
+                if start == middle {
+                    continue;
+                }
+                expanded += 1;
+                if expanded > MAX_MIDDLES {
+                    continue;
+                }
+                let next = self.dispatch_sites.get(&middle);
+                reads.insert(middle, next);
+                let Some(next) = next else { continue };
+                if next.len() > WIDTH {
+                    cuts.push(("dispatch_second".into(), next.len(), WIDTH))
+                }
+                for &(dispatch, sink) in next.iter().take(WIDTH) {
+                    if sink == middle || sink == start {
+                        continue;
+                    }
+                    let ids = self.negative_exits.get(&sink);
+                    exits.insert(sink, ids);
+                    let Some(ids) = ids else { continue };
+                    if ids.len() > 32 {
+                        cuts.push(("dispatch_exits".into(), ids.len(), 32))
+                    }
+                    for &id in ids.iter().take(32) {
+                        if self.markers[id] & 4 != 0 {
+                            paths.push([call, dispatch, id]);
+                        }
+                    }
+                }
+            }
+        }
+        if expanded > MAX_MIDDLES {
+            cuts.push(("dispatch_middles".into(), expanded, MAX_MIDDLES))
+        }
+        let count = reads.len() + exits.len();
+        let bytes = serde_json::to_vec(&(
+            reads.into_iter().collect::<Vec<_>>(),
+            exits.into_iter().collect::<Vec<_>>(),
+            &paths,
+        ))
+        .unwrap();
+        trace.push((
+            "rejection_paths".into(),
+            count,
+            Sha256::digest(bytes).into(),
+        ));
+        paths
+    }
+
     pub fn lookup(&self, q: &Search) -> Hits {
         let lookup = |name: &String| self.dictionary[name] as usize;
         let mut words = q.terms.clone();
@@ -672,6 +853,251 @@ impl Index {
         order.sort_by_key(|id| (!first.contains(id), Reverse(fused[id].0), *id));
         let mut ranked = order.clone();
         ranked.truncate(20);
+
+        // The operation and the branch governing it can be different points.
+        // Keep the original ranking intact and retain a separate, bounded
+        // candidate frontier for the verifier. No proof depends on proximity.
+        let rare: Vec<_> = active
+            .iter()
+            .filter_map(|&(key, _, owner, _)| {
+                (owner && (1..=READ).contains(&self.post[key as usize].ids.len())).then_some(key)
+            })
+            .collect();
+        if !rare.is_empty() && facet.is_some() {
+            let mut frontier = BTreeMap::new();
+            let mut record = |id: usize, score: i64| {
+                if !fused.contains_key(&id) {
+                    frontier
+                        .entry(id)
+                        .and_modify(|n: &mut i64| *n = (*n).max(score))
+                        .or_insert(score);
+                }
+            };
+            let owns = |id: usize| {
+                rare.iter()
+                    .any(|k| self.features[id].binary_search(k).is_ok())
+            };
+            for (rank, &id) in ranked.iter().enumerate() {
+                if !owns(id) {
+                    continue;
+                }
+                let priority = 20 - rank as i64;
+                if let Some(sites) = self.incoming.get(&(self.sites[id].0, self.decl[id])) {
+                    for &site in sites {
+                        record(
+                            site,
+                            100 + priority + 10 * i64::from(self.markers[site] & 32 != 0),
+                        );
+                    }
+                }
+                for j in id.saturating_sub(20)..(id + 21).min(self.len()) {
+                    if !self.same(id, j) {
+                        continue;
+                    }
+                    let m = self.markers[j];
+                    let weight = if m & 64 != 0 && self.markers[id] & 4 != 0 {
+                        80
+                    } else if m & 32 != 0 && (owns(j) || id.abs_diff(j) <= 4) {
+                        60
+                    } else if m & 16 != 0 && owns(j) {
+                        40
+                    } else {
+                        continue;
+                    };
+                    record(j, weight + priority - id.abs_diff(j) as i64);
+                }
+            }
+            // Include independently retrieved transfer or constructor sites.
+            // Require both an owner and an action or another concept slot.
+            for &raw in &pool {
+                let i = raw as usize;
+                if !owns(i) || self.markers[i] & 32 == 0 {
+                    continue;
+                }
+                let mut parents = 0;
+                let mut verbs = 0;
+                for &(key, w, owner, action) in &active {
+                    if self.features[i].binary_search(&key).is_ok() {
+                        if owner {
+                            parents += 1;
+                        } else if action {
+                            verbs += w
+                        }
+                    }
+                }
+                if parents >= 2 && verbs > 0 {
+                    record(i, 40 + (parents * 6 + verbs).min(36));
+                }
+            }
+            // Resolve a bounded set of failure returns, dispatch arms and
+            // rejection exits within declarations already reached independently.
+            // Keep the same frontier budget and never promote on distance.
+            let mut scanned = BTreeSet::new();
+            let mut partitions = vec![];
+            for (rank, &seed) in order.iter().enumerate() {
+                let key = (self.sites[seed].0, self.decl[seed]);
+                if let Some(inputs) = self.control_inputs.get(&seed) {
+                    for (a, b, name) in inputs {
+                        let k = (key.0, key.1, *a, *b, name.clone());
+                        let ids = self
+                            .control_points
+                            .get(&k)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default();
+                        partitions.push((k, ids));
+                        for &j in ids.iter().take(READ) {
+                            record(j, 160 - rank as i64);
+                        }
+                    }
+                }
+                if !scanned.insert(key) {
+                    continue;
+                }
+                let ids = self
+                    .negative_exits
+                    .get(&key)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                partitions.push(((key.0, key.1, 0, 0, String::new()), ids));
+                for &j in ids.iter().take(READ) {
+                    record(
+                        j,
+                        66 - rank as i64 + 8 * i64::from(self.markers[j] & 4 != 0),
+                    );
+                }
+            }
+            // The single-seed route shares the existing 16-point budget.
+            // Explicitly matched two-seed routes retain precedence.
+            let starts = order
+                .iter()
+                .copied()
+                .filter(|&i| owns(i))
+                .chain(
+                    order
+                        .iter()
+                        .copied()
+                        .filter(|&i| !owns(i) && self.markers[i] & 128 != 0),
+                )
+                .map(|i| (self.sites[i].0, self.decl[i]));
+            for [call, dispatch, exit] in self.rejection_paths(starts, &mut trace, &mut cuts) {
+                record(call, 143);
+                record(dispatch, 143);
+                record(exit, 142);
+            }
+            // Two independently retrieved scopes can be connected by a
+            // rejection return and an intermediate dispatch. Retrieve the
+            // bridge by occurrence, retaining only two hops and a bounded
+            // fan-in. Neither navigation nor this route proves a binding.
+            let mut visits = BTreeMap::new();
+            // Ranking can elide the terminal diagnostic even when the caller
+            // and dispatch scopes independently survive. Inspect one extra
+            // navigation step from those scopes; still require two seeds.
+            let mut sinks = scanned.clone();
+            let mut downstream = vec![];
+            for middle in &scanned {
+                let sites = self.dispatch_sites.get(middle);
+                downstream.push((middle, sites));
+                if let Some(sites) = sites {
+                    let targets: BTreeSet<_> = sites.iter().map(|&(_, dest)| dest).collect();
+                    sinks.extend(targets.into_iter().take(32));
+                }
+            }
+            trace.push((
+                "dispatch_targets".into(),
+                downstream.len(),
+                Sha256::digest(serde_json::to_vec(&downstream).unwrap()).into(),
+            ));
+            for sink in sinks {
+                if !scanned.contains(&sink) {
+                    partitions.push((
+                        (sink.0, sink.1, 0, 0, String::new()),
+                        self.negative_exits
+                            .get(&sink)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                    ));
+                }
+                let Some(exits) = self.negative_exits.get(&sink) else {
+                    continue;
+                };
+                if !exits.iter().any(|&id| self.markers[id] & 4 != 0) {
+                    continue;
+                }
+                let into = self
+                    .incoming
+                    .get(&sink)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                visits.insert(sink, into);
+                for &dispatch in into.iter().take(32) {
+                    if self.markers[dispatch] & 128 == 0 {
+                        continue;
+                    }
+                    let middle = (self.sites[dispatch].0, self.decl[dispatch]);
+                    if middle == sink || (!scanned.contains(&sink) && !scanned.contains(&middle)) {
+                        continue;
+                    }
+                    let callers = self
+                        .incoming
+                        .get(&middle)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default();
+                    visits.insert(middle, callers);
+                    for &call in callers.iter().take(32) {
+                        let start = (self.sites[call].0, self.decl[call]);
+                        if self.markers[call] & 128 == 0
+                            || start == middle
+                            || start == sink
+                            || !scanned.contains(&start)
+                        {
+                            continue;
+                        }
+                        record(dispatch, 148);
+                        record(call, 148);
+                        for &j in exits
+                            .iter()
+                            .take(32)
+                            .filter(|&&id| self.markers[id] & 4 != 0)
+                        {
+                            record(j, 145);
+                        }
+                    }
+                }
+            }
+            trace.push((
+                "dispatch_reads".into(),
+                visits.len(),
+                Sha256::digest(
+                    serde_json::to_vec(&visits.into_iter().collect::<Vec<_>>()).unwrap(),
+                )
+                .into(),
+            ));
+            trace.push((
+                "scope_reads".into(),
+                partitions.len(),
+                Sha256::digest(serde_json::to_vec(&partitions).unwrap()).into(),
+            ));
+            let mut candidates: Vec<_> = frontier.into_iter().collect();
+            candidates.sort_by_key(|&(id, w)| (Reverse(w), id));
+            let total = candidates.len();
+            let limit = 16;
+            let name = "operand_context";
+            trace.push((
+                name.into(),
+                total,
+                Sha256::digest(serde_json::to_vec(&candidates).unwrap()).into(),
+            ));
+            if total > limit {
+                cuts.push((name.into(), total, limit))
+            }
+            let mut picked = vec![];
+            for (rank, (i, _)) in candidates.into_iter().take(limit).enumerate() {
+                order.push(i);
+                fused.insert(i, (0, vec![name.into()]));
+                picked.push((i, rank + 1));
+            }
+            routes.insert(name, (total, picked));
+        }
         Hits {
             ranked,
             order,
@@ -693,4 +1119,146 @@ pub(super) struct Hits {
     pub cuts: Vec<(String, usize, usize)>,
     pub channels: BTreeMap<usize, (i64, Vec<String>)>,
     pub pool: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn single_seed_requires_both_dispatches_and_a_distinct_rejection_scope() {
+        let mut index = Index::new(&[]);
+        let (start, middle, end) = ((0, 10), (1, 10), (2, 10));
+        index
+            .dispatch_sites
+            .insert(start, BTreeSet::from([(0, middle)]));
+        index
+            .dispatch_sites
+            .insert(middle, BTreeSet::from([(1, end), (2, start)]));
+        index.negative_exits.insert(end, vec![3, 4]);
+        index.negative_exits.insert(start, vec![5]);
+        index.markers = vec![128, 128, 128, 132, 128, 132];
+        let lookup = |index: &Index| {
+            let mut trace = vec![];
+            let paths = index.rejection_paths(std::iter::once(start), &mut trace, &mut vec![]);
+            (paths, trace)
+        };
+        let original = lookup(&index);
+        assert_eq!(original.0, vec![[0, 1, 3]]);
+        let removed = index.dispatch_sites.remove(&middle).unwrap();
+        let missing = lookup(&index);
+        assert!(missing.0.is_empty());
+        assert_ne!(original.1, missing.1);
+        index.dispatch_sites.insert(middle, removed);
+        assert_eq!(lookup(&index), original);
+        index.negative_exits.remove(&end);
+        assert!(lookup(&index).0.is_empty());
+    }
+
+    #[test]
+    fn cross_unit_navigation_requires_bound_revision_and_spans() {
+        let target = File {
+            path: "q.cpp".into(),
+            commit: "abc".into(),
+            ..Default::default()
+        };
+        let query = Search::new(&Duty {
+            subject: "Matrix".into(),
+            action: "length".into(),
+            ..Default::default()
+        });
+        let a = "outer(int x) { inner(x); }";
+        let b = "inner(int x) { return x > 0; }";
+        for (rev, end, expected) in [("abc", 5, true), ("def", 5, false), ("abc", 15, false)] {
+            let mut index = Index::new(std::slice::from_ref(&query));
+            index.add(
+                0,
+                0,
+                &Point {
+                    decl: span(a, 0, 12),
+                    guard: span(a, 15, 20),
+                    effect: span(a, 15, 23),
+                    op: "projection".into(),
+                    outcome: "call".into(),
+                    ..Default::default()
+                },
+            );
+            index.add(
+                1,
+                10,
+                &Point {
+                    decl: span(b, 0, 12),
+                    guard: span(b, 22, 27),
+                    effect: span(b, 15, 28),
+                    op: ">".into(),
+                    outcome: "generate".into(),
+                    controls: vec![span(b, 6, 11)],
+                    terms: vec!["Matrix".into()],
+                    ..Default::default()
+                },
+            );
+            let edge = Call {
+                site: span(a, 15, 20),
+                definition: span(b, 0, end),
+                callee: File {
+                    commit: rev.into(),
+                    ..target.clone()
+                },
+                ..Default::default()
+            };
+            index.navigation(&HashMap::from([(0, vec![edge])]), |file| {
+                (file == &target).then_some(1)
+            });
+            index.seal();
+            assert_eq!(index.incoming.contains_key(&(1, 0)), expected);
+            assert_eq!(index.forward.contains_key(&0), expected);
+            let hits = index.lookup(&query);
+            assert_eq!(hits.routes["operand_context"].1.contains(&(0, 1)), expected);
+        }
+    }
+
+    #[test]
+    fn enclosing_projection_survives_unrelated_points_but_not_owner_or_unit_changes() {
+        let query = Search::new(&Duty {
+            subject: "Matrix".into(),
+            action: "length".into(),
+            ..Default::default()
+        });
+        let source = "check(State x){ if (x.ready) { assert(ok); if(x.count<0) report(); } }";
+        let projection = |name: &str| {
+            let start = source.find(name).unwrap();
+            span(source, start, start + name.len())
+        };
+        for (unit, owner, expected) in [(0, "x", true), (0, "y", false), (1, "x", false)] {
+            let mut index = Index::new(std::slice::from_ref(&query));
+            let ready = projection("x.ready");
+            let operand = |owner: &str, span| Role {
+                owner: owner.into(),
+                span,
+                ..Default::default()
+            };
+            let mut gate = Point {
+                decl: projection("check(State x)"),
+                guard: ready.clone(),
+                controls: vec![ready.clone()],
+                operands: vec![operand(owner, ready)],
+                outcome: "assertion".into(),
+                effect: projection("assert(ok)"),
+                ..Default::default()
+            };
+            index.add(unit, 0, &gate);
+            for i in 1..50 {
+                index.add(0, i, &Point::default())
+            }
+            gate.outcome = "diagnostic-build".into();
+            gate.effect = projection("report()");
+            gate.guard = projection("x.count<0");
+            gate.operands = vec![operand("x", projection("x.count"))];
+            gate.terms = vec!["Matrix".into()];
+            index.add(0, 50, &gate);
+            index.seal();
+            let hits = index.lookup(&query);
+            assert_eq!(hits.order.contains(&0), expected);
+            assert!(hits.trace.iter().any(|(k, _, _)| k == "scope_reads"));
+        }
+    }
 }

@@ -5,11 +5,11 @@ use triai_core::workspace::Change;
 
 // Bound both retained names and the selected input for later grammar passes.
 // The per-file limit matches Tool::replay. Capture already owns the bytes.
-const MAX_FILES: usize = 4096;
-const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
-const MAX_TOTAL_BYTES: usize = 128 * 1024 * 1024;
+pub(super) const MAX_FILES: usize = 4096;
+pub(super) const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAX_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 
-fn safe_path(path: &[u8]) -> bool {
+pub(super) fn safe_path(path: &[u8]) -> bool {
     if path.len() > 4096 {
         return false;
     }
@@ -24,7 +24,7 @@ fn safe_path(path: &[u8]) -> bool {
     })
 }
 
-fn charge(count: usize, total: usize, size: usize) -> Result<usize, Failure> {
+pub(super) fn charge(count: usize, total: usize, size: usize) -> Result<usize, Failure> {
     if count >= MAX_FILES || size > MAX_FILE_BYTES {
         return Err(Failure::Invalid);
     }
@@ -37,6 +37,12 @@ impl Capture {
     /// (including links) are skipped without following them. Never return a
     /// partial list when a selected input is unsafe or the budget is exceeded.
     pub fn language_files(&self, cancelled: &dyn Fn() -> bool) -> Result<Vec<File>, Failure> {
+        self.selected_files(false, cancelled)
+    }
+
+    pub(in crate::workspace) fn selected_files(
+        &self, clauses: bool, cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<File>, Failure> {
         let inputs = self.snapshot.inputs();
         let mounts = std::iter::once((None, &inputs.root))
             .chain(inputs.dependencies.iter().map(|(slot, mount)| (Some(slot.as_str()), mount)));
@@ -54,7 +60,7 @@ impl Capture {
             let files = self.trees.get(mount).ok_or(Failure::Missing)?;
             for (path, entry) in files {
                 if cancelled() { return Err(Failure::Cancelled); }
-                if !path.ends_with(b".cj") && !path.ends_with(b".ets") {
+                if !path.ends_with(b".cj") && !path.ends_with(b".ets") && !(clauses && path.ends_with(b".md")) {
                     continue;
                 }
                 let Change::File { bytes, .. } = entry else { return Err(Failure::Invalid) };
@@ -94,6 +100,21 @@ mod tests {
     }
 
     fn regular(bytes:&[u8])->Change{Change::File{executable:true,bytes:bytes.to_vec()}}
+
+    #[test]
+    fn markdown_only_is_opt_in_and_preserves_mounts(){
+        let mut capture=sample(false);
+        for files in capture.trees.values_mut(){
+            files.insert(b"rules.md".to_vec(),regular(b"# Types"));
+            files.insert(b"rules.md.exe".to_vec(),regular(&[0,255]));
+        }
+        assert_eq!(capture.language_files(&||false),Err(Failure::Missing));
+        let selected=capture.selected_files(true,&||false).unwrap();
+        assert_eq!(selected,[None,Some("api".to_string())].map(|slot|File{
+            slot,path:b"rules.md".to_vec(),
+        }));
+        assert_eq!(capture.selected_files(true,&||true),Err(Failure::Cancelled));
+    }
 
     #[test]
     fn sorted_mounts_preserve_slot_identity_and_skip_unrelated_entries(){

@@ -39,6 +39,10 @@ def excerpts(records, root):
 
 def export(root, catalog, output):
     snapshot = json.loads(catalog.read_bytes())
+    project(root,snapshot,catalog.parent/'input',output)
+
+
+def project(root,snapshot,inputs,output):
     repos = {r['repo']:set(r['files']) for r in snapshot['repositories']}
     commits = {r['repo']:r['commit'] for r in snapshot['repositories']}
     records = [r for r in json.loads((root/'user-docs-verified.json').read_bytes())['items']
@@ -50,7 +54,7 @@ def export(root, catalog, output):
     excerpts(records, root)
     anchors = {(e['repo'],e['path']) for r in records for e in (r['from'],r['to'])}
     hashes = {}
-    with (catalog.parent / 'input' / 'catalog.jsonl').open('rb') as stream:
+    with (inputs / 'catalog.jsonl').open('rb') as stream:
         for raw in stream:
             entry = json.loads(raw)
             f = entry['file']

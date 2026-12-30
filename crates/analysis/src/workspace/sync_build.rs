@@ -66,9 +66,9 @@ pub trait Producer{
 
 /// A deliberately narrow built-in producer for approved regular files.
 /// This does not infer language semantics or certify scope completeness.
-pub struct FileSizes(Vec<File>);
+pub struct FileSizes(std::sync::Arc<[File]>);
 impl FileSizes{
-    pub fn new(files:Vec<File>)->Self{Self(files)}
+    pub fn new(files:Vec<File>)->Self{Self(files.into())}
 }
 const SIZES:&str="triai.git.byte-size";
 
@@ -115,7 +115,7 @@ pub(super) fn file_id(file:&File)->Result<String,Failure>{
 fn check(cancelled:&dyn Fn()->bool)->Result<(),Failure>{
     if cancelled(){Err(Failure::Cancelled)}else{Ok(())}
 }
-fn load(plan:&Plan,registry:&Registry)->Result<Capture,Failure>{
+fn load(plan:&Plan,registry:&Registry,sources:capture::Sources<'_>)->Result<Capture,Failure>{
     let snapshot=&plan.snapshot;
     if !snapshot.root().changes.is_empty() || snapshot.inputs().dependencies.keys().any(|k|
         snapshot.dependency(k).is_none_or(|rev|!rev.changes.is_empty())
@@ -127,7 +127,7 @@ fn load(plan:&Plan,registry:&Registry)->Result<Capture,Failure>{
         pins.insert(mount.clone(),snapshot.dependency(slot).ok_or(Failure::Missing)?.clone());
     }
     let pinned=inputs.clone().resolve(|mount|pins.remove(mount)).map_err(|_|Failure::Invalid)?;
-    Capture::from_snapshot(registry,pinned).map_err(|e|match e{
+    Capture::read_selected(registry,pinned,sources).map_err(|e|match e{
         capture::Error::Repository(repository::Error::Unauthorized|repository::Error::UnsafePath)=>Failure::Unauthorized,
         capture::Error::Repository(repository::Error::Missing)=>Failure::Missing,
         _=>Failure::Build,
@@ -144,8 +144,14 @@ struct Baseline{
     sources:Vec<package::Source>,
 }
 type Branch=(String,String,String);
+use crate::production::source_inventory::{clauses,joint::JointPlan};
 pub struct Builder{
+    joint:Option<(String,JointPlan)>,
+    pub(super) clause_inputs:bool,
+    pub(super) agent:Box<dyn clauses::Agent+Send>,
+    pub(super) replies:BTreeMap<[u8;32],clauses::Receipt>,
     producer:Box<dyn Producer+Send>,
+    explicit:Option<std::sync::Arc<[File]>>,
     syntax:Option<super::sync_language::Registration>,
     cache:BTreeMap<Branch,Baseline>,
     latest:BTreeMap<Branch,triai_core::workspace::Target>,
@@ -156,7 +162,16 @@ impl Builder{
         // directly. A producer name or a workspace setting confers no trust.
         let syntax=(&producer as &dyn std::any::Any).downcast_ref::<super::sync_language::Languages>()
             .map(super::sync_language::Languages::registration);
-        Self{producer:Box::new(producer),syntax,cache:BTreeMap::new(),latest:BTreeMap::new()}
+        // FileSizes and structural Languages have exhaustive allowlists.
+        // Other producers may discover units by inspecting any tracked file.
+        let explicit=(&producer as &dyn std::any::Any).downcast_ref::<FileSizes>()
+            .map(|sizes|sizes.0.clone())
+            .or_else(||syntax.as_ref().and_then(|s|s.structural_inputs()));
+        Self{joint:None,explicit,clause_inputs:false,agent:Box::new(clauses::Local),replies:BTreeMap::new(),producer:Box::new(producer),syntax,cache:BTreeMap::new(),latest:BTreeMap::new()}
+    }
+    pub fn restrict_capture(&mut self, files:&[File]) {
+        self.clause_inputs=false;
+        self.explicit=Some(files.to_vec().into());
     }
     pub fn syntax_verifier(&self,authorized:impl Fn()->bool+Send+Sync+'static)
         ->Option<super::sync_language::SyntaxVerifier>{
@@ -165,7 +180,18 @@ impl Builder{
     pub(super) fn syntax_matches(&self,verifier:&super::sync_language::SyntaxVerifier)->bool{
         self.syntax.as_ref().is_some_and(|r|r.matches(verifier))
     }
-    pub fn clear(&mut self){self.cache.clear();}
+    /// Only a trusted host may install a provider. Repository data cannot select it.
+    pub fn with_clause_agent(mut self,agent:impl clauses::Agent+Send+'static)->Self{
+        self.agent=Box::new(agent);
+        self.replies.clear();
+        self
+    }
+    /// Replace the host-approved view before the next capture. An obsolete
+    /// snapshot cannot silently shed proposals or keep a stale verified edge.
+    pub fn set_joint_plan(&mut self,catalog:String,plan:JointPlan){
+        self.joint=Some((catalog,plan));
+    }
+    pub fn clear(&mut self){self.cache.clear();self.replies.clear();self.joint=None;}
     /// Use the branch's durable history. Discarded candidates never qualify
     /// for reuse unless their release and fingerprint were actually promoted.
     pub fn build(&mut self,plan:&Plan,registry:&Registry,history:&History,release:&str,
@@ -195,10 +221,37 @@ impl Builder{
         // A failed newer scan must not allow an older completion to replace
         // the branch baseline. Retries of the exact same target remain valid.
         self.latest.insert(key.clone(),target.clone());
-        let capture=load(plan,registry)?;
+        let syntax_only=self.syntax.as_ref().is_some_and(|s|s.default_profile(inputs));
+        let mut paths=BTreeMap::<_,BTreeSet<&[u8]>>::new();
+        let sources=if self.clause_inputs {capture::Sources::Clauses}
+            else if syntax_only && self.explicit.is_none() {capture::Sources::Syntax}
+            else if let Some(files)=&self.explicit {
+                // A mount can occur under multiple slots. Load their union
+                // once, preserving the original slot on every publication unit.
+                for file in files.iter() {
+                    let mount=match &file.slot {
+                        None=>Some(&inputs.root),
+                        Some(slot)=>inputs.dependencies.get(slot),
+                    };
+                    // Unknown slots still fail at capture.source below, after
+                    // every declared mount has passed its authorization check.
+                    if let Some(mount)=mount {
+                        paths.entry(mount).or_default().insert(file.path.as_slice());
+                    }
+                }
+                capture::Sources::Explicit(&paths)
+            }
+            else {capture::Sources::All};
+        let capture=load(plan,registry,sources)?;
+        if let (Some(_),Some(files))=(&self.syntax,&self.explicit){
+            capture.check_structure_budget(files)?;
+        }
         check(cancelled)?;
         let baseline=self.cache.get(&key).filter(|b|{
-            matches!(plan.mode,Mode::FastForward|Mode::InputsChanged) &&
+            // Capture and manifests are reconstructed for the entire target.
+            // Ancestry is irrelevant once the promoted baseline and its
+            // fingerprint match. impact::affected compares both input sets.
+            !matches!(plan.mode,Mode::Initial) &&
             plan.previous.as_ref().is_some_and(|p|p.release==b.release && p.fingerprint==b.fingerprint)
         });
         let mut policy=self.producer.policy();
@@ -247,7 +300,10 @@ impl Builder{
             let publication=assembly::publication(plan,release,&fingerprint);
             assembly::append(&capture,&publication,&units,&mut captured,&mut policy,cancelled)?;
         }
-        let package=publish::prepare(history,release,&policy,&captured).map_err(|_|Failure::Build)?;
+        let mut package=publish::prepare(history,release,&policy,&captured).map_err(|_|Failure::Build)?;
+        let proposals=self.joint.as_ref().map(|(trusted,v)|v.checked(trusted,&plan.snapshot))
+            .transpose().map_err(|_|Failure::Build)?;
+        let replies=crate::production::source_inventory::produce_joint(&mut package,self.agent.as_mut(),&self.replies,proposals).map_err(|_|Failure::Build)?;
         check(cancelled)?;
         let delta=summarize(baseline,&package,&traces,recomputed)?;
         captured.truncate(units.len());
@@ -255,6 +311,7 @@ impl Builder{
         let sources=package.sources.clone();
         check(cancelled)?;
         if self.latest.get(&key)!=Some(&target){return Err(Failure::Cancelled)}
+        self.replies=replies;
         self.cache.insert(key,Baseline{release:release.into(),fingerprint,manifests,facts,traces,sources});
         Ok((package,delta))
     }
@@ -284,6 +341,202 @@ mod tests{
         let mut registry=Registry::default();
         registry.grant("app",&root.0).unwrap();
         (root,registry)
+    }
+
+    #[test]
+    fn explicit_capture_skips_unlisted_blobs_but_authenticates_selected_bytes(){
+        let (root,registry)=repo();
+        let task=plan(&registry);
+        let loose=|name:&str|{
+            let id=root.git(&["rev-parse",&format!("HEAD:{name}")]);
+            root.0.join(".git/objects").join(&id[..2]).join(&id[2..])
+        };
+        let other=loose("two");
+        let selected=loose("one");
+        let replacement=fs::read(&other).unwrap();
+        fs::remove_file(other).unwrap();
+        let mut builder=Builder::new(FileSizes::new(vec![file("one")]));
+        let history=History::default();
+        let package=builder.build(&task,&registry,&history,"only",&||false).unwrap();
+        package.verify_evidence(&FileSizeVerifier).unwrap();
+        // A generic producer and the overlay reader retain complete capture.
+        assert!(load(&task,&registry,capture::Sources::All).is_err());
+        assert!(registry.working_tree(&task.snapshot.inputs().root).is_err());
+        fs::remove_file(&selected).unwrap();
+        fs::write(selected,replacement).unwrap();
+        assert_eq!(builder.build(&task,&registry,&history,"only",&||false),Err(Failure::Build));
+    }
+
+    #[test]
+    fn explicit_capture_checks_authorization_even_without_selected_paths(){
+        let (_root,mut registry)=repo();
+        let dep=Fixture::new();
+        dep.git(&["commit","-q","-m","dep"]);
+        registry.grant("dep",&dep.0).unwrap();
+        let mut task=plan(&registry);
+        let mut inputs=task.snapshot.inputs().clone();
+        inputs.dependencies.insert("unused".into(),Mount{
+            repository:"dep".into(),selection:Selection::Branch("main".into()),
+        });
+        task.snapshot=inputs.resolve(|m|registry.resolve(m).ok()).unwrap();
+        registry.revoke("dep");
+        let mut builder=Builder::new(FileSizes::new(vec![file("one")]));
+        assert_eq!(builder.build(&task,&registry,&History::default(),"a",&||false),Err(Failure::Unauthorized));
+    }
+
+    #[test]
+    fn independent_source_inventory_roundtrip(){
+        use crate::production::source_inventory::{read,residuals};
+        let (root,registry)=repo();
+        let input=std::env::var_os("TRIAI_INVENTORY_FIXTURE").map(|p|fs::read(p).unwrap())
+            .unwrap_or_else(||b"# Rules\nA value must be declared.\n".to_vec());
+        fs::write(root.0.join("Rules.md"),input).unwrap();
+        root.git(&["add","Rules.md"]);
+        root.git(&["commit","-q","-m","rules"]);
+        let mut history=History::default();
+        let p=Builder::new(FileSizes::new(vec![file("Rules.md")])).build(
+            &plan(&registry),&registry,&history,"rules",&||false).unwrap();
+        let mut published=history.accept_verified(&serde_json::to_vec(&p).unwrap(),&FileSizeVerifier).unwrap();
+        let sites=read(&published).unwrap();
+        let first=sites.iter().find(|s|s.kind=="obligation").unwrap();
+        assert_eq!(first.path,"Rules.md");
+        let residual=residuals(&sites,&[first.clone()].into());
+        assert_eq!(residual.clusters.values().map(Vec::len).sum::<usize>(),sites.len()-1);
+        println!("sites={} first={} line={}",sites.len(),first.kind,first.line);
+        let obj=published.objects.iter_mut().find(|(id,_)|matches!(id,package::ObjectId::Name(n) if n.starts_with("source-inventory/"))).unwrap();
+        obj.1.push(0);
+        assert!(read(&published).is_err());
+    }
+    #[test]
+    fn scoped_inventory_replays_complete_answers(){
+        use crate::production::{source_inventory::{Scope,read},read_trace::{FrozenTrace,Outcome}};
+        let (root,registry)=repo();
+        let mut files=vec![];
+        if let Some(path)=std::env::var_os("TRIAI_INVENTORY_ROOT"){
+            for entry in fs::read_dir(path).unwrap(){
+                let path=entry.unwrap().path();
+                if path.extension().is_none_or(|ext|ext!="md"){continue}
+                let name=path.file_name().unwrap().to_str().unwrap();
+                fs::copy(&path,root.0.join(name)).unwrap();
+                files.push(file(name));
+            }
+        }else{
+            for (name,body) in [("doc.md","# Scope\nUse **Scope** and **Other**.\n"),("other.md","# Other\n# Other\nUse **Absent**.\n")]{
+                fs::write(root.0.join(name),body).unwrap();
+                files.push(file(name));
+            }
+        }
+        files.sort_by(|a,b|a.path.cmp(&b.path));
+        root.git(&["add","."]);
+        root.git(&["commit","-q","-m","docs"]);
+        let mut history=History::default();
+        let p=Builder::new(FileSizes::new(vec![file("two")])).build_with_documents(
+            &plan(&registry),&registry,&history,"docs",&files,None,&||false).unwrap().package;
+        let published=history.accept_verified(&serde_json::to_vec(&p).unwrap(),&FileSizeVerifier).unwrap();
+        let sites=read(&published).unwrap();
+        let findings=crate::production::source_inventory::approved_findings(&published).unwrap();
+        let mut statuses=std::collections::BTreeMap::new();
+        for r in &findings{*statuses.entry((&r.kind,&r.status)).or_insert(0usize)+=1;}
+        println!("findings {statuses:?}");
+        let scope=Scope::new(&sites);
+        let mut counts=std::collections::BTreeMap::new();
+        let mut reads=vec![];
+        for s in &sites {
+            let group=counts.entry(&s.kind).or_insert([0usize;5]);
+            group[0]+=1;
+            if let Some((_,r))=scope.lookup(s){
+                group[match r.outcome{Outcome::Unique=>1,Outcome::Ambiguous=>2,Outcome::Empty=>3,Outcome::Collection=>4,_=>unreachable!()}]+=1;
+                reads.push(r);
+            }
+        }
+        println!("scope [total,unique,ambiguous,empty,identical] {counts:?}");
+        let trace=FrozenTrace::freeze(reads).unwrap();
+        let restored=FrozenTrace::restore(trace.digest(),&trace.encode().unwrap()).unwrap();
+        restored.revalidate(|q|scope.replay(q)).unwrap();
+        let mut different=sites.clone();
+        different.retain(|s|s.kind!="term"&&s.kind!="reference");
+        let changed=Scope::new(&different);
+        assert!(restored.revalidate(|q|changed.replay(q)).is_err());
+    }
+    #[test]
+    fn authorized_clause_agent_is_frozen_before_detached_replay(){
+        use crate::production::source_inventory::{approved_findings,read};
+        struct Probe(Arc<AtomicUsize>);
+        impl clauses::Agent for Probe{
+            fn identity(&self)->[u8;32]{[71;32]}
+            fn decide(&mut self,t:&clauses::Task<'_>)->clauses::Decision{
+                self.0.fetch_add(1,Ordering::Relaxed);
+                assert_eq!(t.choices[0].path,"terms.md");
+                assert_eq!(t.definitions[0][0].name,"`entry` means the first element.");
+                clauses::Decision::Select(0)
+            }
+        }
+        let (root,registry)=repo();
+        fs::write(root.0.join("terms.md"),"`entry` means the first element.").unwrap();
+        fs::write(root.0.join("use.md"),"If `entry` is absent, the lookup must fail.").unwrap();
+        root.git(&["add","."]);
+        root.git(&["commit","-q","-m","conditions"]);
+        let calls=Arc::new(AtomicUsize::new(0));
+        let mut b=Builder::new(FileSizes::new(vec![file("two")])).with_clause_agent(Probe(calls.clone()));
+        let files=[file("terms.md"),file("use.md")];
+        let run=|b:&mut Builder|b.build_with_documents(&plan(&registry),&registry,&History::default(),"docs",&files,None,&||false).unwrap().package;
+        let p=run(&mut b);
+        assert_eq!(calls.load(Ordering::Relaxed),1);
+        assert_eq!(run(&mut b),p);
+        read(&p).unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed),1);
+        let rows=approved_findings(&p).unwrap();
+        let r=rows.iter().find(|r|r.kind=="condition").unwrap();
+        assert_eq!(r.status,"candidate");
+        assert_ne!(r.to.as_ref(),Some(&r.from));
+        assert_eq!(r.target_line,Some(1));
+    }
+
+    #[test]
+    #[ignore="requires local authorized Markdown corpus and host response paths"]
+    fn offline_clause_review(){
+        use crate::production::source_inventory::{approved_findings,read};
+        use std::env;
+        let (root,registry)=repo();
+        let mut files=vec![];
+        for entry in fs::read_dir(env::var_os("TRIAI_INVENTORY_ROOT").unwrap()).unwrap(){
+            let path=entry.unwrap().path();
+            if path.extension().is_none_or(|e|e!="md"){continue}
+            let name=path.file_name().unwrap().to_str().unwrap();
+            fs::copy(&path,root.0.join(name)).unwrap();
+            files.push(file(name));
+        }
+        files.sort_by(|a,b|a.path.cmp(&b.path));
+        root.git(&["add","."]);
+        root.git(&["commit","-q","-m","scope"]);
+        let mut b=Builder::new(FileSizes::new(files));
+        if let Some(response)=env::var_os("TRIAI_AGENT_RESPONSE"){
+            let (provider,answers):(String,BTreeMap<String,Option<usize>>)=serde_json::from_slice(&fs::read(response).unwrap()).unwrap();
+            assert!(!answers.is_empty());
+            b=b.with_clause_agent(clauses::Reviewed::new(sha2::Sha256::digest(provider.as_bytes()).into(),answers));
+        }
+        let mut history=History::default();
+        let p=b.build(&plan(&registry),&registry,&history,"review",&||false).unwrap();
+        let release=history.accept_verified(&serde_json::to_vec(&p).unwrap(),&FileSizeVerifier).unwrap();
+        let sites=read(&release).unwrap();
+        let discovery=clauses::Discovery::new(&sites);
+        let batch=discovery.pending().collect::<Result<Vec<_>,_>>().unwrap();
+        if let Some(out)=env::var_os("TRIAI_AGENT_REQUESTS"){
+            fs::write(out,serde_json::to_vec(&batch).unwrap()).unwrap();
+        }
+        let rows=approved_findings(&release).unwrap();
+        let mut replies=Vec::new();
+        for r in b.replies.values(){
+            if !matches!(r.decision,clauses::Decision::Select(_)){continue}
+            let id=r.input.iter().map(|n|format!("{n:02x}")).collect::<String>();
+            let task=batch.iter().find(|t|t.input==id).unwrap();
+            let (target,status)=discovery.check(task.focus,r).unwrap();
+            let d=target.unwrap();
+            assert!(rows.iter().any(|s|s.from==task.focus.blob&&s.line==task.focus.line&&s.kind==task.focus.kind&&s.status==status&&s.to.as_ref()==Some(&d.blob)&&s.target_line==Some(d.line)));
+            replies.push((task.focus.path.clone(),task.focus.line,d.path.clone(),d.line,status));
+        }
+        println!("eligible {} selected {} {:?}",batch.len(),replies.len(),replies.iter().take(5).collect::<Vec<_>>());
+        if env::var_os("TRIAI_AGENT_RESPONSE").is_some(){assert!(!replies.is_empty())}
     }
 
     struct Counting(FileSizes,Arc<AtomicUsize>);
@@ -411,6 +664,98 @@ mod tests{
         assert_eq!(count.load(Ordering::Relaxed),5);
         assert_eq!(history.head(),Some("a"));
     }
+    #[test]
+    fn git_dag_jumps_match_clean_packages() {
+        // Discover the complete input set at each captured revision. A static
+        // allowlist would conceal stale paths after a deletion or rename.
+        struct TrackedFiles;
+        impl Producer for TrackedFiles {
+            fn inventory(&self) -> bool { true }
+            fn policy(&self) -> Policy { FileSizes::new(vec![]).policy() }
+            fn units(&self, capture: &Capture) -> Result<Vec<Unit>, Failure> {
+                FileSizes::new(capture.language_files(&|| false)?).units(capture)
+            }
+            fn facts(&mut self, source: Source<'_>, cancel: &dyn Fn() -> bool) -> Result<Vec<Fact>, Failure> {
+                FileSizes::new(vec![]).facts(source, cancel)
+            }
+        }
+
+        let (root, registry) = repo();
+        let head = || root.git(&["rev-parse", "HEAD"]);
+        let commit = |message: &str| {
+            root.git(&["add", "-A"]);
+            root.git(&["commit", "-qm", message]);
+            head()
+        };
+        fs::write(root.0.join("stable.cj"), b"let a = 1").unwrap();
+        fs::write(root.0.join("old.cj"), b"let b = 2").unwrap();
+        fs::write(root.0.join("remove.ets"), b"const c = 3;").unwrap();
+        let base = commit("base files");
+        // Same byte count, different evidence.
+        fs::write(root.0.join("stable.cj"), b"let a = 9").unwrap();
+        let edit = commit("edit");
+        fs::write(root.0.join("stable.cj"), b"let a = 1").unwrap();
+        let restored = commit("restore");
+        assert_eq!(root.git(&["rev-parse", "HEAD^{tree}"]), root.git(&["rev-parse", "HEAD~2^{tree}"]));
+        root.git(&["checkout", "-qb", "side"]);
+        fs::write(root.0.join("side.ets"), b"const d = 4;").unwrap();
+        let right = commit("add on side");
+        root.git(&["checkout", "-q", "main"]);
+        root.git(&["mv", "old.cj", "renamed.cj"]);
+        root.git(&["rm", "remove.ets"]);
+        let left = commit("rename and delete on main");
+        root.git(&["merge", "--no-ff", "-m", "merge both histories", "side"]);
+        let merge = head();
+        assert_eq!(root.git(&["show", "-s", "--format=%P", "HEAD"]), format!("{left} {right}"));
+
+        use Mode::{FastForward, Initial, RecheckBaseline};
+        let mut builder = Builder::new(TrackedFiles);
+        let mut history = History::default();
+        let mut previous = None;
+        // target, scheduler mode, live paths, recomputed paths, withdrawn paths
+        let visits = [
+            (&base, Initial, 3, 3, 0),
+            (&edit, FastForward, 3, 1, 0),
+            (&restored, FastForward, 3, 1, 0),
+            (&base, RecheckBaseline, 3, 0, 0),
+            (&restored, FastForward, 3, 0, 0),
+            (&left, FastForward, 2, 1, 2),
+            (&merge, FastForward, 3, 1, 0),
+            (&right, RecheckBaseline, 4, 2, 1),
+            (&merge, FastForward, 3, 1, 2),
+            (&base, RecheckBaseline, 3, 2, 2),
+            (&merge, FastForward, 3, 2, 2),
+            (&left, RecheckBaseline, 2, 0, 1),
+            (&right, RecheckBaseline, 4, 3, 1),
+        ];
+        for (index, (target, mode, live, dirty, withdrawn)) in visits.into_iter().enumerate() {
+            // Keep the checkout at the merge even while the tracked ref moves.
+            root.git(&["update-ref", "refs/heads/main", target]);
+            let mut task = plan(&registry);
+            assert_eq!(&task.snapshot.root().commit, target);
+            task.mode = mode;
+            task.generation = index as u64 + 1;
+            task.previous = previous;
+            let release = format!("visit-{index}");
+            let (package, delta) = builder.build_tracked(&task, &registry, &history, &release, &|| false).unwrap();
+            // Identical publication coordinates and dictionary history make
+            // even object IDs and evidence spans directly comparable.
+            let clean = Builder::new(TrackedFiles).build(&task, &registry, &history, &release, &|| false).unwrap();
+            assert_eq!(package, clean, "{release} at {target}");
+            assert_eq!(package.rows.iter().filter(|r| r.0 == "fileIn").count(), live, "{release}");
+            assert_eq!(delta.recomputed.len(), dirty, "{release}");
+            assert_eq!(delta.withdrawn.len(), withdrawn, "{release}");
+            assert_eq!(delta.base.as_deref(), if mode != Initial { history.head() } else { None });
+            history.accept_verified(&serde_json::to_vec(&package).unwrap(), &FileSizeVerifier).unwrap();
+            previous = Some(Published {
+                commit: target.clone(),
+                fingerprint: task.snapshot.fingerprint(),
+                release,
+                published_at: task.generation,
+            });
+        }
+    }
+
     #[test]
     fn missing_revoked_cancelled_or_stale_never_publish(){
         let (_root,mut registry)=repo();

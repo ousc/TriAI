@@ -22,11 +22,11 @@ const PRODUCER: &str = "triai-syntax";
 const COVERAGE: &[u8] = b"tracked-languages/1";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Profile { Syntax, ApiSlot }
+enum Profile { Syntax, ApiSlot, Clauses([u8;32]), Structure(Option<[u8;32]>) }
 
 impl Profile {
     fn configuration(self, tool:&Tool)->Vec<u8> {
-        let name = match self { Self::Syntax => "default", Self::ApiSlot => "api-slot/1" };
+        let name = match self { Self::Syntax | Self::Clauses(_) | Self::Structure(_) => "default", Self::ApiSlot => "api-slot/1" };
         identity_key(&[name,tool.digest()]).into_bytes()
     }
 }
@@ -221,8 +221,8 @@ impl Selected {
     }
 }
 
-fn observe(
-    registry:&Registry,root:&Selected,dependency:Option<&Selected>,cancelled:&dyn Fn()->bool,
+fn observe<'a>(
+    registry:&Registry,root:&'a Selected,dependency:impl IntoIterator<Item=&'a Selected>,cancelled:&dyn Fn()->bool,
 )->Result<BTreeMap<Mount,Observation>,Failure>{
     let mut pins:BTreeMap<Mount,Observation>=BTreeMap::new();
     for selected in std::iter::once(root).chain(dependency){
@@ -266,7 +266,48 @@ pub fn build_with_index(
     registry:&Registry,workspace:&str,release:&str,root:&Selected,dependency:Option<&Selected>,
     tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
 )->Result<(Initial,SourceIndex),Failure>{
-    let (initial,index)=prepare(Profile::Syntax,registry,workspace,release,root,dependency,tool,cancelled)?;
+    build_many_with_index(registry,workspace,release,root,
+        dependency.map_or(&[][..],std::slice::from_ref),tool,cancelled)
+}
+
+// Retain the original first slot so existing one- and two-repository
+// fingerprints are unchanged. Slot names never come from repository files.
+fn slot(index:usize)->String {
+    if index == 0 { "api".into() } else { format!("api{}",index+1) }
+}
+
+/// All repositories are explicitly granted and ordered by the host. No
+/// dependency is inferred from an import or a package/build configuration.
+pub fn build_many_with_index(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependencies:&[Selected],
+    tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+)->Result<(Initial,SourceIndex),Failure>{
+    let (initial,index)=prepare(Profile::Syntax,registry,workspace,release,root,dependencies,tool,cancelled,|b|b)?;
+    Ok((initial,index.ok_or(Failure::Build)?))
+}
+
+/// Opt in to Markdown discovery and clause proposals for exactly the same
+/// pinned repositories as the syntax index. Only the host chooses the Agent.
+pub fn build_many_with_agent(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependencies:&[Selected],
+    tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+    agent:impl crate::production::source_inventory::clauses::Agent+Send+'static,
+)->Result<(Initial,SourceIndex),Failure>{
+    let profile=Profile::Clauses(agent.identity());
+    let (initial,index)=prepare(profile,registry,workspace,release,root,dependencies,
+        tool,cancelled,|b|b.with_clause_agent(agent))?;
+    Ok((initial,index.ok_or(Failure::Build)?))
+}
+
+/// Select a bounded structural subset in addition to authorized syntax.
+/// Markdown is still opt-in via a separate, explicit Agent grant.
+pub fn build_many_with_structure<A:crate::production::source_inventory::clauses::Agent+Send+'static>(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependencies:&[Selected],
+    tool:Arc<Tool>,cancelled:&dyn Fn()->bool,agent:Option<A>,
+)->Result<(Initial,SourceIndex),Failure>{
+    let profile=Profile::Structure(agent.as_ref().map(|a|a.identity()));
+    let (initial,index)=prepare(profile,registry,workspace,release,root,dependencies,tool,cancelled,
+        |b|match agent{Some(a)=>b.with_clause_agent(a),None=>b})?;
     Ok((initial,index.ok_or(Failure::Build)?))
 }
 
@@ -291,38 +332,82 @@ pub fn build_api_slot(
     registry:&Registry,workspace:&str,release:&str,root:&Selected,dependency:Option<&Selected>,
     tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
 )->Result<Initial,Failure>{
-    if dependency.is_none(){return Err(Failure::Invalid)}
-    prepare(Profile::ApiSlot,registry,workspace,release,root,dependency,tool,cancelled)
+    let dep = dependency.ok_or(Failure::Invalid)?;
+    prepare(Profile::ApiSlot,registry,workspace,release,root,std::slice::from_ref(dep),tool,cancelled,|b|b)
         .map(|(initial,_)|initial)
 }
 
 fn prepare(
     profile:Profile,registry:&Registry,workspace:&str,release:&str,root:&Selected,
-    dependency:Option<&Selected>,tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+    dependencies:&[Selected],tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+    configure:impl FnOnce(Builder)->Builder,
+)->Result<(Initial,Option<SourceIndex>),Failure>{
+    prepare_scoped(profile,registry,workspace,release,root,dependencies,tool,cancelled,configure,&[])
+}
+
+/// The host supplies one directory list per pinned repository, root first.
+/// An explicit directory grant enables the same bounded structural pass as
+/// structural setup, so a C++-only directory can provide evidence.
+pub fn build_scoped<A:crate::production::source_inventory::clauses::Agent+Send+'static>(
+    registry:&Registry,workspace:&str,release:&str,root:&Selected,dependencies:&[Selected],
+    tool:Arc<Tool>,cancelled:&dyn Fn()->bool,agent:Option<A>,dirs:&[Vec<String>],
+)->Result<(Initial,SourceIndex),Failure>{
+    let profile=Profile::Structure(agent.as_ref().map(|a|a.identity()));
+    let (initial,index)=prepare_scoped(profile,registry,workspace,release,root,dependencies,tool,cancelled,
+        |b|match agent{Some(a)=>b.with_clause_agent(a),None=>b},dirs)?;
+    Ok((initial,index.ok_or(Failure::Build)?))
+}
+
+fn prepare_scoped(
+    profile:Profile,registry:&Registry,workspace:&str,release:&str,root:&Selected,
+    dependencies:&[Selected],tool:Arc<Tool>,cancelled:&dyn Fn()->bool,
+    configure:impl FnOnce(Builder)->Builder,dirs:&[Vec<String>],
 )->Result<(Initial,Option<SourceIndex>),Failure>{
     check(cancelled)?;
-    if release.is_empty() || release.trim()!=release || release.len()>255 || release.chars().any(char::is_control)
-        || dependency.is_some_and(|dep|dep.repository==root.repository){
+    if !dirs.is_empty() && (dirs.len()!=1+dependencies.len() || dirs.iter().any(|d| !triai_core::workspace::directories::valid(d))){
         return Err(Failure::Invalid)
     }
-    for selected in std::iter::once(root).chain(dependency){
+    let scopes:std::collections::BTreeMap<_,_>=std::iter::once(root).chain(dependencies)
+        .zip(dirs).map(|(s,d)|(s.repository.clone(),d.clone())).collect();
+    if release.is_empty() || release.trim()!=release || release.len()>255 || release.chars().any(char::is_control)
+        || (profile==Profile::ApiSlot && dependencies.len()!=1){
+        return Err(Failure::Invalid)
+    }
+    let mut repositories=std::collections::BTreeSet::new();
+    for selected in std::iter::once(root).chain(dependencies){
+        if !repositories.insert(&selected.repository){return Err(Failure::Invalid)}
         selected.branch_mount().validate().map_err(|_|Failure::Invalid)?;
     }
-    let inputs=Inputs{
+    let mut inputs=Inputs{
         workspace:workspace.into(),root:root.pinned(),
-        dependencies:dependency.map(|dep|("api".into(),dep.pinned())).into_iter().collect(),
+        dependencies:dependencies.iter().enumerate().map(|(i,dep)|(slot(i),dep.pinned())).collect(),
         configuration:profile.configuration(&tool),producer:PRODUCER.into(),coverage:COVERAGE.to_vec(),
     };
     inputs.validate().map_err(|_|Failure::Invalid)?;
-    let pins=observe(registry,root,dependency,cancelled)?;
-    let snapshot=inputs.resolve(|mount|pins.get(mount).map(|p|p.revision.clone()))
+    let pins=observe(registry,root,dependencies,cancelled)?;
+    let snapshot=inputs.clone().resolve(|mount|pins.get(mount).map(|p|p.revision.clone()))
         .map_err(|_|Failure::Invalid)?;
-    let capture=Capture::from_snapshot(registry,snapshot).map_err(|error|match error{
+    let sources=match profile {
+        Profile::Syntax | Profile::Structure(None)=>capture::Sources::Syntax,
+        Profile::ApiSlot=>capture::Sources::All,
+        Profile::Clauses(_) | Profile::Structure(Some(_))=>capture::Sources::Clauses,
+    };
+    let clauses=matches!(profile,Profile::Clauses(_) | Profile::Structure(Some(_)));
+    let structure=matches!(profile,Profile::Structure(_));
+    let sources=if scopes.is_empty(){sources}else{capture::Sources::Scoped(&scopes,clauses)};
+    let capture=Capture::read_selected(registry,snapshot,sources).map_err(|error|match error{
         capture::Error::Repository(err)=>map_git(err),
         capture::Error::MissingSource=>Failure::Missing,
         _=>Failure::Build,
     })?;
-    let files=capture.language_files(cancelled)?;
+    let mut files=match capture.selected_files(clauses,cancelled){
+        Err(Failure::Missing) if structure=>Vec::new(),
+        other=>other?,
+    };
+    if structure {
+        capture.extend_scoped(registry,&mut files,cancelled,&scopes)?;
+        inputs.coverage=capture::structural_coverage(&files);
+    }
     check(cancelled)?;
     if files.is_empty(){return Err(Failure::Missing)}
     if profile==Profile::ApiSlot {
@@ -330,18 +415,23 @@ fn prepare(
     }
     let plan=Plan{
         id:"initial".into(),generation:1,mode:Mode::Initial,previous:None,
-        snapshot:capture.into_snapshot(),
+        snapshot:if structure {
+            drop(capture);
+            inputs.resolve(|mount|pins.get(mount).map(|p|p.revision.clone())).map_err(|_|Failure::Invalid)?
+        }else{capture.into_snapshot()},
     };
     let publication=Publication{
         release:release.into(), review_manifest:"empty/1".into(), runs:Default::default(),
         target:Target{generation:plan.generation,fingerprint:plan.snapshot.fingerprint()},
     };
     let (languages, empty)=Languages::first(tool.clone(),files.clone());
-    let mut builder=Builder::new(languages);
+    let mut builder=configure(Builder::new(languages));
+    builder.clause_inputs=clauses && !files.iter().any(|f|capture::structural_path(&f.path));
+    if !scopes.is_empty() {builder.restrict_capture(&files);}
     let package=builder.build(&plan,registry,&History::default(),release,cancelled)?;
     let mut result=Initial{package,publication,files};
     let symbols=verify::first(&result,tool.clone(),profile,cancelled,
-        (profile==Profile::Syntax).then_some(&empty))?;
+        (profile!=Profile::ApiSlot).then_some(&empty))?;
     let index=if profile==Profile::ApiSlot {
         let input=Capture::from_snapshot(registry,plan.snapshot).map_err(|_|Failure::Build)?;
         result.package=direct::derive(&input,&result,tool,cancelled)?;
@@ -351,7 +441,7 @@ fn prepare(
         if index.snapshot!=result.publication.target.fingerprint{return Err(Failure::Build)}
         Some(index)
     };
-    if observe(registry,root,dependency,cancelled)?!=pins{return Err(Failure::Cancelled)}
+    if observe(registry,root,dependencies,cancelled)?!=pins{return Err(Failure::Cancelled)}
     Ok((result,index))
 }
 

@@ -71,6 +71,7 @@ fn finish(
     if target.generation == 0 || target.fingerprint.trim().is_empty() || rules.trim().is_empty()
         || package.objects.iter().any(|(id, _)| matches!(id, ObjectId::Name(n) if n.starts_with(PREFIX)))
     { return Err(Error::InvalidInput); }
+    super::source_inventory::attach(&mut package).map_err(Error::Package)?;
     let metadata = serde_json::to_vec(&(PREFIX, &package.release, &package.parent,
         target.generation, &target.fingerprint, &rules, gate.input, &log)).map_err(|_| Error::Encoding)?;
     package.objects.push((ObjectId::Name(format!("{PREFIX}log/{:x}", Sha256::digest(&metadata))), metadata));

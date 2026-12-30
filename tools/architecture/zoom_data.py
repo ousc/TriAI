@@ -47,7 +47,7 @@ def export(root, run, output):
         repo,path=e['file']['repo'],e['file']['path']
         base=locations[repo,path]
         preview=binding[repo].setdefault('preview',{})
-        if path not in preview:
+        if output and path not in preview:
             a=max(0,e['start']-8192)
             blobs.seek(base+a)
             body=blobs.read(min(lengths[repo,path]-a,16384))
@@ -96,7 +96,7 @@ def export(root, run, output):
             if not data[pos:pos+len(marker)]==marker: break
         # Keep a bounded, deterministic set of offline file previews for
         # repositories with no verified edge. No paths or edges are invented.
-        for repo,paths0 in examples.items():
+        for repo,paths0 in (examples.items() if output else []):
             preview=binding[repo].setdefault('preview',{})
             for path in sorted(paths0,key=lambda x:(x.count('/'),x))[:96]:
                 if path in preview: continue
@@ -104,6 +104,8 @@ def export(root, run, output):
                 body=blobs.read(min(16384,lengths[repo,path])).decode('utf8','ignore')
                 preview[path]={'line':1,'lines':[x[:200] for x in body.splitlines()[:17]]}
     if any(expected_links.values()): raise ValueError('cross-repository support mismatch')
+    if not output:
+        return dict(release=expected,repositories=list(binding.values()),links=links)
     with output.open('x') as stream:
         json.dump(dict(release=expected,repositories=list(binding.values()),links=links),stream,separators=(',',':'),ensure_ascii=False)
     print(len(binding),sum(map(len,paths.values())),len(links))

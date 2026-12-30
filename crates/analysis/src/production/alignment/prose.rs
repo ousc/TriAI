@@ -983,6 +983,37 @@ fn clause<'a>(
     }
 }
 
+/// Select an addressable alternative without stripping inherited evidence.
+/// A shared failure suffix belongs to all conjuncts and is not an alternative.
+/// The sentence is still the source of interpretation for every arm.
+pub(super) fn arm_span(d: &Duty, siblings: &[Duty]) -> Option<Span> {
+    let alternate = siblings.iter().any(|s| {
+        s.span == d.span
+            && s.subject == d.subject
+            && (s.modality != d.modality
+                || s.roles.iter().any(|r| r.kind == "otherwise")
+                    != d.roles.iter().any(|r| r.kind == "otherwise"))
+    });
+    if !alternate || d.roles.iter().any(|r| r.kind == "violation") {
+        return None;
+    }
+    let branch = d
+        .roles
+        .iter()
+        .find(|r| r.kind == "otherwise")
+        .or_else(|| d.roles.iter().find(|r| r.kind == "conclusion"))?;
+    let a = &branch.span;
+    (d.span.start <= a.start
+        && a.end <= d.span.end
+        && a != &d.span
+        && a.start < a.end
+        && d.span
+            .text
+            .get(a.start - d.span.start..a.end - d.span.start)
+            == Some(a.text.as_str()))
+    .then(|| a.clone())
+}
+
 fn list_item(s: &str) -> bool {
     let tail = s.trim_start_matches(|c: char| c.is_ascii_digit());
     ["- ", "+ ", "* "].iter().any(|w| s.starts_with(w))
@@ -1328,6 +1359,23 @@ mod tests {
                     .any(|r| r.kind == "disjunction" || r.kind == "violation" || r.kind == "value")
             );
         }
+    }
+    #[test]
+    fn independent_branch_locations_do_not_drop_shared_context() {
+        let rows = parse("如果值过大，编译期间则报错，否则运行时抛出异常。");
+        assert_eq!(rows.len(), 2);
+        let first = arm_span(&rows[0], &rows).unwrap();
+        let second = arm_span(&rows[1], &rows).unwrap();
+        assert!(first.end <= second.start);
+        assert!(first.text.contains("报错"));
+        assert_eq!(second.text, "否则运行时抛出异常");
+        assert_eq!(rows[0].conditions, rows[1].conditions);
+        let rows = parse("`Packet` 允许作为参数类型，但不得作为返回类型。");
+        assert!(arm_span(&rows[0], &rows).unwrap().text.contains("参数"));
+        assert!(arm_span(&rows[1], &rows).unwrap().text.starts_with("但"));
+        let rows = parse("`List` 的长度必须为正，且必须与大小相等，否则编译报错。");
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| arm_span(r, &rows).is_none()));
     }
     #[test]
     fn exclusions_do_not_assert_permission() {

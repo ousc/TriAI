@@ -88,7 +88,9 @@ pub(super) fn derive(
     let history = History::default();
     let prepare = |policy: &publish::Policy, inputs: &[Capture]| {
         super::check(cancelled)?;
-        publish::prepare(&history, &syntax.publication.release, policy, inputs).map_err(|_| Failure::Build)
+        let mut package=publish::prepare(&history, &syntax.publication.release, policy, inputs).map_err(|_| Failure::Build)?;
+        crate::production::source_inventory::attach(&mut package).map_err(|_|Failure::Build)?;
+        Ok::<_,Failure>(package)
     };
     if prepare(&policy, &inputs)? != syntax.package { return Err(Failure::Build); }
     let boundary = inputs.len();

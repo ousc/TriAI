@@ -15,13 +15,13 @@ mod links;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Manifest {
-    format: String,
-    release: String,
+pub(crate) struct Manifest {
+    pub(crate) format: String,
+    pub(crate) release: String,
     snapshot: String,
     syntax: String,
     // Canonical slot/path -> (commit, original SHA-256).
-    revisions: BTreeMap<String, (String, String)>,
+    pub(crate) revisions: BTreeMap<String, (String, String)>,
 }
 
 fn digest(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
@@ -75,8 +75,17 @@ pub(in crate::workspace) fn attach(
     package: &mut Package, publication: &Publication, registry: &Registry,
     files: &[File], cancelled: &dyn Fn() -> bool,
 ) -> Result<Index, Failure> {
+    attach_with(package,publication,registry,files,cancelled,crate::production::source_inventory::attach)
+}
+
+fn attach_with(
+    package: &mut Package, publication: &Publication, registry: &Registry,
+    files: &[File], cancelled: &dyn Fn() -> bool,
+    produce: impl FnOnce(&mut Package)->Result<(),triai_core::package::Error>,
+) -> Result<Index, Failure> {
     check(cancelled)?;
-    if files.len() > 4096 || package.objects.iter().any(|(k, _)| matches!(k, ObjectId::Name(_))) {
+    use crate::production::source_inventory as inv;
+    if files.len() > 4096 || package.objects.iter().any(|(k, _)| matches!(k, ObjectId::Name(_))&&!inv::indexed(k)) {
         return Err(Failure::Invalid);
     }
     let capture = Capture::from_snapshot(registry, snapshot(package, publication)?)
@@ -106,7 +115,12 @@ pub(in crate::workspace) fn attach(
     let raw = serde_json::to_vec(&manifest).map_err(|_| Failure::Build)?;
     let pin = digest(&raw);
     if originals.insert(ObjectId::Name(pin.clone()), raw).is_some() { return Err(Failure::Build); }
+    inv::read(package).map_err(|_| Failure::Build)?;
+    package.objects.retain(|(k,_)|!inv::indexed(k));
+    package.objects.push((ObjectId::Name("document-grant/1".into()),pin.as_bytes().to_vec()));
     package.objects.extend(originals);
+    check(cancelled)?;
+    produce(package).map_err(|_|Failure::Build)?;
     package.objects.sort_by(|a,b| a.0.cmp(&b.0));
     Index::restore(package, publication, &pin, files, cancelled)
 }
@@ -183,8 +197,11 @@ impl Index {
         let manifest: Manifest = serde_json::from_slice(raw).map_err(|_| Failure::Build)?;
         let names: BTreeSet<_> = manifest.revisions.values().map(|(_, hash)| hash.as_str())
             .chain(std::iter::once(pin)).collect();
-        if package.objects.iter().any(|(id, _)| matches!(id, ObjectId::Name(name) if !names.contains(name.as_str()))) {
+        if package.objects.iter().any(|(id, _)| matches!(id, ObjectId::Name(name) if !names.contains(name.as_str()) && !crate::production::source_inventory::indexed(id) && !(name=="document-grant/1" && objects[id]==pin.as_bytes()))) {
             return Err(Failure::Build);
+        }
+        if objects.contains_key(&ObjectId::Name("document-grant/1".into())) || objects.keys().any(|id|crate::production::source_inventory::indexed(id)){
+            crate::production::source_inventory::read(package).map_err(|_|Failure::Build)?;
         }
         if manifest.format != "markdown/1" || manifest.release != package.release
             || manifest.snapshot != frozen.fingerprint() || manifest.syntax != syntax(package)?
@@ -252,17 +269,23 @@ impl Builder {
             (None, None) => {}
             _ => return Err(Failure::Cancelled),
         }
+        let prior=self.replies.clone();
         let (mut package, delta) = self.build_tracked(plan, registry, history, release, cancelled)?;
         let publication = Publication {
             release: release.into(), review_manifest: "empty/1".into(), runs: Default::default(),
             target: Target { generation: plan.generation, fingerprint: plan.snapshot.fingerprint() },
         };
-        let documents = attach(&mut package, &publication, registry, files, cancelled)?;
+        let mut next=BTreeMap::new();
+        let documents = attach_with(&mut package, &publication, registry, files, cancelled,|p|{
+            next=crate::production::source_inventory::produce(p,self.agent.as_mut(),&prior)?;
+            Ok(())
+        })?;
         let review = match previous {
             Some(old) => documents.review(old),
             None => Review { pending: documents.fragments.clone(), withdrawn: BTreeSet::new() },
         };
         check(cancelled)?;
+        self.replies=next;
         Ok(Update { package, delta, documents, review })
     }
 }

@@ -2,7 +2,7 @@
 //! installation search, generated declarations or cross-slot name matching.
 //! Only top-level functions in the closed subset below can be selected.
 //! This view never issues a scope certificate or asserts execution.
-use crate::workspace::{capture::File, sync::Failure, sync_language::{Symbol, SymbolRole}};
+use super::source_types::{File, Failure, Symbol, SymbolRole};
 use std::collections::{BTreeMap, BTreeSet};
 use triai_core::package::Nat;
 

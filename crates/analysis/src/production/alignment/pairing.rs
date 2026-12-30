@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 mod predicate;
 pub use predicate::audit;
 
-pub const VERSION: &str = "typed-operand-pairing-4";
+pub const VERSION: &str = "typed-operand-pairing-7";
 const MAX_ASSIGNMENTS: usize = 32;
 
 // These are one-way *search* expansions. In particular, the byte size, count
@@ -868,7 +868,9 @@ fn enum_check(d: &Duty, p: &Point, pair: &mut Pair) -> Option<()> {
 }
 
 pub fn verify(d: &Duty, p: &Point, s: &Slice) -> Pair {
-    if let Some(local) = predicate::guarded_slot(d, p, s) {
+    if let Some(local) =
+        predicate::guarded_slot(d, p, s).or_else(|| predicate::count_guard(d, p, s))
+    {
         return local;
     }
     let mut result = Pair {
@@ -1350,5 +1352,928 @@ mod tests {
         assert_eq!(v["conversions"][0]["all_source_values_fit"], false);
         assert_eq!(v["conversions"][0]["preserving_interval"][1], "32767");
         assert_eq!(v["establishes_implementation"], false);
+    }
+}
+
+// Given a grounded local predicate, identify which *particular* call operand
+// supplies its role. No callee search here: only exact source-bound slots
+// indexed on the caller can instantiate the witness.
+fn at(outer: &Span, inner: &Span) -> bool {
+    outer.start <= inner.start
+        && inner.start < inner.end
+        && inner.end <= outer.end
+        && outer.end - outer.start == outer.text.len()
+        && outer
+            .text
+            .get(inner.start - outer.start..inner.end - outer.start)
+            == Some(inner.text.as_str())
+}
+fn transfer(
+    p: &Point,
+    s: &Slice,
+    callee: &File,
+    q: &Point,
+    t: &Slice,
+    proof: &Pair,
+) -> Option<(Vec<(usize, usize)>, String)> {
+    transfer_frame(p, s, callee, q, t, proof, false)
+}
+fn transfer_frame(
+    p: &Point,
+    s: &Slice,
+    callee: &File,
+    q: &Point,
+    t: &Slice,
+    proof: &Pair,
+    projection: bool,
+) -> Option<(Vec<(usize, usize)>, String)> {
+    if p.outcome != "call" || p.op != "projection" || !s.unknown.is_empty() || !t.unknown.is_empty()
+    {
+        return None;
+    }
+    // Assignment projections can have an upstream expression in guard.
+    // In that case only the invocation producing this effect owns its arguments.
+    let invocation = if p.effect.text.is_empty() {
+        &p.guard
+    } else {
+        &p.effect
+    };
+    let mut calls = s.calls.iter().filter(|c| at(invocation, &c.site));
+    let call = calls.next()?;
+    if calls.next().is_some()
+        || !call.confirmed
+        || call.id.is_empty()
+        || call.id.starts_with("navigation:")
+        || proof
+            .reasons
+            .iter()
+            .filter_map(|r| r.strip_prefix("caller_slot:"))
+            .any(|id| id != call.id)
+        || call.callee != *callee
+        || !at(&q.decl, &call.definition)
+    {
+        return None;
+    }
+    let mut mapping = Vec::new();
+    for &(slot, j) in &proof.mapping {
+        let target = q.operands.get(j)?;
+        let mut params =
+            evidence(t, j).filter(|(k, r)| {
+                *k == "parameter"
+                    && at(&q.decl, &r.span)
+                    && if projection {
+                        let unit = format!("parameter:{}", r.span.start);
+                        (t.sources.iter().any(|x| {
+                            x.kind == "range-source" && x.span == r.span && x.unit == r.unit
+                        }) && t.sources.iter().any(|x| {
+                            x.kind == "range-element"
+                                && x.owner == target.span.text
+                                && x.unit == unit
+                                && r.unit == format!("binding:{}", x.span.start)
+                        })) || evidence(t, j).any(|(k, u)| {
+                            k == "param-use"
+                                && u.unit == unit
+                                && evidence(t, j).any(|(kind, d)| {
+                                    kind == "definition"
+                                        && d.owner == u.owner
+                                        && at(&d.span, &u.span)
+                                        && t.sources.iter().any(|x| {
+                                            x.kind == "static-template" && at(&d.span, &x.span)
+                                        })
+                                })
+                        })
+                    } else {
+                        r.span.text == target.owner || r.span.text == target.span.text
+                    }
+            });
+        let Some((_, param)) = params.next() else {
+            continue;
+        };
+        if params.next().is_some() {
+            return None;
+        }
+        let mut formals = s.sources.iter().filter(|r| {
+            r.kind.starts_with("formal:")
+                && r.owner.starts_with(&format!("{}@", call.id))
+                && at(&r.span, &param.span)
+                && at(&q.decl, &r.span)
+        });
+        let formal = formals.next()?;
+        if formals.next().is_some() {
+            return None;
+        }
+        let index = formal.kind.strip_prefix("formal:")?.parse::<usize>().ok()?;
+        if formal.owner != format!("{}@{index}", call.id) {
+            return None;
+        }
+        let actual = format!("argument:{index}");
+        let mut args = s
+            .sources
+            .iter()
+            .filter(|r| r.kind == actual && r.owner == formal.owner && at(invocation, &r.span));
+        let arg = args.next()?;
+        if args.next().is_some() {
+            return None;
+        }
+        // If this local proof relies on one concrete caller, do not
+        // instantiate it for a different caller with the same callee.
+        if t.sources
+            .iter()
+            .any(|r| r.kind == "slot:return" && !at(&target.span, &r.span))
+        {
+            if !t.calls.iter().any(|c| c == call)
+                || !t
+                    .sources
+                    .iter()
+                    .any(|r| r.kind == "slot:return" && r.span == arg.span)
+            {
+                return None;
+            }
+        }
+        let mut operands = p
+            .operands
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.span == arg.span);
+        let (i, _) = operands.next()?;
+        if operands.next().is_some() || mapping.iter().any(|&(_, n)| n == i) {
+            return None;
+        }
+        mapping.push((slot, i));
+    }
+    (!mapping.is_empty()).then(|| (mapping, format!("caller_slot:{}", call.id)))
+}
+
+// Control dependencies are not alternative implementations. A control can
+// restrict a witnessed receiver only when the same formal declaration feeds
+// the projection and the enclosing branch. Require a typed AST branch mark.
+fn control_support(
+    p: &Point,
+    s: &Slice,
+    q: &Point,
+    t: &Slice,
+    proof: &Pair,
+) -> Option<(Vec<(usize, usize)>, String)> {
+    if p.decl != q.decl
+        || p.guard.end >= q.guard.start
+        || !s.unknown.is_empty()
+        || !t.unknown.is_empty()
+    {
+        return None;
+    }
+    for c in &q.controls {
+        if !p.controls.contains(c) || !at(c, &p.guard) || !t.controls.contains(c) {
+            continue;
+        }
+        let key = format!("continue-if-true:{}", c.start);
+        if !t
+            .sources
+            .iter()
+            .any(|r| r.kind == key && at(&q.guard, &r.span))
+        {
+            continue;
+        }
+        for &(slot, j) in &proof.mapping {
+            let receiver = &q.operands.get(j)?.owner;
+            for (_, arg) in evidence(t, j).filter(|(k, r)| {
+                *k == "parameter" && &r.span.text == receiver && at(&q.decl, &r.span)
+            }) {
+                for (i, x) in p.operands.iter().enumerate() {
+                    if at(&p.guard, &x.span)
+                        && evidence(s, i).any(|(k, r)| k == "parameter" && r.span == arg.span)
+                        && x.span
+                            .text
+                            .trim_start_matches(['*', '&'])
+                            .strip_prefix(receiver)
+                            .is_some_and(|tail| tail.starts_with('.') || tail.starts_with("->"))
+                    {
+                        return Some((vec![(slot, i)], format!("receiver_control:{}", c.start)));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn disjunct(
+    p: &Point,
+    s: &Slice,
+    q: &Point,
+    t: &Slice,
+    proof: &Pair,
+) -> Option<(Vec<(usize, usize)>, String)> {
+    if !proof
+        .reasons
+        .iter()
+        .any(|r| r == "signed_ir_comparison_to_true_successor")
+        || !s.unknown.is_empty()
+        || p.decl != q.decl
+        || p.controls != q.controls
+        || p.effect != q.effect
+        || p.guard == q.guard
+        || p.truth != q.truth
+        || p.stage != q.stage
+        || p.outcome != q.outcome
+        || !s.sources.iter().any(|r| {
+            r.kind == "static-callee"
+                && at(&p.guard, &r.span)
+                && r.span.text.starts_with("CreateICmp")
+        })
+    {
+        return None;
+    }
+    let &(slot, j) = proof.mapping.first()?;
+    let formal = evidence(t, j).find(|(k, _)| *k == "parameter")?.1;
+    let i = p.operands.iter().enumerate().position(|(i, x)| {
+        x.kind == "index"
+            && x.span.text == formal.span.text
+            && evidence(s, i).any(|(k, r)| k == "parameter" && r.span == formal.span)
+    })?;
+    Some((
+        vec![(slot, i)],
+        "additional_disjunct_implication_unchecked".into(),
+    ))
+}
+
+// Follow an explicitly tested modifier through forwarding, rejection and
+// selector sites. Only return complete traces to a diagnostic constructor.
+// These traces witness checks reached through a modifier-bearing argument,
+// not its necessity, applicability to every type, or diagnostic delivery.
+fn modifier_paths<'a>(
+    d: &Duty,
+    points: &std::collections::BTreeMap<usize, (Point, Slice)>,
+    pairs: &[(usize, Pair)],
+    file: &impl Fn(usize) -> &'a File,
+) -> std::collections::BTreeMap<usize, Pair> {
+    use std::collections::{BTreeMap, VecDeque};
+    let mut found = BTreeMap::new();
+    if d.action != "argument"
+        || d.modality != "must"
+        || !d.unknown.is_empty()
+        || !d.exceptions.is_empty()
+    {
+        return found;
+    }
+    let role = |name: &str| {
+        let mut roles = d
+            .roles
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind == name && r.owner == d.subject && at(&d.span, &r.span));
+        let v = roles.next()?;
+        roles.next().is_none().then_some(v)
+    };
+    let (Some((slot, modifier)), Some((_, expression)), Some((_, argument))) =
+        (role("modifier"), role("expression"), role("argument"))
+    else {
+        return found;
+    };
+    if !at(&expression.span, &modifier.span)
+        || !identifier(&modifier.span.text)
+        || argument.span.end > modifier.span.start
+    {
+        return found;
+    }
+    let mut pending = VecDeque::new();
+    let mut eligible = Vec::new();
+    for (i, r) in pairs {
+        let (p, s) = &points[i];
+        if !s.unknown.is_empty()
+            || !p.truth
+            || p.stage != "typecheck"
+            || p.operands.len() != 1
+            || !r.counter.is_empty()
+            || r.status != "candidate"
+        {
+            continue;
+        }
+        let Projection { formal, field, .. } = match projection(p, s) {
+            Some(v) => v,
+            None => continue,
+        };
+        eligible.push(*i);
+        let Some(field) = field else { continue };
+        let Some((_, key)) = field
+            .text
+            .split_once("->")
+            .or_else(|| field.text.split_once('.'))
+        else {
+            continue;
+        };
+        if p.op == "bool"
+            && p.outcome == "return"
+            && p.guard == *field
+            && p.effect.text.starts_with("return ")
+            && key.eq_ignore_ascii_case(&format!("with{}", modifier.span.text))
+        {
+            pending.push_back((vec![*i], vec![], formal.clone(), false, false));
+        }
+    }
+    let mut visits = 0;
+    while let Some((path, trail, formal, rejection, projected)) = pending.pop_front() {
+        visits += 1;
+        if visits > 128 {
+            return BTreeMap::new();
+        }
+        let i = *path.last().unwrap();
+        let (p, s) = &points[&i];
+        let Some(origin) = projection(p, s) else {
+            continue;
+        };
+        if origin.formal != &formal {
+            continue;
+        }
+        if p.outcome == "diagnostic-build"
+            && p.op == "!"
+            && rejection
+            && projected
+            && origin.field.is_some_and(|v| at(&p.guard, v))
+            && p.effect
+                .text
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|x| x == formal.text)
+            && evidence(s, 0).any(|(k, r)| {
+                k == "definition" && r.owner == p.operands[0].owner && r.span.end < p.guard.start
+            })
+        {
+            let mut reasons = vec![
+                "modifier_argument_to_diagnostic_dependency".to_string(),
+                "dependency_only_not_predicate_equivalence".into(),
+                "requires_type_and_path_applicability".into(),
+                format!("path:{path:?}"),
+            ];
+            reasons.extend(trail);
+            for id in path {
+                found.entry(id).or_insert_with(|| Pair {
+                    mapping: vec![(slot, 0)],
+                    status: "local_support".into(),
+                    reasons: reasons.clone(),
+                    attempts: 1,
+                    ..Default::default()
+                });
+            }
+            continue;
+        }
+        let reject = p.op == "!"
+            && p.outcome == "return"
+            && p.effect.text == "return false"
+            && p.guard.text.starts_with('!');
+        let selector = p.outcome == "branch"
+            && p.effect.text.starts_with("case ")
+            && p.effect.text.contains("return ");
+        if !reject && !selector && !(p.outcome == "return" && p.effect.text.starts_with("return "))
+        {
+            continue;
+        }
+        let use_site = if reject { &p.guard } else { &p.effect };
+        for call in s.calls.iter().filter(|c| {
+            c.confirmed
+                && !c.id.is_empty()
+                && !c.id.starts_with("navigation:")
+                && at(use_site, &c.site)
+        }) {
+            if s.calls.iter().filter(|e| e.site == call.site).count() != 1 {
+                continue;
+            }
+            for actual in s.sources.iter().filter(|a| {
+                a.kind.starts_with("argument:")
+                    && a.owner.starts_with(&format!("{}@", call.id))
+                    && at(use_site, &a.span)
+            }) {
+                let Some(ordinal) = actual
+                    .kind
+                    .strip_prefix("argument:")
+                    .and_then(|n| n.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                if actual.owner != format!("{}@{ordinal}", call.id) {
+                    continue;
+                }
+                let proj = selector
+                    && s.sources.iter().any(|f| {
+                        f.kind == "static-projection"
+                            && at(&p.guard, &f.span)
+                            && f.span.text.starts_with(&format!("{}.", formal.text))
+                            && f.span.text != p.guard.text
+                            && actual.span.text.contains(&format!("({}.", f.span.text))
+                    });
+                if actual.span.text != formal.text && !proj {
+                    continue;
+                }
+                let mut targets = s
+                    .sources
+                    .iter()
+                    .filter(|v| v.kind.starts_with("formal:") && v.owner == actual.owner);
+                let Some(target) = targets.next() else {
+                    continue;
+                };
+                if targets.next().is_some() || target.kind != format!("formal:{ordinal}") {
+                    continue;
+                }
+                for &j in &eligible {
+                    let (q, t) = &points[&j];
+                    if call.callee != *file(j)
+                        || !at(&q.decl, &call.definition)
+                        || !at(&q.decl, &target.span)
+                        || !t.calls.contains(call)
+                        || path.contains(&j)
+                    {
+                        continue;
+                    }
+                    let Some(next) = projection(q, t) else {
+                        continue;
+                    };
+                    if !at(&target.span, next.formal) {
+                        continue;
+                    }
+                    let mut trace = path.clone();
+                    trace.push(j);
+                    let mut links = trail.clone();
+                    links.push(format!("call_slot:{}", actual.owner));
+                    pending.push_back((
+                        trace,
+                        links,
+                        next.formal.clone(),
+                        rejection || reject,
+                        projected || proj,
+                    ));
+                }
+            }
+        }
+    }
+    found
+}
+struct Projection<'a> {
+    formal: &'a Span,
+    field: Option<&'a Span>,
+}
+fn projection<'a>(p: &Point, s: &'a Slice) -> Option<Projection<'a>> {
+    let mut inputs = evidence(s, 0).filter(|(k, r)| *k == "parameter" && at(&p.decl, &r.span));
+    let (_, param) = inputs.next()?;
+    if inputs.next().is_some() {
+        return None;
+    }
+    Some(Projection {
+        formal: &param.span,
+        field: s
+            .sources
+            .iter()
+            .find(|r| r.kind == "static-projection" && r.span == p.operands[0].span)
+            .map(|v| &v.span),
+    })
+}
+
+pub(super) fn propagate<'a>(
+    d: &Duty,
+    points: &std::collections::BTreeMap<usize, (Point, Slice)>,
+    pairs: &mut [(usize, Pair)],
+    file: impl Fn(usize) -> &'a File,
+) -> std::collections::BTreeMap<usize, Pair> {
+    let mut predicates = std::collections::BTreeMap::new();
+    let mut paths = modifier_paths(d, points, pairs, &file);
+    for (i, row) in pairs.iter_mut() {
+        if let Some(mut proof) = paths.remove(i) {
+            proof.channels = row.channels.clone();
+            predicates.insert(*i, std::mem::replace(row, proof));
+        }
+    }
+    if d.action == "index" && d.stage == "runtime" && d.outcome == "throw" && !d.subject.is_empty()
+    {
+        let mut generated = Vec::new();
+        for (id, row) in pairs.iter() {
+            let (q, t) = &points[id];
+            if row.status != "candidate" || !row.counter.is_empty() {
+                continue;
+            }
+            let Some(mut proof) = predicate::emitted_index(d, q, t) else {
+                continue;
+            };
+            // Identify one specific caller which passes the IR array
+            // cardinality and a ranged element into those very slots.
+            for (caller, _) in pairs.iter() {
+                let (p, s) = &points[caller];
+                if p.op != "projection"
+                    || p.stage != "generation"
+                    || !p.guard.text.starts_with("llvm::ConstantInt::get(")
+                    || !t
+                        .calls
+                        .iter()
+                        .any(|c| c.confirmed && at(&p.effect, &c.site) && s.calls.contains(c))
+                {
+                    continue;
+                }
+                let Some((m, id_call)) = transfer(p, s, file(*id), q, t, &proof) else {
+                    continue;
+                };
+                if m.len() != 2 {
+                    continue;
+                }
+                let index = &p.operands[m[0].1];
+                let length = &p.operands[m[1].1];
+                if !p.controls.iter().any(|c| {
+                    c.text.split_once(':').is_some_and(|(lhs, _)| {
+                        lhs.split_whitespace().last() == Some(index.span.text.as_str())
+                    })
+                }) || !evidence(s, m[1].1).any(|(k, r)| {
+                    k == "definition" && r.span == p.guard && r.owner == length.span.text
+                }) {
+                    continue;
+                }
+                // LLVM ArrayType cardinality must come from the checked
+                // array projection. A similarly named builder is inadequate.
+                let Some(member) = s.sources.iter().find(|r| {
+                    r.kind == "static-callee"
+                        && r.span.text == "getNumElements"
+                        && at(&p.guard, &r.span)
+                }) else {
+                    continue;
+                };
+                let Some(receiver) = p
+                    .guard
+                    .text
+                    .get(..member.span.start - p.guard.start)
+                    .and_then(|text| text.rsplit_once(','))
+                    .and_then(|(_, arg)| arg.trim().strip_suffix("->"))
+                else {
+                    continue;
+                };
+                // A subject mention only selects the local IR context.
+                // Neither this spelling nor an array representation proves
+                // the source-language type or caller's applicability.
+                let mentioned = receiver.eq_ignore_ascii_case(&d.subject)
+                    || p.decl.text.match_indices(&d.subject).any(|(i, word)| {
+                        let after = &p.decl.text[i + word.len()..];
+                        (word.starts_with(char::is_uppercase)
+                            || p.decl.text[..i].ends_with(|c: char| !c.is_alphanumeric()))
+                            && !after.starts_with(char::is_lowercase)
+                    });
+                if !mentioned
+                    || !identifier(receiver)
+                    || !evidence(s, m[1].1).any(|(k, v)| {
+                        k == "definition"
+                            && v.owner == receiver
+                            && v.span.end < p.guard.start
+                            && s.sources.iter().any(|f| {
+                                f.kind == "static-template"
+                                    && f.span.text == "llvm::cast<llvm::ArrayType>"
+                                    && at(&v.span, &f.span)
+                            })
+                    })
+                {
+                    continue;
+                }
+                if !s.sources.iter().any(|e| {
+                    e.kind == "range-element"
+                        && e.owner == index.span.text
+                        && p.controls.iter().any(|c| at(c, &e.span))
+                        && s.sources.iter().any(|source| {
+                            source.kind == "range-source"
+                                && at(&p.decl, &source.span)
+                                && source.unit == format!("binding:{}", e.span.start)
+                                && e.unit == format!("parameter:{}", source.span.start)
+                        })
+                }) {
+                    continue;
+                }
+                proof.channels = row.channels.clone();
+                proof.reasons.extend([
+                    id_call,
+                    format!("count_source:{caller}"),
+                    "source_type_and_entry_applicability_not_proven".into(),
+                ]);
+                generated.push((*id, proof));
+                break;
+            }
+        }
+        for (id, proof) in generated {
+            if let Some((_, row)) = pairs.iter_mut().find(|(i, _)| *i == id) {
+                predicates.insert(id, std::mem::replace(row, proof));
+            }
+        }
+    }
+    // One-hop replay. Never feed projected supports back as roots: mutual
+    // recursion without a concrete predicate cannot seed a proof.
+    let roots: Vec<_> = pairs
+        .iter()
+        .filter(|(_, r)| {
+            r.status == "local_support"
+                && !r
+                    .reasons
+                    .iter()
+                    .any(|x| x == "dependency_only_not_predicate_equivalence")
+                && r.counter.is_empty()
+                && r.gaps.is_empty()
+                && !r.mapping.is_empty()
+        })
+        .cloned()
+        .collect();
+    if roots.is_empty() {
+        return predicates;
+    }
+    for (i, r) in pairs.iter_mut() {
+        if !matches!(r.status.as_str(), "candidate" | "unknown") || !r.counter.is_empty() {
+            continue;
+        }
+        let (p, s) = &points[i];
+        let mut witnesses = roots.iter().filter_map(|(j, proof)| {
+            let (q, t) = &points[j];
+            let (mapping, reason) = transfer(p, s, file(*j), q, t, proof).or_else(|| {
+                (file(*i) == file(*j))
+                    .then(|| {
+                        control_support(p, s, q, t, proof).or_else(|| disjunct(p, s, q, t, proof))
+                    })
+                    .flatten()
+            })?;
+            Some((mapping, reason, *j))
+        });
+        let Some((mapping, reason, seed)) = witnesses.next() else {
+            continue;
+        };
+        if witnesses.any(|(m, why, _)| m != mapping || why != reason) {
+            continue;
+        }
+        // Retain the complete independent predicate assessment, including
+        // all its unresolved prerequisites. The new witness proves only
+        // data/control dependence, never the sender's predicate.
+        let dependency = Pair {
+            status: "local_support".into(),
+            mapping,
+            channels: r.channels.clone(),
+            score: r.score,
+            reasons: vec![
+                reason,
+                format!("grounded_predicate:{seed}"),
+                "dependency_only_not_predicate_equivalence".into(),
+            ],
+            attempts: 1,
+            ..Default::default()
+        };
+        predicates.insert(*i, std::mem::replace(r, dependency));
+    }
+    // Instantiate one more verified input frame only when the first
+    // projection is itself the count/range witness of a grounded predicate.
+    // Do not use derived callers as new roots, even in recursive components.
+    let mut summaries = Vec::new();
+    for (j, dep) in pairs.iter() {
+        if dep.status != "local_support"
+            || !dep
+                .reasons
+                .iter()
+                .any(|r| r == "dependency_only_not_predicate_equivalence")
+        {
+            continue;
+        }
+        let Some(root) = dep
+            .reasons
+            .iter()
+            .find_map(|r| r.strip_prefix("grounded_predicate:")?.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        if !roots
+            .iter()
+            .any(|(k, v)| *k == root && v.reasons.contains(&format!("count_source:{j}")))
+        {
+            continue;
+        }
+        let mut summary = dep.clone();
+        summary.reasons.clear();
+        summaries.push((*j, root, summary));
+    }
+    for (id, row) in pairs.iter_mut() {
+        if !matches!(row.status.as_str(), "candidate" | "unknown") || !row.counter.is_empty() {
+            continue;
+        }
+        let (p, s) = &points[id];
+        let mut paths = summaries.iter().filter_map(|(j, root, summary)| {
+            if id == j || id == root {
+                return None;
+            }
+            let (q, t) = &points[j];
+            let (mapping, why) = transfer_frame(p, s, file(*j), q, t, summary, true)?;
+            if mapping.len() != summary.mapping.len() {
+                return None;
+            }
+            Some((mapping, why, j, root))
+        });
+        let Some((mapping, why, j, root)) = paths.next() else {
+            continue;
+        };
+        if paths.next().is_some() {
+            continue;
+        }
+        let dep = Pair {
+            status: "local_support".into(),
+            channels: row.channels.clone(),
+            score: row.score,
+            mapping,
+            reasons: vec![
+                why,
+                format!("input_projection:{j}"),
+                format!("grounded_predicate:{root}"),
+                "dependency_only_not_predicate_equivalence".into(),
+            ],
+            attempts: 1,
+            ..Default::default()
+        };
+        predicates.insert(*id, std::mem::replace(row, dep));
+    }
+    predicates
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    fn find(src: &str, word: &str) -> Span {
+        let i = src.find(word).unwrap();
+        span(src, i, i + word.len())
+    }
+    fn role(kind: &str, owner: &str, span: Span) -> Role {
+        Role {
+            kind: kind.into(),
+            owner: owner.into(),
+            span,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn dependency_requires_exact_instance_slot_and_revision() {
+        let file = File {
+            repo: "lib".into(),
+            path: "logic.cc".into(),
+            commit: "r1".into(),
+            config: "debug".into(),
+        };
+        let src = "int relay(int size) { return size; }";
+        let dst = "int result = relay(amount);";
+        let site = Call {
+            id: "resolved".into(),
+            site: find(dst, "relay"),
+            callee: file.clone(),
+            definition: find(src, "relay"),
+            confirmed: true,
+        };
+        let mut input = Slice {
+            calls: vec![site.clone()],
+            sources: vec![
+                role("formal:0", "resolved@0", find(src, "int size")),
+                role("argument:0", "resolved@0", find(dst, "amount")),
+            ],
+            ..Default::default()
+        };
+        let mut target = Slice {
+            calls: vec![site],
+            sources: vec![
+                role("parameter:0", "size", find(src, "size")),
+                role("slot:return", "size", find(dst, "amount")),
+            ],
+            ..Default::default()
+        };
+        let caller = Point {
+            op: "projection".into(),
+            outcome: "call".into(),
+            effect: find(dst, dst),
+            operands: vec![role("value", "amount", find(dst, "amount"))],
+            ..Default::default()
+        };
+        let callee = Point {
+            decl: find(src, "int relay(int size)"),
+            operands: vec![role(
+                "value",
+                "size",
+                span(
+                    src,
+                    src.rfind("size").unwrap(),
+                    src.rfind("size").unwrap() + 4,
+                ),
+            )],
+            ..Default::default()
+        };
+        let proof = Pair {
+            mapping: vec![(2, 0)],
+            status: "local_support".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            transfer(&caller, &input, &file, &callee, &target, &proof)
+                .unwrap()
+                .0,
+            [(2, 0)]
+        );
+        let points = std::collections::BTreeMap::from([
+            (1, (caller.clone(), input.clone())),
+            (2, (callee.clone(), target.clone())),
+        ]);
+        let pending = Pair {
+            status: "unknown".into(),
+            gaps: vec!["operand_unresolved".into()],
+            ..Default::default()
+        };
+        let mut pairs = [(1, pending.clone()), (2, proof.clone())];
+        let predicates = propagate(&Duty::default(), &points, &mut pairs, |_| &file);
+        assert_eq!(predicates[&1], pending);
+        assert!(
+            pairs[0]
+                .1
+                .reasons
+                .iter()
+                .any(|r| r == "dependency_only_not_predicate_equivalence")
+        );
+        target.calls[0].id = "another".into();
+        assert!(transfer(&caller, &input, &file, &callee, &target, &proof).is_none());
+        target.calls[0].id = "resolved".into();
+        input.sources[1].kind = "argument:1".into();
+        assert!(transfer(&caller, &input, &file, &callee, &target, &proof).is_none());
+        input.sources[1].kind = "argument:0".into();
+        input.calls[0].callee.commit = "r2".into();
+        assert!(transfer(&caller, &input, &file, &callee, &target, &proof).is_none());
+    }
+
+    #[test]
+    fn literal_count_requires_matching_projection_and_polarity() {
+        let doc = "Block capacity must equal supplied literal Row length, else report";
+        let src = "void inspect(RowLit& row){auto cfg=dynamic_cast<BlockType*>(desc); if(cfg && cfg->length != static_cast<int32_t>(row.items.size())) report(row);}";
+        let mut d = Duty {
+            subject: "Block".into(),
+            action: "length".into(),
+            stage: "compile".into(),
+            op: "==".into(),
+            modality: "must".into(),
+            outcome: "diagnostic".into(),
+            span: find(doc, doc),
+            ..Default::default()
+        };
+        for (kind, owner, word) in [
+            ("subject", "Block", "Block"),
+            ("declared", "Block", "capacity"),
+            ("actual", "supplied literal Row", "length"),
+            ("owner", "Block", "Row"),
+            ("literal", "Block", "literal"),
+            (
+                "conclusion",
+                "Block",
+                "must equal supplied literal Row length",
+            ),
+            ("modality", "Block", "must"),
+            ("violation", "Block", "else report"),
+            ("operator", "Block", "equal"),
+        ] {
+            let mut r = role(kind, owner, find(doc, word));
+            if matches!(kind, "actual" | "declared") {
+                r.unit = "count".into();
+            }
+            d.roles.push(r);
+        }
+        let mut p = Point {
+            decl: find(src, "void inspect(RowLit& row)"),
+            guard: find(src, "cfg->length != static_cast<int32_t>(row.items.size())"),
+            controls: vec![find(
+                src,
+                "cfg && cfg->length != static_cast<int32_t>(row.items.size())",
+            )],
+            op: "!=".into(),
+            truth: true,
+            outcome: "diagnostic-build".into(),
+            effect: find(src, "report(row)"),
+            stage: "typecheck".into(),
+            ..Default::default()
+        };
+        for (kind, owner, word) in [
+            ("declared", "cfg", "cfg->length"),
+            ("actual", "row", "static_cast<int32_t>(row.items.size())"),
+        ] {
+            let mut r = role(kind, owner, find(src, word));
+            r.unit = "count".into();
+            p.operands.push(r);
+        }
+        let mut s = Slice {
+            sources: vec![
+                role(
+                    "definition:0",
+                    "cfg",
+                    find(src, "dynamic_cast<BlockType*>(desc)"),
+                ),
+                role("field:0", "cfg", p.operands[0].span.clone()),
+                role("parameter:1", "row", find(src, "row")),
+                role("type:1", "row", find(src, "RowLit&")),
+                role("field:1", "row", find(src, "row.items")),
+            ],
+            ..Default::default()
+        };
+        let support = predicate::count_guard(&d, &p, &s).unwrap();
+        assert_eq!(
+            audit(&d, &p, &s, &support)["establishes_implementation"],
+            false
+        );
+        p.truth = false;
+        assert!(predicate::count_guard(&d, &p, &s).is_none());
+        p.truth = true;
+        d.subject = "Other".into();
+        assert!(predicate::count_guard(&d, &p, &s).is_none());
+        d.subject = "Block".into();
+        s.sources.push(s.sources[0].clone());
+        assert!(predicate::count_guard(&d, &p, &s).is_none());
     }
 }

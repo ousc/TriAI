@@ -187,6 +187,7 @@ struct Item<T> {
 }
 #[derive(Deserialize)]
 struct DutyRow {
+    statement_for: Option<usize>,
     duty: super::Duty,
 }
 // Intentionally decode only searchable fields. In particular, do not build
@@ -354,6 +355,10 @@ fn build(root: &Path, dir: &Path) -> io::Result<()> {
     scan(&root.join(INPUTS[0]), |row: Item<DutyRow>, at| {
         let d = row.body.duty;
         runs.add("duty", &row.id.to_string(), at)?;
+        if row.body.statement_for.is_some() {
+            // The source index already includes this span through the arm.
+            return Ok(());
+        }
         runs.spans(
             "spec",
             &row.file,
@@ -577,7 +582,11 @@ impl View {
         match kind {
             "spec" | "duty" | "point" | "source" | "branch" | "diagnostic" => {
                 let duty = matches!(kind, "spec" | "duty");
-                let id = number(row, "id")?;
+                let id = if duty && row.get("statement_for").is_some() {
+                    number(row, "statement_for")?
+                } else {
+                    number(row, "id")?
+                };
                 let edges = if duty { "duty-pairs" } else { "point-pairs" };
                 if !duty {
                     row["slice"] = self.single("slice", id)?;
@@ -713,7 +722,11 @@ mod tests {
         };
         fs::write(
             root.join(INPUTS[0]),
-            json!({"file":file,"id":0,"duty":duty}).to_string(),
+            format!(
+                "{}\n{}",
+                json!({"file":file,"id":0,"duty":duty}),
+                json!({"file":file,"id":1,"statement_for":0,"duty":duty})
+            ),
         )?;
         let mut points = File::create(root.join(INPUTS[1]))?;
         let mut pairs = File::create(root.join(INPUTS[2]))?;
@@ -769,6 +782,10 @@ mod tests {
         index(root)?;
         let hit = query(root, "spec", "guide/ch.md:8")?;
         let row = &hit["items"][0];
+        assert_eq!(hit["items"].as_array().unwrap().len(), 1);
+        let context = query(root, "duty", "1")?;
+        assert_eq!(context["items"][0]["pair_count"], 4);
+        assert_eq!(context["items"][0]["task"]["duty"], 0);
         assert_eq!(row["pair_count"], 4);
         assert_eq!(row["task"]["state"], "truncated");
         assert_eq!(row["task"]["retained"], 4);

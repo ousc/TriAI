@@ -106,7 +106,7 @@ def manifest(pin,cache):
                 config='source-only; build flags, platform and applicability unconfirmed',
                 extensions=extensions,scope=[],documents=True)
 
-def archive(pins,cache,dest):
+def archive(pins,cache,dest,online=False):
     import tempfile,sys
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'alignment'))
     from capture import capture
@@ -114,6 +114,8 @@ def archive(pins,cache,dest):
         manifest_path=Path(stage)/'manifest.json'
         manifest_path.write_text(json.dumps([manifest(p,cache) for p in pins]))
         capture(manifest_path, Path(stage)/'snapshot')
+        from hook_inputs import capture_hooks
+        capture_hooks(Path(stage)/'snapshot',cache,online)
         if dest.exists():
             raise FileExistsError(dest)
         (Path(stage)/'snapshot').rename(dest)
@@ -264,8 +266,10 @@ def main():
         validate(pin)
     check(bool(doc['repositories']),'no accessible repositories; see lock')
     if opts.action!='verify':
-        archive(doc['repositories'],opts.cache,opts.directory)
+        archive(doc['repositories'],opts.cache,opts.directory,opts.action=='freeze')
     result=inspect(doc,opts.directory)
+    hooks=opts.directory/'hook-inputs.json'
+    if hooks.exists(): result['hook_inputs_sha256']=sha(hooks.read_bytes())
     result['lock_sha256']=sha(opts.lock.read_bytes())
     if opts.action=='verify' and opts.receipt.exists():
         check(result==json.loads(opts.receipt.read_bytes()),'receipt mismatch')

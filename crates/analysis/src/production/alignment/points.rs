@@ -694,16 +694,39 @@ impl Unit<'_> {
             return;
         }
         let l = self.t[b - 1].mate;
-        if l <= a
-            || l >= b - 2
-            || !identifier(self.s(l - 1))
-            || !self.t[a..l]
-                .iter()
-                .all(|v| identifier(v.s) || matches!(v.s, "." | "::" | "->"))
-        {
+        if l <= a || l >= b - 2 || !identifier(self.s(l - 1)) {
+            return;
+        }
+        // A guarded assignment has two independently relevant expressions:
+        // the guard governing the write and the call producing the value.
+        // Keep both. Do not shift argument numbers by the assignment target.
+        let start = if a + 2 < l && identifier(self.s(a)) && self.s(a + 1) == "=" {
+            a + 2
+        } else {
+            a
+        };
+        if !self.t[start..l].iter().enumerate().all(|(j, v)| {
+            if j % 2 == 0 {
+                identifier(v.s)
+            } else {
+                matches!(v.s, "." | "::" | "->")
+            }
+        }) {
             return;
         }
         let args = self.split((l + 1, b - 1), &[","]);
+        // A comma inside an unparsed template-id cannot delimit slots.
+        // Keep the original control point and defer such calls to the AST.
+        let mut nested = 0usize;
+        for t in &self.t[l + 1..b - 1] {
+            match t.s {
+                "<" => nested += 1,
+                ">" => nested = nested.saturating_sub(1),
+                "," if nested > 0 => return,
+                _ => {}
+            }
+        }
+        let guarded = !f.branches.is_empty() && args.len() >= 2;
         if args.is_empty() || args.len() > 8 {
             return;
         }
@@ -746,6 +769,7 @@ impl Unit<'_> {
                 .windows(2)
                 .any(|w| w[0].s == "{" && w[1].s == self.s(args[0].0));
         if input.is_none()
+            && !guarded
             && !aggregate
             && receiver_depth < 2
             && !forwarded
@@ -760,7 +784,7 @@ impl Unit<'_> {
         self.emit(
             f,
             Branch {
-                test: input.unwrap_or(row),
+                test: input.unwrap_or((start, b)),
                 truth: true,
                 first: a,
                 end: b,
@@ -773,6 +797,12 @@ impl Unit<'_> {
         for point in &mut out[before..] {
             point.op = "projection".into();
             point.unknown.push("call-binding-required".into());
+            if f.branches
+                .iter()
+                .any(|br| self.s(br.test.0.saturating_sub(1)) == "case")
+            {
+                point.unknown.push("switch-fallthrough-unchecked".into());
+            }
             if input.is_some() {
                 point.unknown.push("argument-source-candidate".into());
             }
@@ -1462,7 +1492,12 @@ impl Unit<'_> {
                 && row.iter().any(|t| matches!(t.s, "." | "->"))
                 && !row.iter().any(|t| t.s == "=");
             let effect_kind = consequence(row).or_else(|| case_action.then_some("branch"));
-            if effect_kind.is_none() && self.s(h - 1) == ")" {
+            if self.s(h - 1) == ")"
+                && (effect_kind.is_none()
+                    || !f.branches.is_empty()
+                        && matches!(effect_kind, Some("branch" | "value"))
+                        && row.iter().any(|t| t.s == ","))
+            {
                 self.transfer(&f, range, i == open + 1 && h + 1 == close, cpp, out);
             }
             if effect_kind == Some("type") {
@@ -1925,6 +1960,36 @@ bool Codec::test(Handle* expected, Bytes& data) {
         assert_eq!(calls[0].operands[0].span.text, "ok ? *p : fallback");
         assert_eq!(calls[1].operands[1].span.text, "{obj, tag}");
         assert_eq!(calls[2].operands[0].span.text, "obj");
+    }
+
+    #[test]
+    fn guarded_invocations_preserve_slots_and_controls() {
+        let p = run(
+            "void dispatch(){switch(mode){case Flush: ok = submit(*ctx, src, cast<Node>(arg)); break;} if(ready){ writer.put(dst, values); } }",
+        );
+        let calls: Vec<_> = p.iter().filter(|p| p.outcome == "call").collect();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].guard.text, "submit(*ctx, src, cast<Node>(arg))");
+        assert_eq!(calls[0].operands[1].span.text, "src");
+        assert!(calls[0].controls.iter().any(|s| s.text == "Flush"));
+        assert!(
+            calls[0]
+                .unknown
+                .iter()
+                .any(|s| s == "switch-fallthrough-unchecked")
+        );
+        assert!(calls[1].controls.iter().any(|s| s.text == "ready"));
+        assert_eq!(calls[1].operands[0].span.text, "dst");
+        assert!(
+            calls
+                .iter()
+                .all(|p| p.unknown.iter().any(|s| s == "call-binding-required"))
+        );
+        assert!(
+            !run("void f(){if(go){x.put(convert<A,B>(arg), values);}}")
+                .iter()
+                .any(|p| p.outcome == "call")
+        );
     }
 
     #[test]

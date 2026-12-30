@@ -1,17 +1,52 @@
+import {organizations,connectivity} from '../../apps/desktop/src/pages/repositories/atlas/organizations.mjs'
 // node tools/architecture/zoom.mjs INPUT.json OUTPUT.html
 // Pass optional JSON relation arrays after OUTPUT. TRIAI_EMBED=1 updates the
-// existing client preview in place. Keep its original single-repository views.
+// existing client preview in place. Use the desktop component for single repositories.
 import {readFileSync,writeFileSync,renameSync} from 'node:fs'
 import {resolve} from 'node:path'
-import {gzipSync} from 'node:zlib'
+import {gzipSync,gunzipSync} from 'node:zlib'
 import {createHash} from 'node:crypto'
 
 const [source,out,...layers]=process.argv.slice(2)
 if(!source||!out||resolve(source)===resolve(out))throw Error('node tools/architecture/zoom.mjs INPUT.json OUTPUT.html')
-const data=JSON.parse(readFileSync(source,'utf8'))
+// A complete atlas can exceed the JS string limit even when every field
+// is individually readable. Split at root-object commas in the UTF-8 bytes;
+// never split quotes, escaped delimiters, nested collections or characters.
+function parseSnapshot(bytes){
+  if(bytes.length<256*1024*1024)return JSON.parse(bytes.toString('utf8'))
+  const result=Object.create(null)
+  let start=0,depth=0,quoted=false
+  for(let i=0;i<bytes.length;i++){
+    const c=bytes[i]
+    if(quoted){
+      if(c===92)i++
+      else if(c===34)quoted=false
+      continue
+    }
+    if(c===34)quoted=true
+    else if(c===123||c===91){
+      if(depth===0){
+        if(c!==123||bytes.toString('utf8',0,i).trim())throw Error('Expected an atlas object')
+        start=i+1
+      }
+      depth++
+    }else if(depth===1&&(c===44||c===125)){
+      const field=JSON.parse('{'+bytes.toString('utf8',start,i)+'}')
+      if(Object.keys(field).length!==1)throw Error('Expected a snapshot field')
+      Object.assign(result,field)
+      if(c===125){
+        if(bytes.toString('utf8',i+1).trim())throw Error('Trailing snapshot data')
+        return result
+      }
+      start=i+1
+    }else if(c===125||c===93)depth--
+  }
+  throw Error('Incomplete atlas')
+}
+const data=parseSnapshot(source.endsWith('.atlas.gz')?gunzipSync(readFileSync(source)):readFileSync(source))
 for(const file of layers){
   for(const e of JSON.parse(readFileSync(file,'utf8'))){
-    if(!['call','interface','docs','doccode'].includes(e.kind)||!['candidate','verified'].includes(e.status)||
+    if(!['call','interface','docs','doccode','gn-external'].includes(e.kind)||!['candidate','verified'].includes(e.status)||
        ![e.sourceCommit,e.targetCommit].every(id=>/^[a-f0-9]{40}$/.test(id))||!e.text?.trim()||!e.targetText?.trim())throw Error('Incomplete evidence')
     data.links.push({...e,count:1})
   }
@@ -30,8 +65,11 @@ for(const e of data.links){
      ![e.count,e.line,e.endLine].every(v=>Number.isSafeInteger(v)&&v>=1)||!e.kind)throw Error('Invalid link '+JSON.stringify(e).slice(0,500))
 }
 import {citationBundle} from './citation_bundle.mjs'
-const script=await citationBundle()+';('+viewer.toString()+')()'
+const script=await citationBundle()+';'+organizations.toString()+';'+connectivity.toString()+';('+viewer.toString()+')()'
 const hash=createHash('sha256').update(script).digest('base64')
+// Keep large component facts out of the map frame. The single-repository
+// views consume them once through the production stack projection below.
+const {architecture,hierarchy,...map}=data
 const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
@@ -39,11 +77,10 @@ const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <style>
 *{box-sizing:border-box}body{font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#243347;margin:0;overflow:hidden;background:#fbfcfd}
 #map{display:block;width:100vw;height:100dvh;cursor:grab;touch-action:none;outline:none;background:radial-gradient(circle,#e3e8ee .8px,transparent 1px) 0 0/17px 17px}
-header,footer,#backbar,nav,.row{display:flex;align-items:center;gap:8px}
+header,footer,nav,.row{display:flex;align-items:center;gap:8px}
 header,footer{position:absolute;left:22px;right:22px;justify-content:space-between;pointer-events:none}header{top:18px}footer{bottom:18px}
-#backbar,nav,#search,#results,aside,#tip{background:#fffffff7;border:1px solid #e3e8ef;border-radius:14px;box-shadow:0 3px 14px #52657d0c,0 1px 3px #52657d09;pointer-events:auto}
-#backbar,nav,#search{height:44px;padding:5px;gap:3px}
-#backbar{max-width:calc(100% - 292px)}#path{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0 12px 0 3px;font-weight:550}
+nav,#search,#results,aside,#tip{background:#fffffff7;border:1px solid #e3e8ef;border-radius:14px;box-shadow:0 3px 14px #52657d0c,0 1px 3px #52657d09;pointer-events:auto}
+nav,#search{height:44px;padding:5px;gap:3px}
 button,input{font:inherit;color:inherit;background:none;border:0}button{border-radius:9px;cursor:pointer;padding:6px 10px;white-space:nowrap;display:flex;align-items:center;justify-content:center;gap:5px;min-height:32px}
 button:hover,button:focus-visible{background:#eff4fa}button:disabled{opacity:.35;cursor:default}button[aria-pressed=true]{background:#eaf1fa;color:#245995}
 svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -57,14 +94,15 @@ aside{position:absolute;top:76px;right:22px;width:min(354px,90vw);padding:15px;m
 aside .row{justify-content:space-between}strong{font-size:14px}small{display:block;color:#6a788b;font-size:12px;margin:3px 0}
 article{padding:11px 0;border-top:1px solid #e6ebf0;margin-top:10px}article button{white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start;color:#285992;padding:4px;width:100%;display:block}
 #loading{position:absolute;inset:40% 15%;text-align:center;color:#5f7084}
-[hidden]{display:none!important}@media(max-width:720px){header,footer{left:9px;right:9px}#hint{display:none}footer{justify-content:flex-end}#search{width:40vw}#backbar{max-width:54vw}#search input{font-size:12px}aside{right:10px}}
-#layers{display:flex;gap:3px;overflow:auto;max-width:100%;padding:4px;background:white;border:1px solid #e3e8ef;border-radius:12px;pointer-events:auto}
-#layers button{font-size:12px;padding:5px 8px}#layers b{font-size:11px;font-weight:500;opacity:.76}
-header{right:${process.env.TRIAI_EMBED==='1'?155:22}px}
-#lens{position:absolute;left:22px;bottom:72px;display:flex;align-items:center;gap:5px;border:1px solid #e3e8ef;border-radius:10px;background:white;padding:4px;max-width:96vw;overflow:auto}
-#lens select,#lens input{font:inherit;background:#f4f7fb;color:#345477;border:none;border-radius:7px;padding:6px}
-#lens input{width:145px;min-width:90px}
-#lens button{color:#2460ac}
+[hidden]{display:none!important}@media(max-width:720px){header,footer{left:9px;right:9px}#hint{display:none}#search input{font-size:12px}aside{right:10px}}
+header{justify-content:flex-start;right:${process.env.TRIAI_EMBED==='1'?219:22}px}
+#search{width:min(280px,100%)}
+#results{left:0;right:auto}
+footer{left:14px;bottom:14px;justify-content:flex-start}
+nav{height:38px;border-radius:9px;padding:3px;gap:1px}
+nav button{padding:4px;min-width:31px;min-height:30px}
+#zoom{min-width:43px;font-size:12px}
+#fit{margin-left:5px}
 aside{background:white;width:min(400px,92vw);bottom:124px;max-height:fit-content}
 :root{--ink:#253446;--gold:#245995;--hover:#d7e8ff;--panel:white;--line:#dbe4ef}
 article .document-chip{display:inline-flex;width:auto;max-width:100%;padding:2px 8px;margin:2px 3px;background:#edf3fa;font-size:12px;min-height:23px;vertical-align:middle;line-height:1.45}
@@ -73,7 +111,7 @@ article:has(.document-chip:is(:hover,:focus)) .quote{background:#fff4cf}
 .quote{line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
 .quote.code{font:12px/1.7 ui-monospace,monospace}
 [role=tooltip]{pointer-events:none;max-height:38vh!important;position:fixed;z-index:50;border-radius:12px;padding:12px;box-shadow:0 6px 28px #37537820;overflow:auto;white-space:pre-wrap}
-@media(max-width:960px){footer{flex-direction:column;align-items:start;bottom:6px}#lens{left:8px;bottom:106px}aside{bottom:154px}#backbar{max-width:42%}#search{width:50%}}
+@media(max-width:520px){header{left:8px;top:13px;right:205px}#search{padding:0 6px;height:38px}}
 #detail.reader{width:min(740px,90vw);bottom:122px;max-height:none}
 #detail>.row:first-child{position:sticky;top:-15px;z-index:3;background:white;padding:4px 0}
 #detail .document-chip{display:inline-flex;padding:2px 7px;background:#eef4ff;min-height:21px;line-height:1.45;font:12px system-ui;vertical-align:middle;max-width:100%}
@@ -87,61 +125,19 @@ article:has(.document-chip:is(:hover,:focus)) .quote{background:#fff4cf}
 @media(max-width:960px){#detail.reader{bottom:154px}}
 </style></head><body>
 <canvas id="map" tabindex="0" aria-label="仓库地图。方向键平移，加减键缩放，回车展开中心区域，Esc 返回。"></canvas>
-<header><div id="backbar"><button id="back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24"><path d="M20 12H4m7 7-7-7 7-7"/></svg></button><span id="path">仓库地图</span></div>
-<div id="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg><input id="query" type="search" aria-label="搜索仓库、目录或文件" placeholder="搜索仓库、目录或文件"><div id="results" hidden></div></div></header>
-<footer><div id="layers"></div>
-<nav><button id="edges" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="6" r="3"/><path d="M5 15Q6 5 16 6"/></svg>关联</button><button id="minus" aria-label="缩小">−</button><span id="zoom">100%</span><button id="plus" aria-label="放大">＋</button><button id="fit" title="适配全部" aria-label="适配全部"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></nav></footer>
-<section id="lens" hidden></section><aside id="detail" hidden></aside><div id="tip" hidden></div><div id="loading">正在载入仓库地图…</div>
-<script type="application/octet-stream" id="data">${gzipSync(JSON.stringify(data)).toString('base64')}</script>
+<header><div id="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg><input id="query" type="search" aria-label="搜索仓库、目录或文件" placeholder="搜索仓库、目录或文件"><div id="results" hidden></div></div></header>
+<footer>
+<nav><button id="minus" aria-label="缩小">−</button><span id="zoom">100%</span><button id="plus" aria-label="放大">＋</button><button id="fit" title="适配" aria-label="适配"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></nav></footer>
+<aside id="detail" hidden></aside><div id="tip" hidden></div><div id="loading">正在载入仓库地图…</div>
+<script type="application/octet-stream" id="data">${gzipSync(JSON.stringify(map)).toString('base64')}</script>
 <script>${script}</script></body></html>`
 if(process.env.TRIAI_EMBED==='1'){
   const client=readFileSync(out,'utf8')
-  const anchor='class MapPreview extends HTMLElement{'
-  const marker='/*TriAI atlas*/'
-  const end='/*end TriAI atlas*/'
-  if(!client.includes(anchor)||!client.includes("customElements.define('triai-architecture'"))throw Error('Unexpected preview')
-  const frame=`${marker}
-  if(!local&&this.overview&&!this.list)this.overview=false
-  if(!local&&this.overview){
-    queueMicrotask(()=>{
-      const tools=this.root.querySelector('header .tools')
-      if(!tools||tools.querySelector('.atlas-toggle'))return
-      const b=document.createElement('button')
-      b.className='atlas-toggle';b.textContent='仓库地图'
-      b.onclick=()=>{this.overview=false;this.render()}
-      tools.prepend(b)
-    })
-  }
-  if(!local&&!this.overview){
-    this.observer.disconnect()
-    this.root.innerHTML='<style>'+style+'</style><div class="shell" style="position:relative;height:max(480px,calc(100dvh - 238px));display:flex;flex-direction:column"><div style="position:absolute;right:14px;top:13px;display:flex;gap:5px"><button title="原有仓库筛选和分组">分组视图</button><button>全屏</button></div><iframe title="仓库地图" style="border:0;flex:1;width:100%;min-height:0"></iframe></div>'
-    const [group,full]=this.root.querySelectorAll('button')
-    group.onclick=()=>{this.overview=true;this.list=true;this.render()}
-    full.onclick=()=>document.fullscreenElement?document.exitFullscreen():this.requestFullscreen()
-    this.onfullscreenchange=()=>{
-      if(!full.isConnected)return
-      full.textContent=document.fullscreenElement?'退出全屏':'全屏'
-      full.closest('.shell').style.height=document.fullscreenElement?'100dvh':'max(480px,calc(100dvh - 238px))'
-    }
-    const payload=Uint8Array.from(atob("${Buffer.from(html).toString('base64')}"),c=>c.charCodeAt(0))
-    const frame=this.root.querySelector('iframe')
-    const url=URL.createObjectURL(new Blob([payload],{type:'text/html;charset=utf-8'}))
-    frame.onload=()=>URL.revokeObjectURL(url)
-    frame.src=url
-    return
-  }
-  ${end}`
-  let next=client
-  if(client.includes(marker)){
-    if(client.indexOf(end)<client.indexOf(marker))throw Error('Invalid map markers')
-    next=client.slice(0,client.indexOf(marker))+frame+client.slice(client.indexOf(end)+end.length)
-  }else{
-    const init='this.wh=[1050,530];const local=this.local'
-    if(!client.includes(init))throw Error('Missing map host')
-    next=client.replace(init,()=>init+'\n  '+frame)
-  }
-  next=next.replace("b.title=document.fullscreenElement?", "if(!b)return;b.title=document.fullscreenElement?")
-    .replace("if(!b)return;if(!b)return;", "if(!b)return;")
+  const {embedPreview}=await import('./stack_preview.mjs')
+  let next=await embedPreview(client,html,data)
+  // Preserve storage identifiers and the repository import/export format.
+  next=next.replace('<title>triAI ·','<title>TriAI ·')
+    .replaceAll('`triAI`','`TriAI`')
   writeFileSync(out+'.atlas-tmp',next,{flag:'wx'})
   renameSync(out+'.atlas-tmp',out)
 }else writeFileSync(out,html)
@@ -155,81 +151,29 @@ async function viewer(){
   try{
     const payload=$('data').textContent
     $('data').remove()
-    const gz=Uint8Array.from(atob(payload),c=>c.charCodeAt(0))
+    const gz=Uint8Array.fromBase64?Uint8Array.fromBase64(payload):Uint8Array.from(atob(payload),c=>c.charCodeAt(0))
     snapshot=await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
   }catch{ $('loading').textContent='无法解压快照，请使用新版浏览器。';return }
-  const {repositories,links:all,release}=snapshot
+  const {repositories,links:all}=snapshot
   const labelsByKind={'gn-external':'构建依赖',call:'跨仓调用',interface:'接口',docs:'文档之间',doccode:'文档与代码'}
   const verified=all.filter(e=>e.status!=='candidate').sort((a,b)=>Number(!a.status)-Number(!b.status))
   const historical=e=>e.sourceCommit&&(e.sourceCommit!==pins.get(e.source).commit||e.targetCommit!==pins.get(e.target).commit)
-  let links=verified,kind='',touched=new Set()
-  const lens=$('lens')
+  let links=all,kind='',touched=new Set()
+
   const pins=new Map(repositories.map(r=>[r.repo,r]))
   const colors=[[50,112,166],[35,130,116],[132,99,170],[175,108,57],[79,133,72],[171,86,117],[65,131,150],[104,112,167]]
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
   const rgb=(c,a=1)=>'rgba('+c.join(',')+','+a+')'
   const tone=(c,a)=>rgb(c.map(v=>Math.round(255+(v-255)*a)))
   const byRepo=new Map()
-  function cluster(){
-    const count=new Map(),neighbors=new Map()
-    for(const r of repositories)neighbors.set(r.repo,new Set())
-    for(const e of links){
-      if(e.source===e.target)continue
-      neighbors.get(e.source).add(e.target)
-      neighbors.get(e.target).add(e.source)
-    }
-    for(const [r,n] of neighbors)count.set(r,n.size)
-    const groups=repositories.map(r=>[r.repo]).sort((a,b)=>count.get(b[0])-count.get(a[0])||a[0].localeCompare(b[0]))
-    // A prefix is a visual label, never evidence of a dependency. Merge
-    // small families only with a witnessed neighbour or a shared token.
-    const tokens=r=>r.split(/[_./-]/).filter(Boolean)
-    const family=r=>tokens(r)[0]
-    const buckets=new Map()
-    for(const [r] of groups){
-      const name=family(r)
-      if(!buckets.has(name))buckets.set(name,[])
-      buckets.get(name).push(r)
-    }
-    groups.length=0
-    for(const rows of buckets.values()){
-      const size=Math.ceil(rows.length/Math.ceil(rows.length/10))
-      while(rows.length)groups.push(rows.splice(0,size))
-    }
-    for(;;){
-      let best=0,x,y
-      for(let i=0;i<groups.length;i++)for(let j=i+1;j<groups.length;j++){
-        const a=groups[i],b=groups[j]
-        if(a.length+b.length>10||Math.min(a.length,b.length)>2)continue
-        let ties=0,common=0
-        for(const r of a)for(const s of b){
-          ties+=Number(neighbors.get(r).has(s))
-          common+=Number(tokens(r).some(t=>t.length>3&&tokens(s).includes(t)))
-        }
-        const score=(ties+common*.25)/Math.sqrt(a.length*b.length)
-        if(score>best){best=score;x=i;y=j}
-      }
-      if(!best)break
-      groups[x].push(...groups.splice(y,1)[0])
-    }
-    const single=groups.filter(g=>g.length<=2&&g.every(n=>!count.get(n)))
-    if(single.length>1){
-      for(const g of single)groups.splice(groups.indexOf(g),1)
-      const rest=single.flat()
-      while(rest.length)groups.push(rest.splice(0,10))
-    }
-    return groups
-  }
   function make(parent,name,type,n){
     return {name,type,parent,n,weight:1+Math.log2(1+n)**.8,color:parent?.color,repo:parent?.repo,path:'',children:null}
   }
   const root=make(null,'仓库地图','root',repositories.reduce((s,r)=>s+r.files.length,0))
-  root.children=cluster().map((names,i)=>{
-    const keys=[...new Set(names.map(n=>n.split(/[_./-]/)[0]))].sort((a,b)=>names.filter(s=>s.startsWith(b)).length-names.filter(s=>s.startsWith(a)).length)
-    const prefix=names[0].split(/[_./-]/)
-    while(prefix.length>1&&!names.every(n=>n.startsWith(prefix.join('_')+'_')))prefix.pop()
-    const label=keys.length===1?prefix.join('_'):keys.length>3?'其他仓库':keys.join(' · ')
+  root.children=connectivity(organizations(repositories),all).map(({label,names,sections},i)=>{
     const g=make(root,label,'group',names.reduce((n,r)=>n+pins.get(r).files.length,0))
     g.color=colors[i%colors.length]
+    g.sections=sections
     g.children=names.map(name=>{
       const r=make(g,name,'repo',pins.get(name).files.length)
       r.repo=name
@@ -263,6 +207,11 @@ async function viewer(){
       n.children.sort((a,b)=>b.weight-a.weight||a.name.localeCompare(b.name))
       const pad=n.type==='root'?0:.014*Math.min(n.w,n.h)
       const header=n.type==='root'?0:Math.min(n.h*.085,n.w*.08)
+      if(n.sections){
+        const slots=new Map()
+        n.sections.forEach((band,i)=>band.names.forEach(name=>slots.set(name,i)))
+        n.children.sort((a,b)=>slots.get(a.name)-slots.get(b.name))
+      }
       const sum=[0]
       for(const c of n.children)sum.push(sum.at(-1)+c.weight)
       function cut(l,r,x,y,w,h){
@@ -284,7 +233,18 @@ async function viewer(){
           cut(split,r,x,y+h*f,w,h*(1-f))
         }
       }
-      cut(0,n.children.length,n.x+pad,n.y+pad+header,n.w-2*pad,n.h-2*pad-header)
+      const top=n.y+pad+header,height=n.h-2*pad-header
+      if(n.sections&&n.children.length>1){
+        let start=0,y=top
+        const gap=Math.min(12,height*.1/n.sections.length)
+        const remaining=height-gap*(n.sections.length-1)
+        const weight=n.sections.reduce((a,b)=>a+b.names.length**.8,0)
+        for(const section of n.sections){
+          const end=start+section.names.length,h=remaining*section.names.length**.8/weight
+          cut(start,end,n.x+pad,y,n.w-2*pad,h)
+          start=end;y+=h+gap
+        }
+      }else cut(0,n.children.length,n.x+pad,top,n.w-2*pad,height)
       n.lookup=new Map(n.children.map(c=>[c.name,c]))
       n.ready=true
     }
@@ -311,7 +271,7 @@ async function viewer(){
   const fmt=n=>n.toLocaleString('zh-CN')
 
   const names={repo:'仓库',dir:'目录',file:'文件',group:'仓库组'}
-  const title=n=>n.type==='group'?n.name+' 组 · '+n.children.length+' 仓':n.type==='repo'?n.repo:n.repo+' / '+n.path
+  const title=n=>n.type==='group'?n.name+' · '+n.children.length+' 仓':n.type==='repo'?n.repo:n.repo+' / '+n.path
   const hierarchy=n=>n.type==='group'||n.type==='repo'?title(n):n.name
   const rect=(x,y,w,h,r,fill,stroke,line=1)=>{
     ctx.beginPath();ctx.roundRect(x,y,w,h,Math.max(0,Math.min(r,w/2,h/2)))
@@ -333,7 +293,7 @@ async function viewer(){
     }
     ctx.fillText(value,x,y)
   }
-  let W,H,base,cam,goal,active=0,selected,hover,drag,showEdges=true,visible=[],routes=[],detailNode
+  let W,H,base,cam,goal,active=0,selected,hover,drag,visible=[],routes=[],detailNode
   const history=[]
   const center=()=>({x:root.w/2,y:root.h/2,s:base})
   const screen=n=>({x:(n.x-cam.x)*cam.s+W/2,y:(n.y-cam.y)*cam.s+H/2,w:n.w*cam.s,h:n.h*cam.s})
@@ -367,7 +327,6 @@ async function viewer(){
     visible=[];routes=[]
     ctx.clearRect(0,0,W,H)
     const labels=[]
-    let middle
     function tile(n){
       const b=screen(n),{x,y,w,h}=b
       if(x>W||x+w<0||y>H||y+h<0||Math.min(w,h)<.35)return
@@ -380,7 +339,6 @@ async function viewer(){
       const opened=reveal>0&&children(n).length
       const expanded=opened&&reveal>.5
       n.frame=serial;n.open=expanded;n.box=b
-      if(contains(b,W/2,H/2))middle=n
       visible.push(n)
       const line=emphasis?rgb(n.color):tone(n.color,group?.38:.26)
       rect(x,y,w,h,Math.min(group?18:10,min*.085),tone(n.color,expanded?.045:file?.045:group?.105:.09),min>6?line:null,emphasis?2:1)
@@ -421,7 +379,7 @@ async function viewer(){
             const label=c.name.startsWith(n.name+'_')?c.name.slice(n.name.length+1):c.name
             const marked=kind&&touched.has(c)
             rect(cx+1,cy+1,cw-2,ch-2,6,rgb(n.color,marked?.24:.07+Math.log2(1+c.n)/135),marked?rgb(n.color,.82):rgb(n.color,.11))
-            if(cw>45&&ch>23){
+            if(cw>32&&ch>19){
               const short=label.split(/[_-]/).filter(Boolean)
               let list=[],value=''
               ctx.font='500 11px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif'
@@ -430,8 +388,9 @@ async function viewer(){
                 else value=value?value+'_'+s:s
               }
               list.push(value)
-              if(list.length*13+5<ch&&list.every(l=>ctx.measureText(l).width<cw-10))
-                list.forEach((l,i)=>text(l,cx+6,cy+ch/2+4+(i-(list.length-1)/2)*13,cw-10,11,500,'#405367'))
+              const capacity=Math.max(1,Math.floor((ch-5)/13))
+              if(list.length>capacity)list=capacity===1?[list.at(-1)]:[list[0]+'…',...list.slice(1-capacity)]
+              list.forEach((l,i)=>text(l,cx+6,cy+ch/2+4+(i-(list.length-1)/2)*13,cw-10,11,500,'#405367'))
             }
           }
         }else if(file&&w>155&&h>96){
@@ -464,15 +423,12 @@ async function viewer(){
       if(!n.open&&n.box.w>22&&n.box.h>20){
         const {x,y,w,h}=n.box
         if(!touched.has(n))labels.push(()=>rect(x,y,w,h,Math.min(12,h/6,w/6),'#fbfcfdb3'))
-        else labels.push(()=>rect(x,y,w,h,Math.min(12,h/6,w/6),null,status.value==='candidate'?'#c28836':'#3672b6',1.7))
+        else labels.push(()=>rect(x,y,w,h,Math.min(12,h/6,w/6),null,'#3672b6',1.7))
       }
     }
-    if(showEdges)drawEdges()
+    drawEdges()
     for(const draw of labels)draw()
     $('zoom').textContent=fmt(Math.round(cam.s/base*100))+'%'
-    $('back').disabled=!history.length&&cam.s<=base*1.01
-    $('path').textContent=selected?.type?title(selected):cam.s/base<1.15||!middle?'仓库地图  ·  '+repositories.length+' 仓  /  '+fmt(links.length)+(status.value==='candidate'?' 条待核对':' 条已核验'):title(middle)
-    $('path').title='快照 '+release
   }
   function belongs(n,repo,path){
     return n.type==='group'?byRepo.get(repo).parent===n:n.repo===repo&&(n.type==='file'?path===n.path:path.startsWith(n.path))
@@ -571,8 +527,8 @@ async function viewer(){
       }else path.quadraticCurveTo(mid.x,mid.y,q.x,q.y)
       ctx.lineWidth=hot?1.85:.7+Math.log2(row.count+1)*.07
       ctx.strokeStyle=hot?'#2562a9b5':focus||focused?'#70839a24':top?'#607c9b86':'#607c9b47'
-      if(kind)ctx.strokeStyle=status.value==='candidate'?'#b2762bc9':'#2d68a8ac'
-      if(status.value==='candidate')ctx.setLineDash([5,4])
+      if(kind||row.items.every(e=>e.status==='candidate'))ctx.strokeStyle=row.items.every(e=>e.status==='candidate')?'#b2762bc9':'#2d68a8ac'
+      if(row.items.every(e=>e.status==='candidate'))ctx.setLineDash([5,4])
       ctx.stroke(path);ctx.setLineDash([])
       const tip=road?road.at(-2):mid,angle=Math.atan2(q.y-tip.y,q.x-tip.x)
       ctx.save();ctx.translate(q.x,q.y);ctx.rotate(angle)
@@ -591,7 +547,6 @@ async function viewer(){
       }
       routes.push({...row,path,x,y})
     }
-    $('edges').title='已画出 '+drawn.length+' / '+rows.length+' 组合并连线，悬浮或单击节点可聚焦。节点详情包含全部相关记录。'
   }
   const node=(el,value,parent)=>{
     const item=document.createElement(el)
@@ -646,7 +601,7 @@ async function viewer(){
     const close=action(row,'×',dismiss);close.setAttribute('aria-label','关闭详情')
     if(n.items)node('p',n.caption||title(n.a)+' → '+title(n.b),el)
     else{
-      if(n.repo)node('small',title(n)+' · '+(id||pins.get(n.repo).commit).slice(0,12)+(file&&id!==current?' · 历史版本':''),el)
+      if(n.repo)node('small',title(n)+' · '+(id||pins.get(n.repo).commit).slice(0,12)+(file&&id!==current?' · 其他版本':''),el)
       if(n.type==='file'){
         const actions=node('div','',el);actions.className='row';sourceButton(actions,n.repo,n.path,at?.line,id)
         if(full){
@@ -693,15 +648,15 @@ async function viewer(){
         for(const {there,e,reverse} of refs){
           const host=node('span','',block)
           const state=e.status==='candidate'?'待核对':e.kind==='call'?'调用形状已核验':'已核验'
-          const info=labelsByKind[e.kind]+' · '+state+(historical(e)?' · 历史版本':'')
+          const info=(e.relation||labelsByKind[e.kind])+' · '+state+(historical(e)?' · 其他版本':'')
           const location=(reverse?'← ':'')+there.path.split('/').pop()+':'+there.line
-          window.atlasCitations(host,{location,title:info+'\n'+e.resource,
+          window.atlasCitations(host,{location,title:info+'\n'+e.resource.replace(/^条款实现/,'对应实现'),
             excerpt:there.repo+' / '+there.path+' @ '+there.id.slice(0,12)+'\n'+there.raw},()=>{
               const foot=node('section','',host)
               host.querySelectorAll('section').forEach(x=>{if(x!==foot)x.remove()})
               foot.style.cssText='padding:10px;background:#f4f7fb;border-radius:9px;margin:6px 0'
               node('small',info,foot)
-              node('div',e.resource,foot)
+              node('div',e.resource.replace(/^条款实现/,'对应实现'),foot)
               node('small',there.repo+' / '+there.path+' · L'+there.line+' · '+there.id.slice(0,12),foot).title=there.id
               node('span',there.raw,foot).className='quote code'
               const bar=node('div','',foot);bar.className='row'
@@ -738,7 +693,7 @@ async function viewer(){
         const {repo,path,line,raw,id}=here
         node('small',repo+' / '+path+' · L'+line,meta)
         sourceButton(meta,repo,path,line,id)
-        node('small',(id===pins.get(repo).commit?'':'历史版本 · ')+id.slice(0,12),block).title=id
+        node('small',(id===pins.get(repo).commit?'':'来源版本 · ')+id.slice(0,12),block).title=id
         const quote=node('span',raw,block)
         quote.className=/\.(md|rst|markdown)$/i.test(path)?'quote':'quote code'
         action(meta,'阅读',()=>enter(locate(repo,path),here))
@@ -827,54 +782,11 @@ async function viewer(){
     const n=hit(e.clientX,e.clientY)
     if(n&&!n.items)enter(n)
   }
-  $('back').onclick=()=>{clearHint();dismiss();goal=history.pop()??center();refresh()}
+  const goBack=()=>{clearHint();dismiss();goal=history.pop()??center();refresh()}
   $('fit').onclick=()=>{remember();clearHint();dismiss();goal=center();refresh()}
   $('plus').onclick=()=>{remember();zoom(1.6)}
   $('minus').onclick=()=>{remember();zoom(.625)}
-  $('edges').onclick=()=>{
-    showEdges=!showEdges
-    $('edges').setAttribute('aria-pressed',String(showEdges));refresh()
-  }
-  const switches=new Map()
-  const status=node('select','',lens),version=node('select','',lens)
-  status.setAttribute('aria-label','核验状态')
-  version.setAttribute('aria-label','证据版本')
-  for(const [v,name] of [['all','全部版本'],['now','当前提交'],['old','历史提交']])node('option',name,version).value=v
-  const search=node('input','',lens)
-  search.placeholder='筛选来源';search.type='search'
-  const view=action(lens,'',()=>inspect({caption:labelsByKind[kind],items:links}))
-  function filter(){
-    clearHint();dismiss()
-    const term=search.value.trim().toLowerCase()
-    links=!kind?verified:all.filter(e=>e.kind===kind&&(e.status||'verified')===status.value&&
-      (version.value==='all'||Boolean(historical(e))===(version.value==='old'))&&
-      (!term||[e.source,e.target,e.from,e.to,e.resource,e.text,e.targetText].join(' ').toLowerCase().includes(term)))
-    touched.clear()
-    for(const e of kind?links:[]){
-      for(let n=locate(e.source,e.from);n;n=n.parent)touched.add(n)
-      for(let n=locate(e.target,e.to);n;n=n.parent)touched.add(n)
-    }
-    view.textContent=fmt(links.length)+' 条来源'
-    view.disabled=!links.length
-    refresh()
-  }
-  function select(key){
-    kind=key
-    for(const [k,b] of switches)b.setAttribute('aria-pressed',String(kind===k))
-    lens.hidden=!kind;search.value='';version.value='all'
-    status.replaceChildren()
-    for(const [v,name] of [['verified','已核验'],['candidate','待核对']]){
-      const total=all.filter(e=>e.kind===kind&&(e.status||'verified')===v).length
-      if(total)node('option',name+' · '+total,status).value=v
-    }
-    filter()
-  }
-  status.onchange=version.onchange=search.oninput=filter
-  switches.set('',action($('layers'),'全部',()=>select('')))
-  for(const [key,name] of Object.entries(labelsByKind)){
-    if(all.some(e=>e.kind===key))switches.set(key,action($('layers'),name,()=>select(key)))
-  }
-  select('')
+  refresh()
 
   const input=$('query'),results=$('results')
   let debounce
@@ -913,10 +825,10 @@ async function viewer(){
     if(e.key==='Escape'){
       if(!results.hidden)results.hidden=true
       else if(!$('detail').hidden)dismiss()
-      else $('back').click()
+      else goBack()
       return
     }
-    if(lens.contains(document.activeElement))return
+
     if(document.activeElement===input){
       if(e.key==='Enter'&&!results.hidden)results.querySelector('button')?.click()
       return
