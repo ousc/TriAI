@@ -225,7 +225,7 @@ def inputs(folder):
     return report, records
 
 
-def members(blob, name, nested):
+def members(blob, name, nested, version=None):
     # Bound gzip expansion before parsing even extended tar headers. No member
     # is ever materialized on the filesystem or executed.
     with gzip.GzipFile(fileobj=io.BytesIO(blob), mode="rb") as compressed:
@@ -234,7 +234,11 @@ def members(blob, name, nested):
     records, seen = {}, set()
     roots = {"package"}
     if name.startswith("@types/"):
-        roots.add(name.split("/", 1)[1])
+        short = name.split("/", 1)[1]
+        roots.add(short)
+        # DefinitelyTyped publishes prior API lines under e.g. "node v24.19".
+        if version and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+            roots.add(short + " v" + version.rsplit(".", 1)[0])
     root = None
     remaining = 32 * MIB
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:", errors="strict") as source:
@@ -344,7 +348,7 @@ def compare(cache, row, installed):
     if "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode() != integrity:
         return "archive_integrity_mismatch"
     nested = {}
-    files = members(blob, row["name"], nested)
+    files = members(blob, row["name"], nested, row["version"])
     manifest = files.pop("package.json")
     package = json.loads(manifest.decode("utf-8-sig"), object_pairs_hook=unique_object)
     if not isinstance(package, dict) or package.get("name") != row["name"] or package.get("version") != row["version"]:

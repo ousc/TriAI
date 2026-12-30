@@ -96,14 +96,18 @@ def build(root, target, commit, pair, pin):
     return root / "host" / target / "release" / PROGRAM.name, hashes
 
 
-def inventory(staged, target, pin):
+def inventory(staged, target, pin, *, distribution=False):
     manifest = staged / "resources.json"
     require(snapshot(manifest)[2] <= 16 << 20 and digest(manifest) == pin,
             "wrong validation manifest")
     entries = load(manifest)
     assets = staged / "assets"
-    verify_validation_resources(assets, entries, pin)
-    index = integration_index(assets, entries)
+    if distribution:
+        from resources import verify_distribution_resources
+        index = verify_distribution_resources(assets, entries, pin, target, load(PROJECT / "tauri.conf.json")["version"])
+    else:
+        verify_validation_resources(assets, entries, pin)
+        index = integration_index(assets, entries)
     ssl = index["static_openssl"]
     static_ssl.validate(target, ssl)
     prefix = Path(os.environ["OPENSSL_DIR"])
@@ -111,15 +115,15 @@ def inventory(staged, target, pin):
             and all(digest(regular(prefix, "lib/" + name)) == pin
                     for name, pin in ssl["libraries"].items()), "changed static OpenSSL archives")
     require(index["target"] == target and index["version"] == load(PROJECT / "tauri.conf.json")["version"]
-            and all(row["redistribute"] is False and row["kind"] != "model" for row in entries),
+            and all(row["redistribute"] is distribution and row["kind"] != "model" for row in entries),
             "unexpected validation inventory")
     grammar = [row["sha256"] for row in entries if row["kind"] == "grammar" and row["path"] == SYNTAX]
     require(len(grammar) == 1, "missing target grammar")
     return grammar[0]
 
 
-def package(root, target, commit, source, pin):
-    grammar = inventory(source, target, pin)
+def package(root, target, commit, source, pin, *, distribution=False):
+    grammar = inventory(source, target, pin, distribution=distribution)
     pair = root / "pair"
     pair.mkdir(mode=0o700)
     host, hashes = build(root, target, commit, pair, pin)
@@ -150,7 +154,7 @@ def package(root, target, commit, source, pin):
                 "unexpected verification volume")
         installed(volume, target, sealed, hashes, grammar)
         require(installed_icon(volume / APP / "Contents")["sha256"] == copied[ICON]
-                and inventory(volume / staged, target, pin) == grammar, "changed installed assets")
+                and inventory(volume / staged, target, pin, distribution=distribution) == grammar, "changed installed assets")
         _identity(volume / APP, "com.ousc.triai")
         for name in COMPLETE_PROGRAMS:
             _identity(volume / PROGRAM.parent / name, "com.ousc.triai.internal." + name.removeprefix("triai-"))

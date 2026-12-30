@@ -10,7 +10,7 @@ import time
 
 def mapped(pid):
     tree = subprocess.check_output(["xwininfo","-root","-tree"],text=True,timeout=5)
-    for window in re.findall(r'^\s*(0x[0-9a-fA-F]+) "triAI[^"]*"',tree,re.M):
+    for window in re.findall(r'^\s*(0x[0-9a-fA-F]+) "TriAI[^"]*"',tree,re.M):
         owner = subprocess.check_output(["xprop","-id",window,"_NET_WM_PID"],text=True,timeout=5)
         if owner.strip().endswith("= "+str(pid)):
             info = subprocess.check_output(["xwininfo","-id",window],text=True,timeout=5)

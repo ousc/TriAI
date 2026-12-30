@@ -25,7 +25,7 @@ SKILL_FILES = ("SKILL.md","references/queries.json")
 SKILL_DEST = Path("usr/share/triai/skills/triai")
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=triAI (Internal Host)
+Name=TriAI (Internal Host)
 Exec=triai-desktop
 Icon=triai-host-internal
 Terminal=false
@@ -104,7 +104,7 @@ def dependencies(tree):
         meta = Path(temp)/"debian"
         meta.mkdir()
         (meta/"control").write_text(f"Source: {PACKAGE}\nSection: utils\nPriority: optional\n"
-            f"Maintainer: triAI\n\nPackage: {PACKAGE}\nArchitecture: amd64\nDescription: Internal host\n")
+            f"Maintainer: TriAI\n\nPackage: {PACKAGE}\nArchitecture: amd64\nDescription: Internal host\n")
         line = subprocess.check_output(["dpkg-shlibdeps","-O","-e"+str(tree/"usr/bin/triai-desktop"),
             "-e"+str(tree/"usr/bin/triai")],cwd=temp,text=True).strip()
     require(line.startswith("shlibs:Depends=") and "\n" not in line,"invalid system dependencies")
@@ -121,9 +121,9 @@ def deb(tree, out, extracted, version):
     control.write_text(f"""Package: {PACKAGE}
 Version: {version}
 Architecture: amd64
-Maintainer: triAI
+Maintainer: TriAI
 Depends: {deps}
-Description: triAI unsigned internal WebView and CLI checks only
+Description: TriAI unsigned internal WebView and CLI checks only
 """)
     subprocess.run(["dpkg-deb","--root-owner-group","--build",tree,out],check=True)
     metadata = {}

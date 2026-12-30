@@ -33,6 +33,73 @@ def verify_resources(root, entries):
     return _verify_resources(root, entries, redistribute=True)
 
 
+def verify_distribution_resources(root, entries, pin, target, version):
+    """Verify the staged manifest, license texts and the platform-specific kit."""
+    from resources.inventory import PINS, ROOT, TARGETS, inventory
+
+    def checksum(value):
+        return (isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+                and value.strip("0"))
+
+    require(target in TARGETS and checksum(pin), "invalid platform or resource digest")
+    manifest = regular(root.parent, "resources.json")
+    before = snapshot(manifest)
+    require(before[2] <= 65536, "oversized resource manifest")
+    with manifest.open("rb") as source:
+        raw = source.read(65537)
+    require(len(raw) == before[2] and sha256(raw).hexdigest() == pin, "resource digest mismatch")
+    parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    require(json.dumps(parsed, sort_keys=True) == json.dumps(entries, sort_keys=True),
+            "resource manifest mismatch")
+    require(verify_resources(root, entries) == "INDEX_NOT_READY", "unexpected bundled model")
+    index = integration_index(root, entries)
+    require(index.get("target") == target and index.get("version") == version
+            and not index.get("validation_only") and index.get("redistribute", True) is True
+            and "review" not in index, "wrong component inventory")
+    require((target == "x86_64-unknown-linux-gnu") == ("static_openssl" not in index),
+            "wrong static OpenSSL inventory")
+    expected = inventory(target, index.get("static_openssl"))
+    require(all(index.get(k) == v for k, v in expected.items()), "component inputs changed")
+    for key in ("runner_lock_sha256", "grammar_manifest_sha256",
+                "license_inputs_sha256", "upstream_sha256"):
+        require(checksum(index.get(key)), "invalid component digest: " + key)
+    require(index["runner_lock_sha256"] == digest(regular(ROOT, "tools/analysis/runner.lock")),
+            "grammar runner lock mismatch")
+    archives = index.get("archive_notices")
+    packages = dict(expected["parser_runtime"], lbug=expected["native"])
+    require(isinstance(archives, dict) and archives.keys() == packages.keys(),
+            "incomplete dependency notices")
+    for name, package in packages.items():
+        row = archives[name]
+        require(isinstance(row, dict) and row.get("version") == package["version"]
+                and row.get("archive_sha256") == package["archive_sha256"]
+                and isinstance(row.get("notices"), dict)
+                and all(checksum(value) for value in row["notices"].values()),
+                "dependency notice mismatch: " + name)
+    syntax = "grammar/triai-syntax" + (".exe" if target.endswith("msvc") else "")
+    paths = {"components.json", syntax}
+    if target != "x86_64-unknown-linux-gnu":
+        paths.update("integrations/" + name for name in AGENT_FILES)
+        verify_agent_assets(root, entries)
+    rows = {row["path"]: row for row in entries}
+    require(rows.keys() == paths, "unexpected distribution resources")
+    component = rows["components.json"]
+    require(component["kind"] == "runtime" and component["version"] == version
+            and component["license"] == "THIRD-PARTY-NOTICES.txt"
+            and component["source"] != "triAI local validation only", "wrong component record")
+    grammar = rows[syntax]
+    require(grammar["kind"] == "grammar"
+            and grammar["license"] == "grammar/THIRD-PARTY-NOTICES.txt"
+            and grammar["source"] == " ".join(f"{p[0]}#{p[1]}" for p in PINS.values())
+            and grammar["version"] == " + ".join(f"{k}@{p[2]}" for k, p in PINS.items()),
+            "grammar source or version mismatch")
+    for name in ("THIRD-PARTY-NOTICES.txt", "grammar/THIRD-PARTY-NOTICES.txt"):
+        require(regular(root, name).stat().st_size <= 16 * 1024 * 1024,
+                "notice exceeds native reader limit: " + name)
+    require(snapshot(manifest) == before, "manifest changed during verification")
+    return index
+
+
 def verify_validation_resources(root, entries, pin):
     """Only for private validation trees. Never grant distribution approval."""
     require(re.fullmatch(r"[0-9a-f]{64}", pin) is not None, "invalid validation pin")
@@ -117,7 +184,7 @@ def verify_agent_assets(assets, entries):
     rows = {entry["path"]: entry for entry in entries}
     expected = {"integrations/" + name for name in AGENT_FILES}
     require({name for name in rows if name.casefold().startswith("integrations/")} == expected,
-            "agent files differ from the approved set")
+            "agent files differ from the component inventory")
     for name in AGENT_FILES:
         row = rows["integrations/" + name]
         require(row["kind"] == "runtime" and row["version"] == index["version"]

@@ -53,7 +53,10 @@ def inventory(raw, frontend, gaps):
                 "unknown desktop input owner")
         if package is None:
             require((name.startswith(("apps/desktop/src/", "integrations/", "assets/"))
-                     or name in ("tools/rules/plan.json", "apps/desktop/index.html"))
+                     or re.fullmatch(r"lean/model/[A-H][.]rules", name)
+                     or name in ("tools/rules/plan.json", "apps/desktop/index.html",
+                                 "apps/desktop/src-tauri/artwork/64.png",
+                                 "apps/desktop/src-tauri/src/setup/pulls/catalog.json"))
                     and digest(regular(ROOT, name)) == item["sha256"], "changed desktop input")
     actual = dict(files_in(ROOT / "apps/desktop/dist"))
     require(actual.keys() == outputs.keys(), "desktop file list changed")
@@ -70,11 +73,14 @@ def inventory(raw, frontend, gaps):
             records.append(dict(package=key, integrity=row["integrity"],
                                 notices=[n["sha256"] for n in row["notices"]]))
         links.append(dict(output=output, kind=kind, source=source, tools=records))
-    vite = "vite@8.4.6"
+    vite_keys = [key for key, row in owners.items()
+                 if row.get("name") == "vite" and row.get("version") == "8.4.6"]
+    # pnpm keys may carry peer qualifiers. Never choose between two installs.
+    vite = vite_keys[0] if len(vite_keys) == 1 else "vite@8.4.6"
     virtual_tools = {
         "vite/modulepreload-polyfill.js": vite, "vite/preload-helper.js": vite,
         "vite:modulepreload-polyfill": vite, "vite:preload-helper": vite,
-        "rolldown:runtime": "rolldown@1.6.0",
+        "rolldown:runtime": "rolldown@1.6.0", "rolldown/runtime.js": "rolldown@1.6.0",
     }
     for name, item in outputs.items():
         require(item["sha256"] == actual[name], "changed desktop output")

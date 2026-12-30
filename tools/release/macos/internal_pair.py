@@ -6,8 +6,8 @@ import subprocess
 import sys
 
 from build_identity import load
-from internal_archives import require
-from macos.assemble import _native
+from internal_archives import package_event, require
+from macos.assemble import PROJECT, _native
 from macos.host_preflight import SYSTEM, clean_suffix, inspect_image
 from macos.image_preflight import grammar_digest, installed, installed_icon, installed_resources
 from sign.macos.inspect_bundle import native
@@ -19,10 +19,8 @@ from verify_artifacts import digest, snapshot
 
 def _guard(target):
     _native(target)
-    require(os.environ.get("GITHUB_ACTIONS") == os.environ.get("GITHUB_REF_PROTECTED") == "true"
-            and os.environ.get("GITHUB_EVENT_NAME") in {"workflow_dispatch", "schedule"}
-            and os.environ.get("GITHUB_REF_TYPE") == "branch"
-            and "TRIAI_MAC_READER_TEAM" not in os.environ, "internal Mac branch build only")
+    require(package_event(os.environ)
+            and "TRIAI_MAC_READER_TEAM" not in os.environ, "protected Mac packaging only")
 
 
 def _identity(path, identifier):
@@ -92,13 +90,37 @@ def internal_reader(root, target, info):
     return path, {"triai-reader": checksum}, env
 
 
+def _install_name(volume):
+    """Keep Tauri's display name independent of the existing on-disk app path."""
+    snapshot(volume, folder=True)
+    display = load(PROJECT / "tauri.conf.json")["productName"]
+    require(display == "TriAI", "unexpected macOS product name")
+    generated = volume / (display + ".app")
+    require(list(volume.iterdir()) == [generated], "unexpected macOS package contents")
+    identity = snapshot(generated, folder=True)[:2]
+    app = volume / "triAI.app"
+    # A case-only rename must work on case-insensitive volumes as well.
+    # Both moves stay on the volume. Never clean up the app on an error.
+    temporary = volume / ".triai-installing"
+    generated.rename(temporary)
+    try:
+        require(list(volume.iterdir()) == [temporary]
+                and snapshot(temporary, folder=True)[:2] == identity, "changed macOS staging input")
+        temporary.rename(app)
+    except BaseException:
+        if not os.path.lexists(generated) and snapshot(temporary, folder=True)[:2] == identity:
+            temporary.rename(generated)
+        raise
+    require(list(volume.iterdir()) == [app] and snapshot(app, folder=True)[:2] == identity,
+            "changed macOS installation path")
+    return app
+
+
 def package_image(dist, target, host, host_hash, sidecars, resources, icon_hash):
     """Inspect the actual .app before DMG creation, without mounting the installer."""
     _guard(target)
     volume = dist / "macos"
-    snapshot(volume, folder=True)
-    app = volume / "triAI.app"
-    require(set(volume.iterdir()) == {app}, "unexpected macOS package contents")
+    app = _install_name(volume)
     grammar = grammar_digest(resources)
     installed(volume, target, host_hash, sidecars, grammar, resources=resources)
     contents = app / "Contents"

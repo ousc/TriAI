@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from inventory import DIST, ROOT, TARGETS, approved, digest, regular, require
+from internal_archives import package_event
 from export_sources import export
 from preflight import verify
 
@@ -16,10 +17,7 @@ from preflight import verify
 def seal(target, cj, ark, review, destination, review_lock=None, *, package_only=False,
          validation_stage=None):
     if package_only:
-        require(review_lock is None and os.environ.get("GITHUB_ACTIONS") == "true"
-                and os.environ.get("GITHUB_REF_PROTECTED") == "true"
-                and os.environ.get("GITHUB_REF_TYPE") == "branch"
-                and os.environ.get("GITHUB_EVENT_NAME") in ("workflow_dispatch", "schedule"),
+        require(review_lock is None and package_event(os.environ),
                 "package-only requires a protected internal build and approved resources")
     # The first build can only supply bytes for an independent review. The
     # resource generator always requires the complete per-target approval.

@@ -37,15 +37,20 @@ const relative = (base, file) => path.relative(base, file).split(path.sep).join(
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0
 const sorted = map => Object.fromEntries([...map].sort(([a],[b]) => compare(a,b)))
 const plan = path.join(root, 'tools/rules/plan.json')
-const project = source => source === plan || [path.join(app,'src'),path.join(root,'integrations'),
+const project = source => source === plan ||
+  /^lean\/model\/[A-H]\.rules$/.test(relative(root, source)) ||
+  source === path.join(app,'src-tauri/artwork/64.png') ||
+  source === path.join(app,'src-tauri/src/setup/pulls/catalog.json') || [path.join(app,'src'),path.join(root,'integrations'),
   path.join(root,'assets')].some(base => source.startsWith(base + path.sep)) ||
   source === path.join(app,'index.html')
 function owner(source) {
+  // A bundled submodule is owned by the enclosing pinned tarball. The
+  // npm archive inspector separately enumerates its nested declarations.
   let dir = path.dirname(source)
-  while (!owners.has(dir) && path.basename(dir) !== 'node_modules' && path.dirname(dir) !== dir)
+  while (!owners.has(dir) && path.dirname(dir) !== dir)
     dir = path.dirname(dir)
   if (owners.has(dir)) return {key:owners.get(dir), base:dir}
-  if (path.basename(dir) === 'node_modules' || !project(source)) throw Error('unknown module source')
+  if (!project(source) || relative(root,source).split('/').includes('node_modules')) throw Error('unknown module source')
   return {key:null, base:root}
 }
 const assets = new Map()
@@ -70,7 +75,7 @@ for (const [,specifier] of fs.readFileSync(styles,'utf8').matchAll(/@import\s+["
 }
 for (const id of loaded) {
   const source = id.split('?')[0]
-  if (path.isAbsolute(source) && /\.(?:css|svg|woff2?|ttf|otf|png|webp|jpe?g|html)$/i.test(source))
+  if (path.isAbsolute(source) && /\.(?:css|svg|woff2?|ttf|otf|png|webp|jpe?g|wasm|html)$/i.test(source))
     input(path.normalize(source))
 }
 // url() dependencies can be inlined before the bundle is produced.
@@ -115,6 +120,22 @@ for (const file of result.output) {
       ...(file.viteMetadata?.importedAssets || [])])].sort()
   }
   outputs.set(name, entry)
+}
+// Workers have separate module graphs. Match copied Wasm by actual bytes,
+// retaining every owner when separate archives contain identical modules.
+const wasmDigests = new Set([...outputs].filter(([name]) => name.endsWith('.wasm'))
+  .map(([,entry]) => entry.sha256))
+function findWasm(dir) {
+  for (const item of fs.readdirSync(dir, {withFileTypes:true})) {
+    const file = path.join(dir,item.name)
+    if (item.isDirectory()) findWasm(file)
+    else if (item.isFile() && item.name.endsWith('.wasm') &&
+             wasmDigests.has(digest(fs.readFileSync(file)))) input(file)
+  }
+}
+if (wasmDigests.size) {
+  findWasm(path.join(app,'src'))
+  for (const dir of owners.keys()) findWasm(dir)
 }
 function verify(dir) {
   if (fs.realpathSync.native(dir) !== dir) throw Error('redirected distribution')

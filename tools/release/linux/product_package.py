@@ -60,8 +60,8 @@ def debian_dependencies(tree):
         metadata = Path(tmp) / "debian"
         metadata.mkdir()
         (metadata / "control").write_text(
-            "Source: triai\nSection: utils\nPriority: optional\nMaintainer: triAI\n\n"
-            "Package: triai\nArchitecture: amd64\nDescription: triAI desktop\n")
+            "Source: triai\nSection: utils\nPriority: optional\nMaintainer: TriAI\n\n"
+            "Package: triai\nArchitecture: amd64\nDescription: TriAI desktop\n")
         paths = [(tree / name).absolute() for name in (*PROGRAMS, GRAMMAR)]
         model = native_assets(tree / STAGED / "assets", load(tree / STAGED / "resources.json"))
         paths.extend(path.absolute() for path in model.values())

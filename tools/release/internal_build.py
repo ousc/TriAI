@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from build_identity import bind, load
-from internal_archives import directory, format_header, require
+from internal_archives import package_event, directory, format_header, require
 from stage_bundle import PLATFORMS, PROGRAMS, ROOT, _stage_snapshot, binary, prepare, verify_complete
 from verify_artifacts import EXPECTED, FIELDS, check_commit, digest, snapshot, validate_rows
 
@@ -64,11 +64,8 @@ def preflight(target, info, *, package_only=None):
                      "CSC_", "WIN_CSC_", "AZURE_CODESIGN_", "AC_PASSWORD")
         require(not any(key.upper().startswith(forbidden) for key in os.environ),
                 "signing credentials are not permitted in internal package jobs")
-        require(info["stage"] == "internal" and os.environ.get("GITHUB_ACTIONS") == "true"
-                and os.environ.get("GITHUB_REF_PROTECTED") == "true"
-                and os.environ.get("GITHUB_EVENT_NAME") in {"workflow_dispatch", "schedule"}
-                and os.environ.get("GITHUB_REF_TYPE") == "branch",
-                "build-only mode requires a protected internal branch job")
+        require(info["stage"] == "internal" and package_event(os.environ),
+                "build-only mode requires a protected package job")
     host = subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
     require("host: " + target in host, "native target required")
     metadata = json.loads(subprocess.check_output(

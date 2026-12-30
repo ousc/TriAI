@@ -37,12 +37,12 @@ BACKGROUND = Path(".background") / backdrop.NAME
 
 def plist():
     config = load(PROJECT / "tauri.conf.json")
-    require(config["productName"] == "triAI" and config["identifier"] == "com.ousc.triai"
+    require(config["productName"] == "TriAI" and config["identifier"] == "com.ousc.triai"
             and "generated/icon.icns" in config["bundle"]["icon"], "unexpected desktop configuration")
     minimum = load(Path(__file__).with_name("bundle.json"))["macOS"]["minimumSystemVersion"]
     return plistlib.dumps({
-        "CFBundleName": "triAI",
-        "CFBundleDisplayName": "triAI",
+        "CFBundleName": "TriAI",
+        "CFBundleDisplayName": "TriAI",
         "CFBundleExecutable": PROGRAM.name,
         "CFBundleIdentifier": config["identifier"],
         "CFBundleIconFile": ICON.name,
@@ -118,7 +118,7 @@ def verify(host, target):
         tree, image = root / "payload", root / "host-only.dmg"
         hashes = stage(tree, inputs)
         original = inspect_tree(tree, target, hashes)
-        hdiutil("create", "-srcfolder", str(tree), "-volname", "triAI Host Check",
+        hdiutil("create", "-srcfolder", str(tree), "-volname", "TriAI Host Check",
                 "-fs", "HFS+", "-format", "UDZO", str(image))
         before = snapshot(image)
         format_header(image)
