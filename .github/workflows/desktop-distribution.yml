@@ -1,0 +1,329 @@
+name: Desktop distribution
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-distribution-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    if: github.ref == 'refs/heads/main'
+    name: macOS DMG / ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      TRIAI_COMMIT: ${{ github.sha }}
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      LBUG_BUILD_FROM_SOURCE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python3 -IB tools/ci/desktop_parallelism.py
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - name: Check native host and build embedded frontend
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc -vV | grep -Fx "host: $TARGET"
+          cargo fetch --locked --target "$TARGET"
+          cargo fetch --locked --target "$TARGET" --manifest-path apps/desktop/src-tauri/Cargo.toml
+          test "$(xcodebuild -version | awk '/^Xcode / {print int($2)}')" -ge 16
+          pnpm install --frozen-lockfile
+          node integrations/check.cjs
+          pnpm run build
+      - name: Bundle pinned grammars, integrations and license notices
+        run: |
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+            format=sha1
+            if [[ "${#revision}" == 64 ]]; then format=sha256; fi
+            git init --bare --object-format="$format" "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          mkdir "$RUNNER_TEMP/resources"
+          prefix=$(brew --prefix openssl@3)
+          license="$prefix/LICENSE.txt"
+          if [[ ! -f "$license" ]]; then license="$prefix/LICENSE"; fi
+          test -s "$license"
+          python3 -B tools/release/resources/distribution.py "$TARGET" "$RUNNER_TEMP/cangjie" \
+            "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
+            --openssl-root "$prefix" --openssl-license "$license"
+          pin=$(shasum -a 256 "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          echo "DISTRIBUTION_PIN=$pin" >> "$GITHUB_ENV"
+      - name: Configure static OpenSSL and isolated native storage
+        run: |
+          prefix=$(brew --prefix openssl@3)
+          root=$(python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import mac_static_ssl; print(mac_static_ssl(*sys.argv[1:]))' "$prefix" "$RUNNER_TEMP/triai-openssl")
+          test -f "$root/include/openssl/ssl.h"
+          test -f "$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
+          echo "OPENSSL_DIR=$root" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$root" >> "$GITHUB_ENV"
+          echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake" >> "$GITHUB_ENV"
+      - name: Package and inspect the installed native desktop
+        shell: bash
+        run: python3 -IB tools/release/distribute.py
+      - name: Check source integrity and installer digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          cd "$RUNNER_TEMP/distribution"
+          shasum -a 256 -c *.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TriAI-${{ env.TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/distribution/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      LBUG_BUILD_FROM_SOURCE: '1'
+    steps:
+      - name: Preserve source and notice bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python -IB tools/ci/desktop_parallelism.py
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      - name: Build desktop production assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cargo fetch --locked --target "$TARGET"
+          cargo fetch --locked --target "$TARGET" --manifest-path apps/desktop/src-tauri/Cargo.toml
+          pnpm install --frozen-lockfile
+          node integrations/check.cjs
+          pnpm run build
+      - name: Provision Unicode NSIS
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --version=3.11 -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Install OpenSSL on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+          & $vcpkg install openssl:x64-windows-static-md --classic
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows-static-md'
+          if (!(Test-Path "$root/include/openssl/ssl.h")) { throw 'Missing OpenSSL headers' }
+          foreach ($name in 'libcrypto', 'libssl') {
+            if (!(Test-Path "$root/lib/$name.lib" -PathType Leaf)) { throw "Missing $name static archive" }
+            if (Test-Path "$root/bin/$name*.dll") { throw "Unexpected $name runtime" }
+          }
+          "OPENSSL_DIR=$root" >> $env:GITHUB_ENV
+          "OPENSSL_ROOT_DIR=$root" >> $env:GITHUB_ENV
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC x64 tools' }
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          foreach ($key in 'INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion') {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if (!$value) { throw "Missing MSVC variable $key" }
+            "$key=$value" >> $env:GITHUB_ENV
+          }
+          foreach ($tool in 'ninja.exe','cl.exe','link.exe','dumpbin.exe','rc.exe','mt.exe') {
+            $exe = Get-Command $tool -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            if ($tool -in 'cl.exe','link.exe','dumpbin.exe') {
+              $expected = Join-Path $env:VCToolsInstallDir "bin/Hostx64/x64/$tool"
+              if ($exe.Source -ne (Get-Item $expected).FullName) { throw "Unexpected MSVC tool $tool" }
+            }
+            $exe.Source | Split-Path -Parent >> $env:GITHUB_PATH
+          }
+          "Physical memory bytes: $((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)"
+          "MSVC: $((Get-Item (Get-Command cl.exe).Source).VersionInfo.FileVersion)"
+          ninja --version
+      - name: Record OpenSSL and isolate bundled Zstd on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -IB tools/release/resources/inspect_ssl.py
+          toolchain=$(cygpath -am "$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake")
+          test -f "$toolchain"
+          echo "CMAKE_TOOLCHAIN_FILE=$toolchain" >> "$GITHUB_ENV"
+      - name: Bundle pinned grammars, integrations and license notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+            format=sha1
+            if [[ "${#revision}" == 64 ]]; then format=sha256; fi
+            git init --bare --object-format="$format" "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          python -B tools/release/resources/distribution.py "$TARGET" "$RUNNER_TEMP/cangjie" \
+            "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
+            --openssl-root "$OPENSSL_DIR" --openssl-license "$OPENSSL_DIR/share/openssl/copyright"
+          pin=$(sha256sum "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          echo "DISTRIBUTION_PIN=$pin" >> "$GITHUB_ENV"
+      - name: Package and inspect the installed native desktop
+        shell: pwsh
+        run: python -IB tools/release/distribute.py
+      - name: Check source integrity and installer digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          cd "$RUNNER_TEMP/distribution"
+          sha256sum -c *.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TriAI-${{ env.TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/distribution/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  linux:
+    if: github.ref == 'refs/heads/main'
+    name: Ubuntu 24.04 amd64 DEB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+      LBUG_BUILD_FROM_SOURCE: '1'
+      CC: /usr/bin/gcc-13
+      CXX: /usr/bin/g++-13
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: /usr/bin/gcc-13
+      TRIAI_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set build concurrency from runner CPU and memory
+        shell: bash
+        run: python3 -IB tools/ci/desktop_parallelism.py
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - name: Prepare the Ubuntu ABI and locked client inputs
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustc -vV | grep -Fx "host: $TARGET"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential gcc-13 g++-13 cmake pkg-config \
+            dpkg-dev binutils libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libxdo-dev xvfb xauth x11-utils dbus-x11 bubblewrap \
+            xdg-dbus-proxy util-linux squashfs-tools
+          python3 -B tools/ci/linux_native.py --prepare
+          pnpm install --frozen-lockfile
+          node integrations/check.cjs
+          cargo fetch --locked --target "$TARGET"
+          cargo fetch --locked --target "$TARGET" --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Bundle pinned grammars and license notices
+        run: |
+          for grammar in cangjie arkts; do
+            lock="crates/analysis/grammars/$grammar/source.json"
+            repo=$(jq -er .repository "$lock")
+            revision=$(jq -er .commit "$lock")
+            [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
+            [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+            format=sha1
+            if [[ "${#revision}" == 64 ]]; then format=sha256; fi
+            git init --bare --object-format="$format" "$RUNNER_TEMP/$grammar"
+            git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
+            test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          python3 -B tools/release/resources/distribution.py "$TARGET" "$RUNNER_TEMP/cangjie" \
+            "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
+            --sealed-out "$RUNNER_TEMP/sealed" --review-out "$RUNNER_TEMP/review"
+          echo "DISTRIBUTION_PIN=$(sha256sum "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          pin=$(sha256sum "$RUNNER_TEMP/sealed/manifest.json" | cut -d' ' -f1)
+          echo "GRAMMAR_PIN=$pin" >> "$GITHUB_ENV"
+      - name: Build separate reader, native service, bootstrap, analyzer and CLI
+        run: |
+          python3 -B crates/daemon/build_reader.py --target-dir "$RUNNER_TEMP/reader-only" \
+            --stage-dir "$RUNNER_TEMP/programs"
+          cargo build --release --locked -p triai-cli --bin triai -p triai-analysis --bin triai-analyzer
+          for name in triai-daemon triai-bootstrap; do
+            cargo rustc --release --locked -p triai-daemon --features native,repository-sync,search-text \
+              --bin "$name" -- -C "linker=$PWD/tools/ci/linux_link.py"
+            python3 -B tools/ci/linux_native.py --binary "target/release/$name"
+          done
+          for name in triai triai-analyzer triai-daemon triai-bootstrap; do
+            install -m 500 "target/release/$name" "$RUNNER_TEMP/programs/$name"
+          done
+          python3 -B tools/release/linux/pair_preflight.py "$RUNNER_TEMP/programs"
+          python3 -B tools/ci/service_pair.py "$RUNNER_TEMP/programs"
+      - name: Compile production desktop with exact program and parser pins
+        run: |
+          python3 -IB tools/dev/linux_desktop.py --no-menu --prefix "$RUNNER_TEMP/client" \
+            --bin-dir "$RUNNER_TEMP/programs" --grammar "$RUNNER_TEMP/sealed" --grammar-sha256 "$GRAMMAR_PIN"
+          git diff --exit-code
+      - name: Package and inspect the installed native desktop
+        shell: bash
+        run: python3 -IB tools/release/distribute.py
+      - name: Check source integrity and installer digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          cd "$RUNNER_TEMP/distribution"
+          sha256sum -c *.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: TriAI-${{ env.TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/distribution/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

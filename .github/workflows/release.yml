@@ -1,80 +1,225 @@
-name: Release rehearsal (isolated)
+name: Build and release TriAI
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: rehearsal-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  PROTECTED: ${{ github.ref_protected }}
 
 jobs:
   candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      identity: ${{ steps.freeze.outputs.identity }}
+      oid: ${{ steps.freeze.outputs.oid }}
     steps:
-      - name: Require a protected tag creation
-        env:
-          CREATED: ${{ github.event.created }}
-        run: test "$PROTECTED" = true && test "$CREATED" = true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.sha }}
-      - id: freeze
-        shell: bash
+      - name: Check release guards and archive validation
         run: |
-          identity=$(python3 -B tools/release/publish/drill.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --protected "$PROTECTED")
-          [[ "$identity" =~ ^[a-f0-9]{64}$ ]]
-          echo "identity=$identity" >> "$GITHUB_OUTPUT"
-          echo "Synthetic candidate $identity for $GITHUB_SHA. No installers or signatures." >> "$GITHUB_STEP_SUMMARY"
-  bundle:
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B tools/release/candidate/test_candidate.py
+          python3 -B tools/release/test_internal_archives.py
+          python3 -B tools/release/publish/test_gate.py
+      - name: Freeze new tag, ancestry, version and unpublished status
+        if: github.event_name == 'push'
+        id: freeze
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ github.event.created }}
+        run: |
+          set -euo pipefail
+          test "$CREATED" = true
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          remote="repos/$GITHUB_REPOSITORY"
+          oid=$(gh api "$remote/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          head_sha=$(gh api "$remote/git/ref/heads/main" --jq .object.sha)
+          gh api --paginate --slurp "$remote/releases?per_page=100" |
+            jq -e --arg ref "$GITHUB_REF" --arg oid "$oid" --arg main "$head_sha" \
+              '{ref:$ref, oid:$oid, main:$main, protected:true, published:[.[][] | .tag_name]}' > metadata.json
+          python3 -B tools/release/candidate/check.py . "$GITHUB_REF_NAME" metadata.json snapshot.json freeze
+          test "$(jq -er .commit snapshot.json)" = "$GITHUB_SHA"
+          echo "oid=$oid" >> "$GITHUB_OUTPUT"
+  checks:
+    needs: candidate
+    uses: ./.github/workflows/checks.yml
+  # Reserve just one exact tag for the separately signed manual release.
+  # Candidate, ancestry, and repository checks still run on that tag.
+  desktop:
+    if: github.event_name != 'push' || github.ref_name != vars.TRIAI_MANUAL_RELEASE_TAG
     needs: candidate
     uses: ./.github/workflows/bundle.yml
     with:
-      mode: rehearsal
+      mode: internal
       commit: ${{ github.sha }}
-  before-sign:
-    needs: [candidate, bundle]
+  web:
+    if: github.event_name != 'push' || github.ref_name != vars.TRIAI_MANUAL_RELEASE_TAG
+    needs: candidate
     runs-on: ubuntu-24.04
-    environment: rehearsal-sign
-    timeout-minutes: 10
+    timeout-minutes: 25
+    outputs:
+      sha: ${{ steps.pack.outputs.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
-          persist-credentials: false
           ref: ${{ github.sha }}
-      - name: Review the frozen inputs without signing credentials
-        env:
-          EXPECTED: ${{ needs.candidate.outputs.identity }}
-        run: |
-          actual=$(python3 -B tools/release/publish/drill.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --protected "$PROTECTED")
-          test "$actual" = "$EXPECTED"
-          python3 -B tools/release/sign/test_records.py -v
-          python3 -B tools/release/publish/test_gate.py -v
-  final:
-    needs: [candidate, before-sign]
-    runs-on: ubuntu-24.04
-    environment: rehearsal-final
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          fetch-depth: 0
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - name: Verify the private copy, simulate visibility and stop distribution
-        env:
-          EXPECTED: ${{ needs.candidate.outputs.identity }}
+          node-version: '24.13.0'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - id: pack
         run: |
-          python3 -B tools/release/publish/drill.py "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" --protected "$PROTECTED" --expected "$EXPECTED"
-          echo "Temporary rehearsal $EXPECTED stopped. No external assets created." >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm build:web
+          test -s apps/desktop/dist-web/index.html
+          tar -czf triai-web.tar.gz tools/triai_http.py tools/triai_http.md docs/install/README.md docs/install/web.md docs/install/web.nginx.conf \
+            -C apps/desktop/dist-web index.html assets
+          digest=$(sha256sum triai-web.tar.gz)
+          echo "sha=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: triai-web.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  sign:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_protected && github.event.created && github.ref_name != vars.TRIAI_MANUAL_RELEASE_TAG
+    needs: [candidate, checks, desktop, web]
+    runs-on: ubuntu-24.04
+    environment: release-sign
+    timeout-minutes: 5
+    steps:
+      - name: Verify run identity and construct download manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_OID: ${{ needs.candidate.outputs.oid }}
+          DESKTOP_SUMS: ${{ needs.desktop.outputs.desktop_sums }}
+          WEB_SHA: ${{ needs.web.outputs.sha }}
+          BUILD_SHA: ${{ needs.desktop.outputs.commit }}
+          VERSION: ${{ needs.desktop.outputs.version }}
+          RUN: ${{ needs.desktop.outputs.run_id }}
+          ATTEMPT: ${{ needs.desktop.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          test "$RUN/$ATTEMPT/$BUILD_SHA/v$VERSION" = "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$GITHUB_SHA/$GITHUB_REF_NAME"
+          [[ "$EXPECTED_OID" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ && "$WEB_SHA" =~ ^[a-f0-9]{64}$ ]]
+          test "${#EXPECTED_OID}" = "${#GITHUB_SHA}"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)" = "$EXPECTED_OID"
+          echo "# TriAI $VERSION $BUILD_SHA run $RUN attempt $ATTEMPT" > SHA256SUMS
+          printf '%s' "$DESKTOP_SUMS" | base64 -d >> SHA256SUMS
+          printf '%s  triai-web.tar.gz\n' "$WEB_SHA" >> SHA256SUMS
+          printf 'triai-%s-%s\n' "$VERSION" aarch64-apple-darwin.dmg "$VERSION" x86_64-apple-darwin.dmg \
+            "$VERSION" x86_64-pc-windows-msvc.exe "$VERSION" x86_64-unknown-linux-gnu.deb \
+            "$VERSION" x86_64-unknown-linux-gnu.AppImage > names
+          echo triai-web.tar.gz >> names
+          test "$(wc -l < SHA256SUMS)" = 7
+          diff -u <(sort names) <(sed -nE 's/^[a-f0-9]{64}  ([A-Za-z0-9_.-]+)$/\1/p' SHA256SUMS | sort)
+      - name: Sign only the validated checksums
+        env:
+          KEY: ${{ secrets.TRIAI_RELEASE_GPG_KEY }}
+          PASSPHRASE: ${{ secrets.TRIAI_RELEASE_GPG_PASSPHRASE }}
+          FINGERPRINT: ${{ vars.TRIAI_RELEASE_GPG_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          [[ "$FINGERPRINT" =~ ^[A-F0-9]{40}$ ]]
+          export GNUPGHOME="$RUNNER_TEMP/private"
+          mkdir -m 700 "$GNUPGHOME"
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$KEY" | gpg --batch --import
+          printf '%s\n' "$PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --local-user "$FINGERPRINT" --armor --detach-sign SHA256SUMS
+          gpg --armor --export "$FINGERPRINT" > release-key.asc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: checksums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            SHA256SUMS
+            SHA256SUMS.asc
+            release-key.asc
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [candidate, sign]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.ref_protected && github.event.created && github.ref_name != vars.TRIAI_MANUAL_RELEASE_TAG
+    runs-on: ubuntu-24.04
+    environment: release-publish
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: unsigned-installer-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: native
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: assets
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: checksums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: assets
+      - name: Verify signatures and compare all six files with signed checksums
+        env:
+          FINGERPRINT: ${{ vars.TRIAI_RELEASE_GPG_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          for src in native/*/triai-internal-*; do
+            dst="assets/triai-${src##*/triai-internal-}"
+            test ! -e "$dst"
+            mv "$src" "$dst"
+          done
+          cd assets
+          test "$(find . -mindepth 1 | wc -l)" = 9
+          [[ "$FINGERPRINT" =~ ^[A-F0-9]{40}$ ]]
+          export GNUPGHOME="$RUNNER_TEMP/verify"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --import release-key.asc
+          gpg --batch --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS > ../status
+          awk -v f="$FINGERPRINT" '$2=="VALIDSIG" {n++; if ($NF!=f) exit 1} END {if(n!=1) exit 1}' ../status
+          test "$(head -1 SHA256SUMS)" = "# TriAI ${GITHUB_REF_NAME#v} $GITHUB_SHA run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          sha256sum --strict --check SHA256SUMS
+      - name: Stage privately, compare every uploaded byte, then publish once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_OID: ${{ needs.candidate.outputs.oid }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          verify_tag() {
+            test "$(gh api "$repo/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)" = "$EXPECTED_OID"
+            gh api "$repo/compare/$GITHUB_SHA...main" --jq .status | grep -Ex 'ahead|identical'
+          }
+          verify_tag
+          gh api --paginate --slurp "$repo/releases?per_page=100" | jq -e --arg tag "$GITHUB_REF_NAME" 'all(.[][]; .tag_name != $tag)'
+          id=$(gh api "$repo/releases" -f tag_name="$GITHUB_REF_NAME" -f target_commitish="$GITHUB_SHA" \
+            -f name="TriAI $GITHUB_REF_NAME" -F draft=true -F generate_release_notes=true --jq .id)
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "Staging release $id" >> "$GITHUB_STEP_SUMMARY"
+          for asset in assets/*; do
+            name=${asset##*/}
+            [[ "$name" =~ ^[A-Za-z0-9_.-]+$ ]]
+            asset_id=$(curl -fsS --retry 0 -X POST -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Content-Type: application/octet-stream' --upload-file "$asset" \
+              "https://uploads.github.com/$repo/releases/$id/assets?name=$name" | jq -er .id)
+            gh api "$repo/releases/assets/$asset_id" -H 'Accept: application/octet-stream' | cmp "$asset" -
+          done
+          gh api "$repo/releases/$id" | jq -e --arg tag "$GITHUB_REF_NAME" \
+            '.draft and .tag_name == $tag and (.assets|length) == 9 and all(.assets[]; .state=="uploaded")'
+          verify_tag
+          gh api -X PATCH "$repo/releases/$id" -F draft=false -f make_latest=legacy --jq .html_url >> "$GITHUB_STEP_SUMMARY"
