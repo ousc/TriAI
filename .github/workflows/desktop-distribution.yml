@@ -85,9 +85,11 @@ jobs:
           root=$(python3 -IB -c 'import sys; sys.path.insert(0,"tools/ci"); from native_deps import mac_static_ssl; print(mac_static_ssl(*sys.argv[1:]))' "$prefix" "$RUNNER_TEMP/triai-openssl")
           test -f "$root/include/openssl/ssl.h"
           test -f "$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
-          echo "OPENSSL_DIR=$root" >> "$GITHUB_ENV"
-          echo "OPENSSL_ROOT_DIR=$root" >> "$GITHUB_ENV"
-          echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake" >> "$GITHUB_ENV"
+          {
+            echo "OPENSSL_DIR=$root"
+            echo "OPENSSL_ROOT_DIR=$root"
+            echo "CMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/tools/ci/lbug/toolchain.cmake"
+          } >> "$GITHUB_ENV"
       - name: Package and inspect the installed native desktop
         shell: bash
         run: python3 -IB tools/release/distribute.py
@@ -97,7 +99,7 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           cd "$RUNNER_TEMP/distribution"
-          shasum -a 256 -c *.sha256
+          shasum -a 256 -c ./*.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: TriAI-${{ env.TARGET }}-${{ github.run_attempt }}
@@ -219,7 +221,7 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           cd "$RUNNER_TEMP/distribution"
-          sha256sum -c *.sha256
+          sha256sum -c ./*.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: TriAI-${{ env.TARGET }}-${{ github.run_attempt }}
@@ -319,7 +321,7 @@ jobs:
           set -euo pipefail
           git diff --exit-code
           cd "$RUNNER_TEMP/distribution"
-          sha256sum -c *.sha256
+          sha256sum -c ./*.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: TriAI-${{ env.TARGET }}-${{ github.run_attempt }}

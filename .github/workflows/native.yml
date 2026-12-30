@@ -57,9 +57,11 @@ jobs:
         run: |
           python3 -B tools/ci/test_linux_native.py
           python3 -B tools/ci/linux_native.py --prepare
-          echo 'CC=/usr/bin/gcc-13' >> "$GITHUB_ENV"
-          echo 'CXX=/usr/bin/g++-13' >> "$GITHUB_ENV"
-          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc-13' >> "$GITHUB_ENV"
+          {
+            echo 'CC=/usr/bin/gcc-13'
+            echo 'CXX=/usr/bin/g++-13'
+            echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc-13'
+          } >> "$GITHUB_ENV"
       - name: Locate OpenSSL on macOS
         if: runner.os == 'macOS'
         run: |
@@ -128,7 +130,7 @@ jobs:
         run: |
           packages=(-p triai-store --features native)
           if [[ "$RUNNER_OS" != Linux ]]; then
-            packages=(-p triai-store -p triai-daemon --features triai-store/native,triai-daemon/native,triai-daemon/repository-sync,triai-daemon/search-text)
+            packages=(-p triai-store -p triai-daemon --features "triai-store/native,triai-daemon/native,triai-daemon/repository-sync,triai-daemon/search-text")
           fi
           cargo tree --locked "${packages[@]}" -e features -i lbug | tee "$RUNNER_TEMP/native-tree.txt"
           py=python3
@@ -165,7 +167,7 @@ jobs:
           # A second feature set recompiles the bundled C++ engine.
           packages=(-p triai-store --features native)
           if [[ "$RUNNER_OS" != Linux ]]; then
-            packages=(-p triai-store -p triai-daemon --features triai-store/native,triai-daemon/native,triai-daemon/repository-sync,triai-daemon/search-text)
+            packages=(-p triai-store -p triai-daemon --features "triai-store/native,triai-daemon/native,triai-daemon/repository-sync,triai-daemon/search-text")
           fi
           run_suite() {
             local suite="$1" minimum="$2" log="$RUNNER_TEMP/$1.log"

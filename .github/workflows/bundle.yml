@@ -248,9 +248,11 @@ jobs:
           done
           test "$(realpath "$("$CXX" -print-file-name=libstdc++.so.6)")" = \
             "$(realpath /usr/lib/x86_64-linux-gnu/libstdc++.so.6)"
-          echo "CC=$CC" >> "$GITHUB_ENV"
-          echo "CXX=$CXX" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER" >> "$GITHUB_ENV"
+          {
+            echo "CC=$CC"
+            echo "CXX=$CXX"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER"
+          } >> "$GITHUB_ENV"
       - name: Locate OpenSSL on macOS
         if: runner.os == 'macOS'
         run: |
