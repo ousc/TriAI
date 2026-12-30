@@ -33,10 +33,18 @@ for(const {repo,commit} of snapshot.repositories){
     examples[k]??={path:s.path,line:s.line,text:s.text}
   }
   example('summary',model.summarySource)
+  const entryFiles=new Set(),entryPoints=new Set()
   for(const item of [...model.tools,...model.interfaces,...model.libraries??[]]){
     const source=item.sources.find(valid)
     example(item.kind,source)
     if(model.interfaces.includes(item))example('interface',source)
+    if(['可执行目标','命令行入口','协议声明','RPC 服务','模块声明','组件接口','接口声明','导出声明'].includes(item.kind)){
+      example('entryDeclaration',source)
+      for(const s of item.sources.filter(valid)){
+        entryFiles.add(s.path)
+        entryPoints.add(JSON.stringify([s.path,s.line]))
+      }
+    }
   }
   const stack=tree.roots.map(id=>[id,0])
   const seen=new Set()
@@ -55,7 +63,9 @@ for(const {repo,commit} of snapshot.repositories){
     if(refs.length)level.source++
     const desc=refs.find(s=>/目录说明|职责|模块说明|包说明/.test(s.label??''))
     if(desc){level.role++;example('documentedRole',desc)}
-    const entry=refs.find(s=>/命令行入口|外部入口|接口声明|协议声明/.test(s.label??''))
+    // Distinguish exact declared entry sites from files merely in the same subtree.
+    if(n.files.some(p=>entryFiles.has(p)))tally(level,'containsEntryFile')
+    const entry=refs.find(s=>entryPoints.has(JSON.stringify([s.path,s.line])))
     if(entry){level.entry++;example('entry',entry)}
     for(const k of n.dependencies){
       if(!tree.nodes.has(k))throw Error('unbound relation '+repo)
@@ -65,6 +75,7 @@ for(const {repo,commit} of snapshot.repositories){
   if(tree.nodes.size!==seen.size)throw Error('orphaned node '+repo)
   metrics.nodes=tree.nodes.size
   metrics.shared=tree.shared.size
+  metrics.dependencies=levels.reduce((n,x)=>n+x.relations,0)
   metrics.nodesWithSource=levels.reduce((n,x)=>n+x.source,0)
   for(const [k,v] of Object.entries(metrics))if(v){tally(coverage,k);tally(total,k,v)}
   byRepo[repo]={commit,roots,levels,metrics,examples}

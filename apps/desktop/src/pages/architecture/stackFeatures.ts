@@ -60,6 +60,76 @@ function codeLines(lines:string[],ext:string){
     return hidden?'':raw
   })
 }
+type Cite=(i:number,text:string,label:string)=>StackSource
+const ancillary=/(?:^|\/)(?:docs?|tests?|(?:unit|fuzz|system|integration|module|benchmark|performance)_?tests?|examples?|samples?|demos?|mocks?|benchmarks?|third[_-]party|vendor|fixtures?|testdata)(?:\/|$)|(?:^|[\/_.-])(?:tests?|samples?|examples?|mocks?|fuzztests?|unittests?|demos?|benchmarks?)(?:[_.-]|$)/i
+
+// Use the component's own published kit list. A dependency, test target or
+// mention of the same GN label outside inner_kits cannot witness an export.
+function componentKits(body:string,lines:string[],cite:Cite,interfaces:Features){
+  let kits:unknown
+  try{kits=JSON.parse(body)?.component?.build?.inner_kits}catch{return}
+  if(!Array.isArray(kits))return
+  const starts=lines.flatMap((raw,i)=>/"inner_kits"\s*:/.test(raw)?[i]:[])
+  if(starts.length!==1)return
+  const names=new Set<string>()
+  for(const kit of kits){
+    const name=kit?.name
+    if(typeof name==='string'&&/^\/\/[\w./-]+:[\w.+-]+$/.test(name)&&!ancillary.test(name.replace(':','/')))names.add(name)
+  }
+  let depth=0,opened=false
+  for(let i=starts[0];i<lines.length;i++){
+    const text=i===starts[0]?lines[i].slice(lines[i].indexOf('"inner_kits"')):lines[i]
+    for(const match of text.matchAll(/"name"\s*:\s*"([^"\\]+)"|"(?:[^"\\]|\\.)*"|[\[\]{}]/g)){
+      const token=match[0],name=match[1]
+      if(!opened){if(token==='['){opened=true;depth=1}continue}
+      if(token==='['||token==='{')depth++
+      else if(token===']'||token==='}'){if(--depth===0)return}
+      else if(depth===2&&names.has(name))add(interfaces,'组件接口',name.split(':')[1],cite(i,lines[i],'组件导出清单'))
+    }
+  }
+}
+
+// Require an actual install rule for CMake. For GN a binary must be
+// explicitly installable, with tests and prebuilt tools kept out.
+function commandTargets(lines:string[],gn:boolean,cite:Cite,interfaces:Features){
+  const commands=new Map<string,number>(),installed=new Map<string,number>()
+  let close=''
+  for(let i=0;i<lines.length;i++){
+    const raw=lines[i]
+    if(close){if(raw.includes(close))close='';continue}
+    const block=!gn&&raw.match(/\[(=*)\[/)
+    if(block&&!raw.includes(']'+block[1]+']')){close=']'+block[1]+']';continue}
+    if(gn){
+      const m=raw.match(/^\s*(?:ohos_)?executable\s*\(\s*"([\w.+-]+)"\s*\)\s*\{/)
+      if(!m||ancillary.test(m[1]))continue
+      let depth=0,ok=false,test=false
+      for(let j=i;j<lines.length;j++){
+        const row=lines[j].replace(/"(?:[^"\\]|\\.)*"|#.*/g,'')
+        if(/^\s*testonly\s*=/.test(row))test=true
+        if(depth===1&&/^\s*install_enable\s*=\s*true\s*$/.test(row))ok=true
+        for(const ch of row)if(ch==='{')depth++;else if(ch==='}')depth--
+        if(depth<=0){if(ok&&!test)add(interfaces,'可执行目标',m[1],cite(i,raw,'可安装程序声明'));break}
+      }
+      continue
+    }
+    if(!/^\s*(?:add_executable|install)\s*\(/i.test(raw))continue
+    let call=raw.replace(/#.*/,'')
+    for(let j=i+1;j<Math.min(i+32,lines.length)&&!call.includes(')');j++)call+=' '+lines[j].replace(/#.*/,'')
+    const decl=call.match(/^\s*add_executable\s*\(\s*"?([\w.+-]+)"?\s+([^)]*)\)/i)
+    if(decl&&!ancillary.test(decl[1])&&!/\b(?:ALIAS|IMPORTED)\b/i.test(decl[2]))commands.set(decl[1],i)
+    const install=call.match(/^\s*install\s*\(\s*TARGETS\s+([^)]*)\)/i)
+    if(install)for(const name of install[1].trim().split(/\s+/)){
+      if(/^(?:ARCHIVE|LIBRARY|RUNTIME|DESTINATION|EXPORT|COMPONENT|PERMISSIONS|CONFIGURATIONS|INCLUDES|BUNDLE|FRAMEWORK|OPTIONAL|OBJECTS|PUBLIC_HEADER|PRIVATE_HEADER|RESOURCE)$/i.test(name))break
+      installed.set(name.replace(/^"|"$/g,''),i)
+    }
+  }
+  for(const [name,line] of commands){
+    const install=installed.get(name)
+    if(install===undefined)continue
+    add(interfaces,'可执行目标',name,cite(line,lines[line],'可执行目标声明'))
+    add(interfaces,'可执行目标',name,cite(install,lines[install],'安装声明'))
+  }
+}
 export type Role={text:string;source:StackSource}
 // Only bind a section's introduction to the one root actually expanded in
 // its tree. A repeated sibling without children is just orientation.
@@ -122,16 +192,20 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
     const leaf=path.slice(path.lastIndexOf('/')+1)
     const ext=leaf.slice(leaf.lastIndexOf('.')+1)
     const isReadme=path===readme
-    const examplePath=/(?:^|\/)(?:tests?|examples?|samples?|third[_-]party|vendor|fixtures)\//i.test(path)
+    const examplePath=ancillary.test(path)
     const guide=isReadme||/^docs?\/[^/]+\.md$/i.test(path)
     const lang=languages.get(ext)
     const manifest=['BUILD.gn','CMakeLists.txt','Cargo.toml','cjpm.toml','package.json'].includes(leaf)
-    if(!guide&&!manifest&&!lang&&!/^(?:h|hpp)$/.test(ext))continue
+    if(!guide&&examplePath)continue
+    if(!guide&&!manifest&&!lang&&!/^(?:h|hpp|idl|aidl)$/.test(ext)&&leaf!=='bundle.json')continue
     const source=(i:number,text:string,label:string):StackSource=>({repo,commit,path,line:i+1,text,label})
     const lines=guide||manifest?body.split('\n'):body.slice(0,32768).split('\n')
+    if(leaf==='bundle.json'){componentKits(body,body.split('\n'),source,interfaces);continue}
+    if(leaf==='BUILD.gn'||leaf==='CMakeLists.txt')commandTargets(lines,leaf==='BUILD.gn',source,interfaces)
     if(isReadme)sectionRoles(lines,dirs,roles,repo,commit,path)
-    const native=/^(?:cpp|cc|cxx|h|hpp|cj)$/.test(ext)
-    if(!guide&&!manifest&&lang&&tools.has('源码语言\0'+lang[0])&&(!native||!/(?:extern\s+"C"|\bforeign\b)/.test(body)))continue
+    const named=/(?:^|\.)d\.(?:ts|ets)$/.test(path)||/^(?:idl|aidl|proto)$/.test(ext)
+    const native=/^(?:c|cpp|cc|cxx|h|hpp|cj)$/.test(ext)
+    if(!named&&!guide&&!manifest&&lang&&tools.has('源码语言\0'+lang[0])&&(!native||!/(?:extern\s+"C"|\bforeign\b|_(?:EXPORT|EXTERN|API)\b)/.test(body)))continue
     const visible=guide||manifest?lines:codeLines(lines,ext)
     if(leaf==='package.json'&&!examplePath){
       try{
@@ -216,7 +290,18 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
         add(tools,'源码语言',lang[0],source(i,raw,'源码声明'));foundLanguage=true
       }
       if(examplePath)continue
-      if(ext==='cj'&&/^(?:(?:public|private|internal|protected)\s+)?foreign\s+(?:\{|func\s+\w+\s*\()/.test(line)){
+      if(named){
+        const iface=ext==='proto'?line.match(/^service\s+(\w+)\s*\{/):
+          /^(?:aidl|idl)$/.test(ext)?line.match(/^(?:oneway\s+)?interface\s+([\w.]+)\s*(?:extends\s+[\w.]+\s*)?(?:\{|$)/):
+          line.match(/^(?:export\s+)?declare\s+module\s+["']([^"']+)["']\s*\{/)
+        if(iface)add(interfaces,ext==='proto'?'RPC 服务':ext.endsWith('idl')?'接口声明':'模块声明',iface[1],source(i,raw,'接口声明'))
+      }
+      if(native&&ext!=='cj'){
+        const api=line.match(/^(?:class|struct)\s+[A-Z][A-Z0-9_]*_(?:EXPORT|API)\s+([A-Za-z_]\w*)\s*(?:final\s*)?(?:[:{]|$)/)
+          ??line.match(/^(?:extern\s+"C"\s+)?[A-Z][A-Z0-9_]*_(?:EXPORT|EXTERN|API)\s+(?:[\w:*&]+\s+)+[*&]?([A-Za-z_]\w*)\s*\(/)
+        if(api)add(interfaces,'导出声明',api[1],source(i,raw,'源码导出标记'))
+      }
+      if(ext==='cj' &&/^(?:(?:public|private|internal|protected)\s+)?foreign\s+(?:\{|func\s+\w+\s*\()/.test(line)){
         add(interfaces,'外部函数声明','foreign',source(i,raw,'外部函数声明'))
       }
       if(/^(?:cpp|cc|cxx|h|hpp)$/.test(ext)&&/^extern\s+"C"\s*(?:\{|[\w\s*]+\s+\w+\s*\()/.test(line)){

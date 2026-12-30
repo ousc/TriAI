@@ -29,13 +29,16 @@ function highlights(model:StackModel){
   if(overview){
     for(const feature of model.samples??[]){
       const source=feature.sources[0]
-      offer({source,kind:'code',title:feature.name,description:source.path.split('/').slice(0,-1).join('/')||feature.kind})
+      const folder=source.path.split('/').slice(0,-1).join('/')
+      const role=h&&[...h.nodes.values()].find(n=>n.path===folder&&n.role!==folder&&n.role!==n.name)?.role
+      offer({source,kind:'code',title:feature.name,description:role||feature.kind+(folder?' · '+folder:'')})
     }
     for(const feature of [...model.interfaces,...model.tools,...model.libraries??[]]){
       for(const source of feature.sources){
         const command=feature.kind==='文档示例命令'||source.label==='命令示例'
+        if(command&&/\b(clean|purge|delete|remove|reset|uninstall)\b/i.test(source.text))continue
         if(command||feature.kind==='命令行入口'||model.interfaces.includes(feature)||model.libraries?.includes(feature))
-          offer({title:feature.name,description:command?'命令示例 · '+source.path.split('/').at(-1):feature.kind,source,
+          offer({title:feature.name,description:command?'文档中的命令示例':feature.kind,source,
             kind:command||feature.kind==='命令行入口'?'command':model.interfaces.includes(feature)?'interface':'dependency'})
       }
     }
@@ -59,7 +62,7 @@ function highlights(model:StackModel){
     const role=item.role.replace(/^所在目录 · /,'')
     const outline=document?role.split(' / ').filter(Boolean):[]
     offer({kind:document?'document':'component',title:item.name,source,id:visible.has(item.id)?item.id:undefined,
-      description:document?source.path.split('/').at(-1)!:role.startsWith('声明的')||role.includes(' · ')?item.kind:role||item.kind,
+      description:document?'章节提纲':role.length>58||role.startsWith('声明的')||role.includes(' · ')?item.kind:role||item.kind,
       outline:outline.length>1?outline:undefined})
   }
   // Prefer different kinds of evidence. A documentation-only repository

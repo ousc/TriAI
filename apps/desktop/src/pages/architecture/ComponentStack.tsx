@@ -29,9 +29,10 @@ function indexStack(model:StackModel){
       incoming.get(to)!.add(item.id)
     }
   }))
-  const weight=(x:Item)=>x.kind==='文档'?Number(/[\u3400-\u9fff]/.test(x.name)):
+  const weight=(x:Item)=>x.kind==='辅助材料'?-3:x.kind==='文档'?Number(/[\u3400-\u9fff]/.test(x.name)):
     isExample(x)?-2:
     x.kind==='目录'&&(x.name.startsWith('.')||x.id==='root')?-1:
+    x.kind==='包组'?5:model.hierarchy?.nodes.get(x.id)?.children.length?4:
     x.role.startsWith('所在目录')?2:x.kind==='目录'?0:1
   const ranked=[...byId.values()].sort((a,b)=>
     weight(b)-weight(a)||((incoming.get(b.id)?.size??0)+b.dependencies.length)-((incoming.get(a.id)?.size??0)+a.dependencies.length)
@@ -164,7 +165,7 @@ function Cube({open,tone,branch,name}:{open:boolean;tone:number;branch:boolean;n
     {pieces}
     <g className="cs-label" transform={branch?'translate(216 154) skewY(-28.37)':'translate(216 193) skewY(-28.37)'}>
       <rect x="-58" y="-15" width="116" height="33" rx="4" fill="#384048"/>
-      <text y="7" fill="white" fontSize="16" fontWeight="500" fontFamily="monospace" textAnchor="middle">{compact(name,10)}</text>
+      <text y="7" fill="white" fontSize="16" fontWeight="500" fontFamily="monospace" textAnchor="middle">{compact(name,/[^\x00-\x7f]/.test(name)?4:10)}</text>
     </g>
   </svg>
 }

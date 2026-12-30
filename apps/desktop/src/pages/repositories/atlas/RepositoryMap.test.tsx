@@ -143,11 +143,14 @@ test('live architecture reads only the selected repository when opened and opens
   const opts=vi.mocked(loadAtlasData).mock.calls[0][0]!
   expect(opts.pins).toEqual([pin])
   const visit=vi.fn()
+  const hasScroll='scrollIntoView' in HTMLElement.prototype
   window.addEventListener('triai:atlas-visit',visit)
   try{
-    vi.stubGlobal('requestAnimationFrame',()=>1)
+    vi.stubGlobal('requestAnimationFrame',(fn:FrameRequestCallback)=>setTimeout(()=>fn(0),0))
+    if(!HTMLElement.prototype.scrollIntoView)Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{value:vi.fn(),configurable:true})
     await waitFor(()=>expect(screen.queryByText('正在读取仓库结构…')).toBeNull())
-    fireEvent.click(within(screen.getByLabelText('组件分布')).getByRole('button',{name:'chapters'}))
+    const group=screen.getByLabelText('组件分布').querySelector('button[aria-label="chapters"]')!
+    fireEvent.click(group)
     const members=await screen.findByText('1 个成员文件')
     fireEvent.click(members)
     fireEvent.click(within(members.closest('details')!).getByTitle('chapters/user.md'))
@@ -155,5 +158,8 @@ test('live architecture reads only the selected repository when opened and opens
     expect(visit.mock.calls[0][0].detail).toMatchObject({path:'chapters/user.md',line:1})
     expect(screen.getByRole('tab',{name:'代码'}).getAttribute('aria-selected')).toBe('true')
     expect(opts.signal?.aborted).toBe(true)
-  }finally{window.removeEventListener('triai:atlas-visit',visit)}
+  }finally{
+    window.removeEventListener('triai:atlas-visit',visit)
+    if(!hasScroll)Reflect.deleteProperty(HTMLElement.prototype,'scrollIntoView')
+  }
 })
