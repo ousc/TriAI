@@ -1,4 +1,3 @@
-import {OpenArchitecture} from './architecture/OpenArchitecture'
 import {useContext as useViewContext} from 'react'
 import {DashboardContext} from '../ui/layout/WorkspaceViews'
 import {activityOf} from '../api/activity'
@@ -409,7 +408,6 @@ function PinnedReader({management,remote,overview,service,context,route,source:r
           <UiButton onClick={()=>navigate({page:'search',context:scope})}><Search aria-hidden/>搜索代码</UiButton>
         </div>
         <div className="home-readiness">发布 {release} · {rule_version}</div>
-        {import.meta.env.MODE==='web'&&<OpenArchitecture/>}
         <dl className="home-counts">
           <div><dt>快照</dt><dd>{context.snapshots.length}</dd></div>
           <div><dt>构建目标</dt><dd>{targets.length}</dd></div>

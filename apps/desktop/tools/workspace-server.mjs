@@ -1,3 +1,4 @@
+import {mcp} from './workspace-mcp.mjs'
 import {createServer} from 'node:http'
 import {openPublic} from './workspace-public.mjs'
 import {openStore} from './workspace-store.mjs'
@@ -67,10 +68,48 @@ async function dispatch(session,op,args){
  throw Error('UNAVAILABLE')
 }
 
+const workspace=id=>current(id,store,index,users.allowed)
+const remote=mcp({
+ root:process.env.TRIAI_STATE,port,allowed:users.allowed,
+ catalog:async id=>(await workspace(id)).catalog({}),
+ async execute(id,op,args,rows){
+  if(op==='repositories')return rows.map(({name,branches,includeDirs})=>({repo:name,branches,includeDirs}))
+  const matches=rows.filter(r=>r.name===args.repo&&r.branches.some(b=>b.commit===args.commit))
+  if(matches.length!==1)throw Error('FORBIDDEN')
+  const [row]=matches
+  const session=await workspace(id)
+  const {name,url,includeDirs=[]}=row
+  const branch=row.branches.find(b=>b.commit===args.commit).name
+  const input={...args,name,url,branch}
+  const ok=path=>!includeDirs.length||includeDirs.some(d=>path.startsWith(d+'/'))
+  if(args.path!==undefined&&!ok(args.path))throw Error('FORBIDDEN')
+  const base=session.snapshot(row)
+  const published=base?.branches.some(b=>b.commit===args.commit)
+  if(published){
+   if(op==='directory')return store.source({...input,path:null},includeDirs)
+   if(op==='search')return store.search(args,[row])
+   if(op==='read')return dispatch(session,'evidence',{...input,op:'read'})
+   return query({index,op:op==='references'?'evidence':'usages',args:{...input,op:'discover'},
+    repositories:rows.filter(r=>session.snapshot(r)?.branches.some(b=>r.branches.some(v=>v.commit===b.commit))),
+    read:store.read,search:q=>store.search(q,[row])})
+  }
+  const local=new Map()
+  for(const [key,entry] of session.local){
+   const grant=rows.find(r=>r.repoId===entry.hash)
+   if(grant)local.set(key,{...entry,item:grant,tree:undefined})
+  }
+  const view={local}
+  if(op==='directory')return source(view,'source',{...input,path:null})
+  if(op==='usages')return source(view,'usages',input)
+  if(op==='references')return evidence(view,{...input,op:'discover'})
+  return evidence(view,{...input,op})
+ }
+})
 createServer(async(req,res)=>{
  res.setHeader('Content-Type','application/json; charset=utf-8')
  res.setHeader('Cache-Control','no-store')
  try{
+  if(req.url==='/mcp'||req.url==='/mcp/enroll')return await remote.serve(req,res)
   if(req.method==='GET'&&req.url.startsWith('/__triai/oauth/callback?'))return receiveCallback(req,res)
   const match=/^\/__triai\/([a-z-]+)$/.exec(req.url)
   if(!match||req.method!=='POST'||req.headers['x-triai-dev']!=='1'||
@@ -90,7 +129,8 @@ createServer(async(req,res)=>{
   if(!actor)throw Error('SESSION_REQUIRED')
   if(op==='users')return res.end(JSON.stringify({result:users.manage(actor,args)}))
   requireRights(actor,op,args)
-  const session=await current(actor.id,store,index,users.allowed)
+  if(op==='keys')return res.end(JSON.stringify({result:await remote.manage(actor,args)}))
+  const session=await workspace(actor.id)
   if(op==='bundle')return await bundle(session,args,res)
   const result=await dispatch(session,op,args)
   res.end(JSON.stringify({result}))

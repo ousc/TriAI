@@ -13,7 +13,7 @@ export function Dots({repos,detail,view}:{repos:Row[];detail:(row:Row)=>void;vie
   const el=useRef<HTMLDivElement>(null)
   const click=useRef(detail)
   click.current=detail
-  const n=repos.length,ok=repos.filter(x=>x.rev).length
+  const n=repos.length,ok=repos.filter(x=>x.s===0).length
   useEffect(()=>{
     const host=el.current
     if(!host||!n||!globalThis.ResizeObserver)return
@@ -30,14 +30,14 @@ export function Dots({repos,detail,view}:{repos:Row[];detail:(row:Row)=>void;vie
       series:[{type:'scatter',symbolSize:n>400?3.6:8,emphasis:{scale:1.5},
         data:repos.map((x,i)=>({
           value:[i%cols,Math.floor(i/cols)],
-          tip:[x.name,x.branch,x.rev.slice(0,7)||'未发布',x.reason||labels[x.s+1]].filter(Boolean).join(' · '),
-          itemStyle:{color:!x.rev?'#cdd3df':['#64b9a1','#efa53e','#db7060'][x.s]},
+          tip:[x.name,x.branch,x.reason||labels[x.s+1]].filter(Boolean).join(' · '),
+          itemStyle:{color:x.s===3?'#cdd3df':['#64b9a1','#efa53e','#db7060'][x.s]},
         }))}],
     })
     return ()=>{observer.disconnect();chart.dispose()}
   },[repos,n])
   return <section className="plot dots">
-    <h2><HardDrive/>可查询仓库<Button variant="ghost" size="sm" onClick={()=>view('all')}>全部<ChevronRight/></Button></h2>
+    <h2><HardDrive/>已索引仓库<Button variant="ghost" size="sm" onClick={()=>view('all')}>全部<ChevronRight/></Button></h2>
     <div className="big">{ok.toLocaleString()} <small>/ {n.toLocaleString()}</small></div>
     <div ref={el} role="img" aria-label="仓库索引点阵" style={{height:74,width:'100%',minWidth:0}}/>
     <div className="key">{filters.slice(1).map((value,i)=>

@@ -73,7 +73,7 @@ export function SignInPage(){
     </form>
     {state&&!register&&<>
      <div className="tri-or">或使用以下方式登录</div>
-     <div className="tri-providers">{[['GitHub',github],['GitCode',gitcode]].map(([name,icon])=>
+     <div className="tri-sign-providers">{[['GitHub',github],['GitCode',gitcode]].map(([name,icon])=>
       <button disabled={busy} key={name} onClick={()=>void send({op:'begin',provider:name.toLowerCase()})}><img src={icon} alt=""/>{name}</button>)}</div>
      <small>首次登录请通过 GitHub 或 GitCode 认证注册</small>
     </>}

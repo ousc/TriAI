@@ -21,12 +21,18 @@ export function CatalogRows<T>({rows,layout,filter,children}:Props<T>){
   useLayoutEffect(()=>{
     const node=viewport.current
     if(!table||!node)return
+    const footer=document.querySelector<HTMLElement>('footer.index-bar')
     const resize=()=>{
-      const bottom=node.closest('main')?.getBoundingClientRect().bottom??window.innerHeight
-      node.style.height=Math.max(88,Math.min(bottom,window.innerHeight)-node.getBoundingClientRect().top-20)+'px'
+      let bottom=footer?.getBoundingClientRect().top||window.innerHeight
+      for(let host=node.parentElement;host;host=host.parentElement){
+        if(/hidden|auto|scroll|clip/.test(getComputedStyle(host).overflowY))
+          bottom=Math.min(bottom,host.getBoundingClientRect().bottom)
+      }
+      node.style.height=Math.max(0,Math.floor(Math.min(bottom,window.innerHeight)-node.getBoundingClientRect().top-8))+'px'
     }
     const observer=new ResizeObserver(resize)
     for(const sibling of node.parentElement?.children??[])if(sibling!==node)observer.observe(sibling)
+    if(footer)observer.observe(footer)
     observer.observe(document.documentElement)
     window.addEventListener('resize',resize)
     resize()
@@ -35,7 +41,7 @@ export function CatalogRows<T>({rows,layout,filter,children}:Props<T>){
   useLayoutEffect(()=>{if(viewport.current)viewport.current.scrollTop=0},[filter,layout])
   const items=windowed.getVirtualItems()
   return <div ref={viewport} data-view={layout} role="list" aria-label="仓库列表"
-    style={table?{overflow:'auto',overflowAnchor:'none',overscrollBehavior:'contain'}:undefined}>
+    style={table?{overflow:'auto',flexShrink:0,overflowAnchor:'none',overscrollBehavior:'contain'}:undefined}>
     {table?<div style={{height:windowed.getTotalSize(),position:'relative'}}>
       {items.map(({index,start})=>cloneElement(children(rows[index],index) as ReactElement<Record<string,unknown>>,{
         ref:windowed.measureElement,'data-index':index,'aria-posinset':index+1,'aria-setsize':rows.length,

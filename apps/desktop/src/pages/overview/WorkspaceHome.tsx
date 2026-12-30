@@ -1,4 +1,3 @@
-import {OpenArchitecture} from '../architecture/OpenArchitecture'
 import {useEffect,useState,type ReactNode} from 'react'
 import {Activity as Impact,ChevronRight,ClipboardCheck,FolderGit2,GitBranch,GitCompare,Layers} from 'lucide-react'
 import {navigate,type Context} from '../../navigation/routes'
@@ -58,7 +57,6 @@ export function WorkspaceHome(props:Props){
     requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent('triai:catalog-search',{detail:row.name})))
   }
   if((catalog||props.draftRows)&&!all&&!children)return <div className="home-atlas dashboard">
-    <div><OpenArchitecture/></div>
     {catalog?.failed?<Button onClick={()=>openRepos()}>查看仓库</Button>:
       <EmptyState title="暂无仓库" description="" onAdd={props.onAdd??(()=>openRepos())}/>}
   </div>
@@ -72,7 +70,6 @@ export function WorkspaceHome(props:Props){
     <section className="recent">
       <div className="head">
         <h1 style={{marginRight:'auto'}}>仓库动态</h1>
-        <OpenArchitecture/>
         <Select value={filter} onValueChange={v=>select(v as Filter)}>
           <SelectTrigger aria-label="筛选仓库"><SelectValue/></SelectTrigger>
           <SelectContent>{filters.map((key,i)=><SelectItem key={key} value={key}>{labels[i]}</SelectItem>)}</SelectContent>
@@ -81,7 +78,6 @@ export function WorkspaceHome(props:Props){
       {visible.map((x,i)=><div className="repoLine" key={JSON.stringify([x.id,x.branch,i])}>
         <Button variant="link" onClick={()=>detail(x)}><FolderGit2/><bdi>{x.name}</bdi></Button>
         <span className="branch"><GitBranch/><bdi>{x.branch||'—'}</bdi></span>
-        <span className="mono" title={x.rev}>{x.rev.slice(0,7)||'尚未发布'}</span>
         <span className={'badge s'+x.s}><i/>{x.reason||labels[x.s+1]}</span>
         <Button variant="ghost" size="icon" aria-label={'详情 '+x.name} onClick={()=>detail(x)}><ChevronRight/></Button>
       </div>)}

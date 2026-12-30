@@ -24,6 +24,7 @@ function watchPreference(notify: () => void) {
 }
 
 interface Props {
+  title?: string;
   release: string;
   state: Link;
   onCheck?: () => void;
@@ -33,14 +34,14 @@ interface Props {
 
 // The two endpoints represent the local MCP handshake. A successful check
 // does not establish whether an external editor configured this server.
-export default function AIConnect({release,state,onCheck,disabled,children}: Props) {
+export default function AIConnect({title,release,state,onCheck,disabled,children}: Props) {
   const system = useReducedMotion();
   const preference = useSyncExternalStore(watchPreference,
     () => document.documentElement.hasAttribute("data-reduce-motion"), () => true);
   const reduced = !!system || preference;
   return (
     <MotionConfig reducedMotion={reduced ? "always" : "user"}>
-      <section aria-label="桌面 MCP 自检" style={{margin:"10px 0 0",padding:"12px 14px"}}
+      <section aria-label={title??"桌面 MCP 自检"} style={{margin:"10px 0 0",padding:"12px 14px"}}
         className="mcp-check flex w-full min-w-0 flex-col gap-2 rounded-2xl border border-solid border-white/10 bg-linear-to-br from-white/[.07] to-[#132443]/40 p-3 text-[13px] shadow-[inset_0_1px_0_#ffffff12] backdrop-blur-xl">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2" style={{flexBasis:205}}>
@@ -49,8 +50,8 @@ export default function AIConnect({release,state,onCheck,disabled,children}: Pro
               <Handshake state={state} reduced={reduced}/>
               <span className="flex size-7 items-center justify-center rounded-lg bg-blue-200/10 text-blue-100 ring-1 ring-blue-100/20"><Database/></span>
             </span>
-            <strong className="min-w-0 truncate text-[13px] font-medium" title={"桌面 MCP · 发布 "+release}>
-              桌面 MCP<span className="visually-hidden"> · 发布 {release}</span>
+            <strong className="min-w-0 truncate text-[13px] font-medium" title={title??"桌面 MCP · 发布 "+release}>
+              {title??<>桌面 MCP<span className="visually-hidden"> · 发布 {release}</span></>}
             </strong>
           </div>
           {onCheck && <Button type="button" className="shrink-0 rounded-full bg-amber-100/10 text-amber-100"

@@ -1,4 +1,4 @@
-import {agentEnv} from './dev-agent-env.mjs'
+import {agentEnv,disposeAgentDirectory} from './dev-agent-env.mjs'
 import {spawn} from 'node:child_process'
 import {mkdtemp,rm,stat} from 'node:fs/promises'
 import {homedir,tmpdir} from 'node:os'
@@ -78,6 +78,6 @@ export async function inspectAgent(id) {
     if(child.pid&&child.exitCode===null){
       try{process.kill(-child.pid,'SIGTERM')}catch{child.kill()}
     }
-    await rm(cwd,{recursive:true,force:true})
+    await disposeAgentDirectory(cwd,child)
   }
 }

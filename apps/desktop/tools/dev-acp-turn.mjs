@@ -1,4 +1,4 @@
-import {agentEnv} from './dev-agent-env.mjs'
+import {agentEnv,disposeAgentDirectory} from './dev-agent-env.mjs'
 // Local Vite only. One child per turn, keyed by the bridge's HttpOnly session.
 import {spawn} from 'node:child_process'
 import {mkdtemp,rm,stat} from 'node:fs/promises'
@@ -161,7 +161,7 @@ function stop(peer){
     const timer=setTimeout(()=>{try{process.kill(-child.pid,'SIGKILL')}catch{}},1000)
     timer.unref()
   }
-  if(peer.cwd)void rm(peer.cwd,{recursive:true,force:true}).catch(()=>{})
+  if(peer.cwd)void disposeAgentDirectory(peer.cwd,child)
 }
 
 async function start(peer,provider){

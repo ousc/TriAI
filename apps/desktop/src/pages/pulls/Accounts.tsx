@@ -5,12 +5,12 @@ import {Input} from '@/preview/ui/input'
 import {Settings2} from 'lucide-react'
 import {api,errorLabel,type Provider} from './client'
 import github from '../../ui/clients/github.svg?inline'
-import gitcode from '../../ui/clients/gitcode.png?inline'
+import gitcode from '../../components/ui/gitcode.svg?inline'
 import './pulls.css'
 
 export function Brand({id}:{id:Provider}){return <span className="pr-brand"><img width="20" height="20" alt="" src={id==='github'?github:gitcode}/>{id==='github'?'GitHub':'GitCode'}</span>}
 
-export type AccountStatus={manual:boolean;oauth:boolean;connected:boolean;client?:string}
+export type AccountStatus={login?:string;manual:boolean;oauth:boolean;connected:boolean;client?:string}
 type Operation='login'|'logout'|'save'|'erase'
 type Login={login:string}|{code?:string;url?:string;expires:number;interval:number}
 const browser=workspaceBrowser
@@ -107,7 +107,7 @@ export function Account({id,initial,expired=false,onUpdate}:{
   {panel==='client'&&<div className="pr-auth-edit">
    <Input aria-label={id+' Client ID'} placeholder="OAuth Client ID" autoComplete="off" spellCheck={false} value={client} disabled={!!busy} onChange={e=>configure(e.target.value)}/>
    <Button size="sm" disabled={!!busy||!client.trim()} onClick={()=>update('login')}>前往授权</Button>
-   <small>{id==='github'?'GitHub OAuth App · 启用 Device Flow':'GitCode 回调地址 · http://127.0.0.1:51879/callback'}</small>
+   <small>{id==='github'?'GitHub OAuth App · 启用 Device Flow':'GitCode 回调地址 · '+(import.meta.env.MODE==='web'?location.origin+'/__triai/oauth/callback':'http://127.0.0.1:51879/callback')}</small>
   </div>}
   {panel==='token'&&<div className="pr-auth-edit">
    <Input type="password" aria-label={id+' token'} autoComplete="off" spellCheck={false} value={token} disabled={!!busy} placeholder="Access Token" onChange={e=>change(e.target.value)}/>

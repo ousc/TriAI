@@ -16,7 +16,7 @@
 .tri-form .tri-primary{background:var(--foreground,#18181b);color:var(--background,#fff)}
 .tri-form .tri-primary:hover{opacity:.9;background:var(--foreground,#18181b)}
 .tri-form button:disabled{opacity:.6;cursor:wait}
-.tri-or,.tri-providers{display:flex;align-items:center;gap:16px}
+.tri-or,.tri-sign-providers{display:flex;align-items:center;gap:16px}
 .tri-or:before,.tri-or:after{content:'';height:1px;background:currentColor;opacity:.22;flex:1}
 .tri-sign aside{flex:1;background-size:cover;background-position:center;margin:16px;border-radius:24px}
 .tri-flow strong{font-size:32px;letter-spacing:.1em}

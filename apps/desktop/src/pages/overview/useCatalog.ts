@@ -8,7 +8,7 @@ import {failureLabels,type SyncStatus} from '../repositories/sync'
 export const filters=['all','ready','running','attention'] as const
 export type Filter=typeof filters[number]
 export type Counts=Record<Filter,number>
-export const labels=['全部','已同步','更新中','需处理']
+export const labels=['全部','已索引','更新中','需处理']
 export type Row={id:string;name:string;branch:string;rev:string;s:number;reason?:string;selection?:boolean}
 type Options={
   management?:Management;picker?:SetupPicker;setup?:SetupActivity;release?:string
@@ -24,7 +24,7 @@ function project(id:string,record?:SyncStatus|null):Row{
   const changed=branches.some(b=>b.remote_commit&&b.remote_commit!==b.published_commit)
   const rev=branch?.published_commit??branches.find(b=>b.published_commit)?.published_commit??''
   const reason=record===undefined?'读取中':record===null?'读取失败':updating?undefined:
-    failure?failureLabels[failure]:missing?'引用失联':changed?'待同步':!rev?'尚未发布':undefined
+    failure?failureLabels[failure]:missing?'引用失联':changed?'待同步':!rev?'未索引':undefined
   return {id,name:id,branch:branch?('branch' in branch.selection?branch.selection.branch:branch.selection.commit.slice(0,7)):'',rev,
     s:record===undefined?3:updating?1:reason?2:0,reason}
 }
@@ -32,7 +32,7 @@ function project(id:string,record?:SyncStatus|null):Row{
 function fromSelection(saved:SavedSetup,setup?:SetupActivity,published=false):Row[]{
   return saved.repositories.map(({name,branch,commit})=>({
     id:name,name,branch,selection:true,rev:published?commit:'',s:setup?.error?2:setup?.running?1:published?0:2,
-    reason:setup?.error?setup.text:setup?.running?setup.text:published?undefined:'尚未发布',
+    reason:setup?.error?setup.text:setup?.running?setup.text:published?undefined:'未索引',
   }))
 }
 

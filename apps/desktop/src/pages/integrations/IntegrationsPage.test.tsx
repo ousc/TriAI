@@ -93,7 +93,7 @@ test('external query setup keeps local chat options out of the skill',async({onT
   vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}))
   Object.defineProperty(document,'fonts',{configurable:true,value:{ready:Promise.resolve()}})
   render(<ClientTemplates workspaceUI/>)
-  expect(screen.getByText('本地 MCP 服务')).toBeTruthy()
+  expect(screen.getByText('MCP 接入')).toBeTruthy()
   expect(screen.queryByText('本地模型')).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'查看技能'}))
   await screen.findByRole('dialog')

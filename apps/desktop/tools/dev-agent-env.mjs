@@ -1,4 +1,4 @@
-import {readFile,mkdir,writeFile} from 'node:fs/promises'
+import {rm,readFile,mkdir,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 // Browser turns use a fresh Codex home. Never inherit a developer's sessions,
@@ -19,4 +19,15 @@ export async function agentEnv(provider,cwd){
  await writeFile(join(env.CODEX_HOME,'config.toml'),await readFile(process.env.TRIAI_CODEX_CONFIG),{mode:0o600})
  await writeFile(join(env.CODEX_HOME,'auth.json'),JSON.stringify({auth_mode:'apikey',OPENAI_API_KEY:auth.OPENAI_API_KEY.trim()}),{mode:0o600})
  return env
+}
+
+export async function disposeAgentDirectory(cwd,child){
+ if(child?.pid&&child.exitCode===null&&child.signalCode===null){
+  await new Promise(resolve=>{
+   const timeout=setTimeout(resolve,1200)
+   child.once('close',()=>{clearTimeout(timeout);resolve()})
+  })
+ }
+ try{await rm(cwd,{recursive:true,force:true,maxRetries:6,retryDelay:100})}
+ catch{console.warn('ACP temporary directory cleanup pending')}
 }

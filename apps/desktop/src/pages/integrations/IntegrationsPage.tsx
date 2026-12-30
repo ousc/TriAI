@@ -1,3 +1,4 @@
+import {RemoteKeys} from './RemoteKeys'
 import {Body} from '../documents/Body'
 import {parse} from '../documents/library'
 import '../documents/manual.css'
@@ -65,6 +66,7 @@ export function ClientPanel({client,access,host,workspace}:{
     return ()=>{active=false}
   },[native])
   const config=configuration(client,workspace,exe)
+  const prompt='请为 '+template.label+' 配置 TriAI MCP。请将以下配置合并到用户级 '+template.file+'，保留其他服务设置。完成后进行真实 MCP 握手、列出工具并报告结果，如需重启请说明。\n'+config
   const status=!access?'':access.connection==='denied'?'权限不足':access.connection==='disconnected'?'已断开':
     access.connection==='connected' && access.handshake?'在线':'连接未确认'
   function selectTemplate(){
@@ -88,6 +90,10 @@ export function ClientPanel({client,access,host,workspace}:{
       <UiButton type="button" onClick={selectTemplate}>选中模板</UiButton>
     </div>}
     <pre><code ref={code}>{config}</code></pre>
+    <details><summary>接入提示词</summary>
+      <p className="my-3 whitespace-pre-wrap break-words">{prompt}</p>
+      <ParticleButton disabled={!!native&&!exe} icon={<Copy size={16}/>} pendingLabel="复制中" successLabel="已复制" errorLabel="重试" onClick={()=>host.copy(prompt)}>复制接入提示词</ParticleButton>
+    </details>
     <div className="connection-field">
       <span>客户端</span>
       {access?<span>{access.configured?'已配置':'未配置'} · {status}</span>:<Notice>连接未确认</Notice>}
@@ -231,11 +237,11 @@ function AgentDetails({client,workspace,release,bridge,feed}:ConnectionProps&{cl
   const canCheck=workspace&&release&&bridge?.desktopStore&&bridge.workspace===workspace
   const name=templates[client].label
   return <div className="preferences-content">
-    <section className="aux-card">
+    {import.meta.env.MODE==='web'?<RemoteKeys key={client} client={client}/>:<section className="aux-card">
       <h2><Mark size={20}/>{name}<span className="grow"/>
         {last&&<small>{last.phase==='start'?'查询中':last.phase==='failed'?'查询失败':last.phase==='cancelled'?'已取消':'可用'}</small>}
       </h2>
-      <ConnectionRow title="本地 MCP 服务" desc={workspace?'stdio · 当前工作区':'stdio · 通用模板'}>
+      <ConnectionRow title="MCP 接入" desc={workspace?'stdio · 当前工作区':'stdio · 通用模板'}>
         <Dialog>
           <DialogTrigger asChild><B variant="outline"><Terminal/>查看配置</B></DialogTrigger>
           <DialogContent className="sm:max-w-xl max-h-[84vh] overflow-y-auto" aria-describedby={undefined}>
@@ -255,7 +261,7 @@ function AgentDetails({client,workspace,release,bridge,feed}:ConnectionProps&{cl
         new Date(last.at).toLocaleTimeString()+' · '+actions[last.op]+' · '+(last.phase==='start'?'查询中':last.phase==='failed'?'失败':last.phase==='cancelled'?'已取消':last.ms+' ms'):'暂无调用'}>
         {last&&<ActivityDialog feed={feed} release={release} client={client}/>}
       </ConnectionRow>
-    </section>
+    </section>}
     <section className="aux-card">
       <h2><FileCode2/>Skill + API</h2>
       <ConnectionRow title="查询技能" desc={client==='codex'?'~/.agents/skills/triai/SKILL.md':'~/.claude/skills/triai/SKILL.md'}>

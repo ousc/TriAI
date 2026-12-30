@@ -5,7 +5,7 @@ import {Button} from '@/preview/ui/button'
 import Tabs from '@/preview/kokonutui/smooth-tab'
 import {motion} from 'motion/react'
 import github from '../../ui/clients/github.svg?inline'
-import gitcode from '../../ui/clients/gitcode.png?inline'
+import gitcode from '../../components/ui/gitcode.svg?inline'
 import {Input} from '../../components/ui/Fields'
 import AIDiffReview,{type DiffLine} from '../../components/kokonutui/ai-diff-review'
 import {DirectoryTree,DirectoryRow} from '../../components/kokonutui/ai-file-tree'
@@ -176,7 +176,7 @@ function Patch({item,provider,repo,base,head}:{item:Changed;provider:Provider;re
 function unauthorized(error:unknown){return error==='AUTH'||error==='EXPIRED'}
 
 function Access({provider,back,children}:{
-  provider:Provider;back?:()=>void;children:(expire:()=>void)=>ReactNode
+  provider:Provider;back?:()=>void;children:(expire:()=>void,login?:string)=>ReactNode
 }){
   const [status,set]=useState<AccountStatus>()
   const [error,fail]=useState('')
@@ -193,7 +193,7 @@ function Access({provider,back,children}:{
     },0)
     return ()=>{live=false;clearTimeout(timer)}
   },[provider,epoch])
-  if(status?.connected&&!expired)return <>{children(()=>expire(true))}</>
+  if(status?.connected&&!expired)return <>{children(()=>expire(true),status.login)}</>
   return <div className="pr-access">
     {back&&<Button variant="ghost" onClick={back}><ArrowLeft/>提交请求</Button>}
     {error?<div className="pr-bar"><span role="alert">{error}</span>
@@ -273,7 +273,7 @@ function date(value:string){
   if(minutes>=60&&minutes<1440)return Math.floor(minutes/60)+' 小时前'
   return Number.isFinite(t)?new Date(t).toLocaleDateString('zh-CN',{month:'short',day:'numeric'}):''
 }
-function Listing({provider,open,expire}:{expire:()=>void;provider:Provider;open:(pr:Pull)=>void}){
+function Listing({provider,open,expire,login}:{login?:string;expire:()=>void;provider:Provider;open:(pr:Pull)=>void}){
   const [result,update]=useState<Results|string>()
   const [page,select]=useState(1)
   useEffect(()=>{
@@ -286,16 +286,19 @@ function Listing({provider,open,expire}:{expire:()=>void;provider:Provider;open:
       if(!Array.isArray(items))throw 'FORMAT'
       const total=typeof data.total_count==='number'?Math.min(data.total_count,1000):undefined
       const next=total===undefined?items.length>=30:page*30<total
-      update({rows:items.map(pull),next,partial:data.incomplete_results===true||Number(data.total_count)>1000})
+      update({rows:items.filter(item=>{
+        const row=object(item),author=object(row.user).login??object(row.author).login
+        return (!row.state||['open','opened'].includes(String(row.state)))&&(!login||!author||String(author).toLowerCase()===login.toLowerCase())
+      }).map(pull),next,partial:data.incomplete_results===true||Number(data.total_count)>1000})
     }).catch(e=>{
       if(!live)return
       if(unauthorized(e))expire()
       else update(errorLabel(e))
     })},0)
     return ()=>{live=false;clearTimeout(timer)}
-  },[provider,page])
+  },[provider,page,login])
   return <>
-    <div className="pr-bar"><h2>我创建的 · 进行中</h2>{typeof result==='object'&&result.partial&&<small>部分结果</small>}</div>
+    <div className="pr-bar"><h2>{login?'@'+login:'我'} 创建的开放请求{typeof result==='object'&&' · 本页 '+result.rows.length+' 条'}</h2>{typeof result==='object'&&result.partial&&<small>部分结果</small>}</div>
     {!result?<div role="status">读取中…</div>:typeof result==='string'?<div role="alert">{result}</div>:
     result.rows.length?<div className="pr-list">{result.rows.map(pr=><Button className="rq-row" variant="ghost" key={pr.repo+'#'+pr.number} onClick={()=>open(pr)}>
       <GitPullRequest aria-hidden/><span><strong>{pr.title}</strong><small>{pr.repo}　#{pr.number}{pr.draft?'　草稿':''}</small></span>
@@ -359,7 +362,7 @@ export function Requests({session,...actions}:KnowledgeActions & {session?:Sessi
         items={providers.map(host=>({...host,content:
           <div className="pile"><section className="rq-results">
             {listReady&&provider===host.id&&<Access key={provider+listEpoch} provider={provider}>
-              {expire=><Listing provider={provider} open={open} expire={expire}/>}
+              {(expire,login)=><Listing login={login} provider={provider} open={open} expire={expire}/>}
             </Access>}
           </section></div>
         }))}

@@ -34,7 +34,7 @@ export interface PreviewShellProps {
 }
 
 const labels: Record<string,string> = {
-  chat:'对话', overview:'概览', stats:'使用统计', repositories:'仓库', synced:'已同步',
+  chat:'对话', overview:'概览', stats:'使用统计', repositories:'仓库', synced:'已索引',
   updating:'更新中', issues:'需处理', schedule:'同步计划', pulls:'提交请求', search:'查找',
   integrations:'Agent 接入', codex:'Codex', claude:'Claude Code', settings:'设置', notifications:'通知',
 }

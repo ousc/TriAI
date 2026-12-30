@@ -14,7 +14,7 @@ export async function logout(){
  await api('auth',{op:'logout'})
  location.reload()
 }
-const rights={read:'读取知识库',ai:'使用 AI',index:'生成索引',sync:'同步计划',add:'添加仓库',remove:'删除仓库',hosting:'代码托管',storage:'缓存目录',export:'导出知识库'}
+const rights={read:'读取知识库',ai:'使用 AI',mcp:'MCP 接入',index:'生成索引',sync:'同步计划',add:'添加仓库',remove:'删除仓库',hosting:'代码托管',storage:'缓存目录',export:'导出知识库'}
 export function UserSettings(){
  const user=useContext(Account)
  const [rows,set]=useState<User[]>()

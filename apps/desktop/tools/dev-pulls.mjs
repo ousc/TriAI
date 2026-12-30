@@ -232,7 +232,7 @@ export async function pulls(session, {provider, op, params = {}}) {
   const client = clients[provider]
   switch (op) {
     case 'status':
-      return {manual:!!slot.manual, oauth:!!slot.oauth, connected:!!(slot.manual || slot.oauth), client}
+      return {login:slot.manual?slot.manualLogin:slot.oauthLogin,manual:!!slot.manual, oauth:!!slot.oauth, connected:!!(slot.manual || slot.oauth), client}
     case 'login': return login(slot, host === github, params.client ?? client)
     case 'poll': return poll(slot, host)
     case 'logout':

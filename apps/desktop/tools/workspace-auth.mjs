@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {readFileSync,writeFileSync,unlinkSync,existsSync} from 'node:fs'
 import {pulls,disposePulls} from './dev-pulls.mjs'
 
-const permissions=['read','ai','index','sync','add','remove','storage','hosting','export']
+const permissions=['read','ai','mcp','index','sync','add','remove','storage','hosting','export']
 const digest=v=>createHash('sha256').update(v).digest('hex')
 const token=()=>randomBytes(32).toString('hex')
 const fail=msg=>{throw Error(msg)}
@@ -122,7 +122,7 @@ export function accounts(dir){
 export function requireRights(user,op,a){
  const check=r=>{if(!user.rights.includes(r))fail('PERMISSION')}
  check('read')
- const right={models:'ai',acp:'ai',bundle:'export',authorize:'add',revoke:'remove',pulls:'hosting'}[op]
+ const right={keys:'mcp',models:'ai',acp:'ai',bundle:'export',authorize:'add',revoke:'remove',pulls:'hosting'}[op]
  if(right)check(right)
  if(op==='storage'&&a.op!=='status')check('storage')
  if(op==='sync'&&a.op!=='list'){check('sync');if(a.op!=='remove')check('index')}

@@ -71,7 +71,7 @@ export function OpenArchitecture({label='系统架构'}:{label?:string}){
     <DialogTrigger asChild><Button type="button" variant="outline" size="sm"><Network/>{label}</Button></DialogTrigger>
     <DialogContent className="ar-dialog" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void read(e.dataTransfer.files[0])}}>
       <div className="ar-row">
-        <DialogTitle>{knowledge?'只读知识包':'系统架构'}</DialogTitle>
+        <DialogTitle>{knowledge?'知识包':'系统架构'}</DialogTitle>
         {(knowledge||snapshot)&&<Button type="button" variant="ghost" size="sm" onClick={()=>void library()}>切换来源</Button>}
         <Button type="button" variant="outline" onClick={()=>file.current?.click()}><FolderOpen/>{snapshot||knowledge?'切换文件':'打开知识包或快照'}</Button>
         <input hidden ref={file} type="file" accept=".gz,.json,application/json" aria-label="架构快照" onChange={e=>{

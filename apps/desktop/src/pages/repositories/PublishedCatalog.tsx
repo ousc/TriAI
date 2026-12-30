@@ -1,5 +1,4 @@
 import {CatalogRows} from './CatalogRows'
-import {OpenArchitecture} from '../architecture/OpenArchitecture'
 import {RepositoryMap} from './atlas/RepositoryMap'
 import {matchingPin,type Destination} from './atlas/atlasModel'
 import {DirectoryScope} from './DirectoryScope'
@@ -33,7 +32,7 @@ export type CatalogControls={
   onCounts?:(counts:Counts)=>void
 }
 export const CatalogContext=createContext<CatalogControls|undefined>(undefined)
-const labels={all:'全部',ready:'已同步',running:'更新中',attention:'需处理'}
+const labels={all:'全部',ready:'已索引',running:'更新中',attention:'需处理'}
 export function ScheduleUnavailable(){
   const catalog=useContext(CatalogContext)
   return catalog?.schedule?<p role="status">添加仓库后即可安排同步</p>:null
@@ -171,7 +170,6 @@ export function RepositoryCatalog({items,release,rows,catalog:specified,actions,
     <div className="catalog-top">
       <h1>仓库 <small>{counts.all}</small></h1>
       <div className="catalog-actions">
-        <OpenArchitecture label="只读知识包"/>
         {actions}
         {rows&&<ManifestButtons rows={rows} disabled={false}/>}
         <B variant="outline" onClick={()=>catalog?.onSchedule?catalog.onSchedule():show({})}><CalendarClock/>同步计划</B>

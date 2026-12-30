@@ -1,10 +1,9 @@
-import {OpenArchitecture} from '../pages/architecture/OpenArchitecture'
 import {RepositoryMap} from '../pages/repositories/atlas/RepositoryMap'
 import {matchingPin,type Destination} from '../pages/repositories/atlas/atlasModel'
 import {DirectoryScope} from '../pages/repositories/DirectoryScope'
 import {directoryFields} from '../api/directoryScope'
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {Database,FileDown,FolderGit2,GitBranch,LayoutGrid,Table2,Trash2,Waypoints} from 'lucide-react'
+import {ChevronRight,Database,FileDown,FolderGit2,GitBranch,LayoutGrid,Table2,Trash2,Waypoints} from 'lucide-react'
 import EmptyState from '@/components/kokonutui/empty-state'
 import {Button} from '@/preview/ui/button'
 import {Checkbox} from '@/preview/ui/checkbox'
@@ -44,7 +43,7 @@ type Props={
   onView?:(view:string)=>void
   query?:{text:string}
 }
-const filters={repositories:'全部',issues:'需处理',synced:'已同步',updating:'更新中'}
+const filters={repositories:'全部',issues:'需处理',synced:'已索引',updating:'更新中'}
 const filterOf=(view:string)=>Object.hasOwn(filters,view)?view:'repositories'
 
 function download(rows:ManifestItem[]){
@@ -132,7 +131,7 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
     const job=ref&&jobMap.get(jobKey(ref))
     if(job?.status==='running')return <span className="catalog-status" data-status="running">{job.step}</span>
     if(job?.status==='done'){
-      const label=job.files===0?'未收录文本':'已完成'
+      const label=job.files===0?'未收录文本':'已索引'
       return <span className="catalog-status" data-status={job.files===0?'empty':'ready'}>
         {label}{job.files!==undefined&&job.files>0?' · '+job.files.toLocaleString()+' 个文件':''}
       </span>
@@ -242,12 +241,11 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
         </>}
     </div>
   }
-  if(!rows.length)return <><OpenArchitecture label="只读知识包"/><EmptyState title="暂无仓库" description="" onAdd={onAdd}/></>
+  if(!rows.length)return <><EmptyState title="暂无仓库" description="" onAdd={onAdd}/></>
   return <div className="published-catalog browser-catalog">
     <div className="catalog-top">
       <h1>仓库 <small>{rows.length}</small></h1>
       <div className="catalog-actions">
-        <OpenArchitecture label="只读知识包"/>
         <ManifestButtons rows={[]} load={onImport} disabled={false}/>
         {!!rows.length&&<Button variant="outline" onClick={()=>exportRows(rows)}><FileDown/>导出 JSON</Button>}
       </div>
@@ -310,7 +308,7 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
               </span></span>
               <span className="catalog-branch"><GitBranch/><bdi title={row.branches.join('、')}>{row.branches.join('、')}</bdi></span>
               <span className="browser-index">{indexStatus(row,ref)}</span>
-              <Button size="icon-sm" variant="ghost" aria-label={'移除 '+row.name} onClick={()=>confirm([row])}><Trash2/></Button>
+              <Button size="icon-sm" variant="ghost" aria-label={'查看详情 '+row.name} disabled={!ref} onClick={()=>ref&&open(ref)}><ChevronRight/></Button>
             </div>}}
           </CatalogRows>
         </>}

@@ -19,10 +19,10 @@ function SessionEntry(){
     <div>
       <h1><TriMark/>TriAI</h1>
       {!offline&&<RemoteSettings/>}
-      <div className="web-offline" data-standalone={offline}>
-        <OpenArchitecture label={offline?'打开知识包':'只读知识包'}/>
+      {offline&&<div className="web-offline" data-standalone={offline}>
+        <OpenArchitecture label="打开知识包"/>
         {offline&&<p>文件仅在本机读取</p>}
-      </div>
+      </div>}
     </div>
     <footer><ClientDownload/></footer>
   </main>
