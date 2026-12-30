@@ -1,6 +1,6 @@
 import {StackHighlights} from './StackHighlights'
 import {useMemo,useState,useRef,useEffect,useId,type ReactNode,type CSSProperties} from 'react'
-import {BookOpen,Blocks,ChevronLeft,ChevronRight,ArrowUpRight,Terminal,Plug,Box,CodeXml,Component,Layers3,Search,X} from 'lucide-react'
+import {BookOpen,Blocks,Maximize2,Minimize2,ChevronLeft,ChevronRight,ArrowUpRight,Terminal,Plug,Box,CodeXml,Component,Layers3,Search,X} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
 import {Input} from '@/preview/ui/input'
 import {stackLevel,type StackModel,type StackSource} from './stackModel'
@@ -289,6 +289,13 @@ export function ComponentStack(props:StackProps){
 }
 function StackBrowser({model,onOpen,onFile,renderReview}:StackProps){
   const [trail,visit]=useState<string[]>([])
+  const [expanded,expand]=useState(false)
+  useEffect(()=>{
+    if(!expanded)return
+    const close=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented)expand(false)}
+    window.addEventListener('keydown',close)
+    return ()=>window.removeEventListener('keydown',close)
+  },[expanded])
   const host=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     if(host.current)host.current.scrollTop=0
@@ -315,7 +322,12 @@ function StackBrowser({model,onOpen,onFile,renderReview}:StackProps){
     const priority=(x:StackModel['tools'][number])=>x.kind==='源码语言'?0:x.kind==='构建工具'?1:2
     return priority(a)-priority(b)
   }),[model])
-  return <div ref={host} className="cs-host">
+  return <div ref={host} className="cs-host" data-expanded={expanded}>
+    <div className="cs-fullscreen">
+      <Button size="sm" variant="outline" onClick={()=>expand(!expanded)}>
+        {expanded?<Minimize2/>:<Maximize2/>}{expanded?'退出全屏':'全屏'}
+      </Button>
+    </div>
     <div className="cs-sheet">
       <header>
         <h2>{model.repo}</h2>

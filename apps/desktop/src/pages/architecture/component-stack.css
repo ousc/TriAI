@@ -6,7 +6,15 @@
   font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   background:var(--cs-paper);color:var(--cs-ink);
   min-width:0;overflow:auto;flex:1;
+  border:1px solid #dce4ef;border-radius:12px;position:relative;
 }
+.cs-host[data-expanded=true] {position:fixed;inset:0;z-index:44;width:100%;height:100dvh;border:0;border-radius:0}
+.cs-fullscreen {position:sticky;top:16px;height:0;display:flex;justify-content:flex-end;align-items:start;z-index:4;padding-right:16px}
+.cs-host .cs-fullscreen button[data-slot=button] {background:white;border:1px solid #dce4ef;border-radius:8px;height:38px;padding:0 12px;gap:6px;color:#374158}
+.cs-host .cs-fullscreen button[data-slot=button]:hover {background:#f8fafc}
+.cs-sheet header h2 {max-width:calc(100% - 105px)}
+.cs-host .cs-sheet .cs-panel button.cs-caption[data-slot=button],.cs-host .cs-sheet .cs-features[data-tools=false] button[data-slot=button] {border-radius:2px!important}
+.cs-host .cs-sheet .cs-rail button.cs-step[data-slot=button] {border-radius:20px!important}
 .cs-sheet {margin:auto;width:100%;max-width:1330px;padding:28px 3.3% 40px;box-sizing:border-box;}
 .cs-sheet * {box-sizing:border-box}
 .cs-sheet header {display:flex;flex-direction:column;gap:5px;align-items:start;margin:0 0 20px;background:none;border:0;height:auto;padding:0}
@@ -106,6 +114,7 @@
 }
 @media (prefers-reduced-motion:reduce){
  .cs-sheet .cs-panel,.cs-sheet .cs-panel .cs-cube,.cs-sheet .cs-piece {animation:none!important;transition:none!important;transform:none!important}
+ .cs-sheet .cs-piece {transform:scale(.96)!important}
 }
 .cs-sheet .cs-caption small {display:block;color:#4e5c5e;white-space:normal;overflow-wrap:anywhere;margin-top:9px;line-height:1.4}
 .cs-piece {transform:scale(.96);transform-origin:center;transform-box:fill-box}
