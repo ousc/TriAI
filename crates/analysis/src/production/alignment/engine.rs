@@ -3,6 +3,8 @@
 use super::*;
 #[path = "native_index.rs"]
 mod native_index;
+#[path = "slice_cache.rs"]
+mod slice_cache;
 use crate::production::{
     denominator,
     observation::Read,
@@ -163,6 +165,7 @@ fn rules() -> String {
             include_str!("slice.rs"),
             include_str!("summary.rs"),
             include_str!("native_index.rs"),
+            include_str!("slice_cache.rs"),
             include_str!("predicate.rs"),
         ),
         include_str!("pairing.rs"),
@@ -422,6 +425,7 @@ fn align(
     duties: &[(File, Duty)],
     tasks: &[Search],
     release: &str,
+    cache: &mut slice_cache::Local,
 ) -> Result<Value> {
     let mut input = Reader::open(root)?;
     let mut log = Lines::new(root, "reads")?;
@@ -473,18 +477,27 @@ fn align(
                 let begin = calls.partition_point(|e| e.site.start < point.decl.start);
                 let end =
                     calls.partition_point(|e| e.site.start < point.effect.end.max(point.guard.end));
-                let mut s = slice::trace_with_edges(
+                let interval = &calls[begin.min(end)..end];
+                let mut s = cache.get(
                     &c.units[unit].file,
-                    &text_cache[&unit],
+                    &c.units[unit].hash,
                     &point,
-                    &calls[begin.min(end)..end],
-                    &|f| c.read(c.locate(f)?).ok(),
-                    &|f| {
-                        c.locate(f)
-                            .and_then(|i| edges.get(&i))
-                            .map_or(&[][..], Vec::as_slice)
+                    interval,
+                    || {
+                        slice::trace_with_edges(
+                            &c.units[unit].file,
+                            &text_cache[&unit],
+                            &point,
+                            interval,
+                            &|f| c.read(c.locate(f)?).ok(),
+                            &|f| {
+                                c.locate(f)
+                                    .and_then(|i| edges.get(&i))
+                                    .map_or(&[][..], Vec::as_slice)
+                            },
+                        )
                     },
-                );
+                )?;
                 for other in idx.context(id) {
                     if s.sources.len() >= 64 {
                         s.unknown
@@ -637,7 +650,19 @@ pub fn run_with_index(
     idx.navigation(&edges);
     let version = rules();
     let release = digest(&(&c.id, &version, &call_id, hex(&fs::read(baseline)?)));
-    let summary = align(&c, root, baseline, &idx, &edges, &duties, &tasks, &release)?;
+    let mut local = slice_cache::Local {
+        root: cache,
+        version: &version,
+        hits: 0,
+        misses: 0,
+    };
+    let summary = align(
+        &c, root, baseline, &idx, &edges, &duties, &tasks, &release, &mut local,
+    )?;
+    eprintln!(
+        "local slices reused={} computed={}",
+        local.hits, local.misses
+    );
     drop(edges);
     drop(idx);
     let align_ms = timer.elapsed().as_millis() - scan_ms;

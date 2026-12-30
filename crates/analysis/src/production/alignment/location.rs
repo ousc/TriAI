@@ -295,6 +295,16 @@ pub fn anchor(d: &Duty, p: &Point, s: &Slice) -> Option<Value> {
         })?;
         Some((&d.subject, ("receiver_projection", control)))
     })?;
+    // A projection selected by a positive type predicate only belongs to
+    // its matched arm. Keep the opposite arm in the point index for counterexamples.
+    if typed_test
+        && expr.contains('?')
+        && expr.contains(guard)
+        && p.outcome == "type"
+        && !selected_type_arm(guard, term, p.truth)
+    {
+        return None;
+    }
     let indexed = g.contains("index")
         || g.contains("idx")
         || g.contains("bound")
@@ -431,4 +441,42 @@ pub fn anchor(d: &Duty, p: &Point, s: &Slice) -> Option<Value> {
         "unresolved":{"point":p.unknown,"slice":s.unknown},
         "scope":"local syntax only; applicability and rule satisfaction unproven"}),
     )
+}
+
+fn selected_type_arm(guard: &str, term: &str, truth: bool) -> bool {
+    let Some((prefix, after)) = guard.split_once('<') else {
+        return false;
+    };
+    let Some((tested, rest)) = after.split_once('>') else {
+        return false;
+    };
+    let pred = prefix.trim().trim_start_matches('!').trim_start();
+    if !matches!(
+        pred.rsplit("::").next(),
+        Some("Is" | "isa" | "is" | "holds_alternative" | "instanceof")
+    ) || !rest.trim_start().starts_with('(')
+        || guard.contains("&&")
+        || guard.contains("||")
+        || !type_ref(tested, &term.to_ascii_lowercase())
+    {
+        return false;
+    }
+    let bangs = prefix
+        .trim_start()
+        .bytes()
+        .take_while(|&x| x == b'!')
+        .count();
+    truth == (bangs % 2 == 0)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn distinguish_selected_arm_from_alternative() {
+        assert!(selected_type_arm("Is<PacketType>(v)", "Packet", true));
+        assert!(!selected_type_arm("Is<PacketType>(v)", "Packet", false));
+        assert!(selected_type_arm("!isa<Region>(v)", "Region", false));
+        assert!(!selected_type_arm("isa<Region>(v) || flag", "Region", true));
+        assert!(!selected_type_arm("make<Region>(v)", "Region", true));
+    }
 }

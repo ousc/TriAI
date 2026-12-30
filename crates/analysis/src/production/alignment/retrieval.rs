@@ -462,7 +462,16 @@ impl Index {
                 + i64::from(self.weights[id]);
             let evidence = facet.map_or(0, |f| self.facets[id][f] as i64);
             let routed_location = if evidence > 0 && (primary || owner >= 12) {
-                80 + evidence * 12 + lexical + owner * 4 + shape + if primary { 140 } else { 0 }
+                80 + evidence * 12
+                    + lexical
+                    + owner * 4
+                    + shape
+                    + if primary { 140 } else { 0 }
+                    + if phase_match && q.stage == "runtime" {
+                        100
+                    } else {
+                        0
+                    }
             } else {
                 0
             };
@@ -511,8 +520,8 @@ impl Index {
                 } else {
                     0
                 },
-                if q.stage == "runtime" && self.markers[id] & 8 != 0 && evidence > 0 {
-                    specific + shape + action + evidence * 10 + owner
+                if q.stage == "runtime" && self.phases[id] == 4 && evidence > 0 {
+                    specific + shape + action + evidence * 10 + owner + if primary { 90 } else { 0 }
                 } else {
                     0
                 },
