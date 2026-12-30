@@ -15,6 +15,9 @@ on:
     # Unsigned evidence only. Never return the records job's upload directly:
     # the caller must receive nothing if any installer fails verification.
     outputs:
+      desktop_sums:
+        description: Base64 SHA256SUMS for the five verified desktop downloads
+        value: ${{ jobs.inventory.outputs.desktop_sums }}
       inventory_id:
         description: Artifact ID of the verified unsigned inventory ZIP
         value: ${{ jobs.inventory.outputs.inventory_id }}
@@ -72,6 +75,7 @@ jobs:
         env:
           REQUESTED: ${{ inputs.commit }}
           MODE: ${{ inputs.mode }}
+          CREATED: ${{ github.event.created }}
         run: |
           test "$REQUESTED" = "$GITHUB_SHA"
           case "$MODE" in
@@ -79,8 +83,14 @@ jobs:
             linux-host|linux-deb) test "$GITHUB_REF_PROTECTED" = true ;;
             internal)
               test "$GITHUB_REF_PROTECTED" = true
-              test "$GITHUB_REF_TYPE" = branch
-              case "$GITHUB_EVENT_NAME" in workflow_dispatch|schedule) ;; *) exit 1 ;; esac
+              case "$GITHUB_REF_TYPE/$GITHUB_EVENT_NAME" in
+                branch/workflow_dispatch|branch/schedule) ;;
+                tag/push)
+                  test "$CREATED" = true
+                  [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  ;;
+                *) exit 1 ;;
+              esac
               ;;
             *) exit 1 ;;
           esac
@@ -186,6 +196,38 @@ jobs:
           echo "PYTHON=$py" >> "$GITHUB_ENV"
           "$py" -B tools/release/publish/host.py "$TARGET"
           "$py" -B tools/release/internal_build.py preflight "$RUNNER_TEMP" --target "$TARGET" --package-only
+      - name: Locate approved distribution inputs
+        env:
+          URL: ${{ fromJSON(vars.TRIAI_INPUT_ARCHIVES || '{}')[matrix.target].url }}
+          SHA: ${{ fromJSON(vars.TRIAI_INPUT_ARCHIVES || '{}')[matrix.target].sha256 }}
+        run: |
+          set -euo pipefail
+          approved="$GITHUB_WORKSPACE/tools/release/resources/approved/$TARGET"
+          windows="$GITHUB_WORKSPACE/tools/release/windows/approved/$TARGET"
+          if [[ -n "$URL" || -n "$SHA" ]]; then
+            [[ "$SHA" =~ ^[a-f0-9]{64}$ ]]
+            cd "$RUNNER_TEMP"
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o inputs.zip -- "$URL"
+            "$PYTHON" -IB - "$SHA" <<'PY'
+          import hashlib, sys
+          digest = hashlib.sha256()
+          with open("inputs.zip", "rb") as archive:
+              for block in iter(lambda: archive.read(1 << 20), b""):
+                  digest.update(block)
+          if digest.hexdigest() != sys.argv[1]:
+              sys.exit("Unapproved input archive")
+          PY
+            mkdir approved
+            "$PYTHON" -IB -m zipfile -e inputs.zip approved
+            approved="$RUNNER_TEMP/approved/resources"
+            windows="$RUNNER_TEMP/approved/windows"
+          fi
+          test -s "$approved/approval.json" || { echo "::error::Missing reviewed resources for $TARGET (see docs/release/README.md)"; exit 1; }
+          echo "TRIAI_APPROVED_INPUT=$approved" >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            test -s "$windows/resources.json"
+            echo "TRIAI_APPROVED_WINDOWS=$windows" >> "$GITHUB_ENV"
+          fi
       - name: Install Linux production build dependencies
         if: runner.os == 'Linux'
         env:
@@ -286,12 +328,14 @@ jobs:
             repo=$(jq -er .repository "$lock")
             revision=$(jq -er .commit "$lock")
             [[ "$repo" =~ ^https://github\.com/[a-zA-Z0-9_-]+/tree-sitter-${grammar}\.git$ ]]
-            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-            git init --bare "$RUNNER_TEMP/$grammar"
+            [[ "$revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+            format=sha1
+            if [[ "${#revision}" == 64 ]]; then format=sha256; fi
+            git init --bare --object-format="$format" "$RUNNER_TEMP/$grammar"
             git -C "$RUNNER_TEMP/$grammar" fetch --no-tags --depth=1 "$repo" "$revision"
             test "$(git -C "$RUNNER_TEMP/$grammar" rev-parse FETCH_HEAD)" = "$revision"
           done
-          approved="$GITHUB_WORKSPACE/tools/release/resources/approved/$TARGET"
+          approved="$TRIAI_APPROVED_INPUT"
           "$PYTHON" -B tools/release/resources/seal.py "$TARGET" "$RUNNER_TEMP/cangjie" "$RUNNER_TEMP/arkts" \
             "$approved" "$RUNNER_TEMP/sealed" --package-only
           "$PYTHON" -B tools/release/resources/generate.py "$TARGET" "$RUNNER_TEMP/sealed" \
@@ -317,7 +361,7 @@ jobs:
           APPROVED_SHA: ${{ vars.TRIAI_WINDOWS_RUNTIME_SHA256 }}
         run: |
           [[ "$APPROVED_SHA" =~ ^[a-f0-9]{64}$ ]] || { echo 'Missing approved Windows runtime digest'; exit 1; }
-          runtime_root="$(cygpath -aw "tools/release/windows/approved/$TARGET")"
+          runtime_root="$(cygpath -aw "$TRIAI_APPROVED_WINDOWS")"
           printf 'TRIAI_WINDOWS_RUNTIME_ROOT=%s\nTRIAI_WINDOWS_RUNTIME_SHA256=%s\n' "$runtime_root" "$APPROVED_SHA" >> "$GITHUB_ENV"
       - name: Package only the complete staged application
         run: |
@@ -420,6 +464,7 @@ jobs:
       BUILDS_SHA256: ${{ needs.records.outputs.internal_sha256 }}
       INVENTORY_SHA256: ${{ needs.records.outputs.inventory_sha256 }}
     outputs:
+      desktop_sums: ${{ steps.verified.outputs.desktop_sums }}
       inventory_id: ${{ steps.verified.outputs.inventory_id }}
       inventory_zip_sha256: ${{ steps.verified.outputs.inventory_zip_sha256 }}
       internal_sha256: ${{ steps.verified.outputs.internal_sha256 }}
@@ -494,6 +539,7 @@ jobs:
           cd "$RUNNER_TEMP/verified-input/internal"
           printf '%s  builds.json\n%s  inventory.json\n' "$BUILDS_SHA256" "$INVENTORY_SHA256" | sha256sum --check --strict
           {
+            printf 'desktop_sums=%s\n' "$(cd installers && sha256sum triai-internal-* | sed 's/  triai-internal-/  triai-/' | base64 -w0)"
             printf 'inventory_id=%s\ninventory_zip_sha256=%s\n' "$INVENTORY_ID" "${ZIP_SHA256#sha256:}"
             printf 'internal_sha256=%s\ninventory_sha256=%s\n' "$BUILDS_SHA256" "$INVENTORY_SHA256"
             printf 'run_id=%s\nattempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
