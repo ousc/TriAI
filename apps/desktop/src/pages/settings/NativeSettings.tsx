@@ -1,10 +1,10 @@
 import {OAuthSettings} from "../../web/OAuthSettings"
 import {McpDomain} from '../integrations/RemoteKeys'
-import {UserSettings} from '../../web/UserSettings'
+import {Account,CurrentAccount,UserSettings} from '../../web/UserSettings'
 import {DocumentRelations} from './DocumentRelations'
 import {ClausePreference} from '../assistant/ClauseAutomation'
 import {Transfer} from './Transfer'
-import {ArrowLeftRight} from 'lucide-react'
+import {ArrowLeftRight,Users} from 'lucide-react'
 import {useSessionTab} from '../../navigation/useSessionTab'
 import {Storage} from './Storage'
 import {useCatalog} from '../assistant/modelCatalog'
@@ -13,7 +13,7 @@ import {Switch} from '@/preview/ui/switch'
 import {failureAlerts,setFailureAlerts} from '../tasks/Inbox'
 import {Model} from './Model'
 import {Accounts} from '../pulls/Accounts'
-import {type ReactNode, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
+import {type ReactNode, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
 import {Bell, Play, Boxes, CalendarClock, ChevronRight, Database, FolderGit2, HardDrive, KeyRound, Server, ShieldCheck, Trash2} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
 import {Select} from '../../components/ui/Select'
@@ -29,7 +29,7 @@ import {checkStatus, type Policy, type SyncStatus} from '../repositories/sync'
 import {ActivityPreference,LocalSettings,Revoke} from './SettingsPage'
 import './preferences.css'
 
-const groups = [
+const baseGroups = [
   ['服务与权限',Server],
   ['索引与存储',HardDrive],
   ['通知与外观',Bell],
@@ -37,11 +37,14 @@ const groups = [
   ['导入和导出',ArrowLeftRight],
 ] as const
 
-const sections=['service','index','notifications','models','transfer']
+const adminGroups=[...baseGroups,['用户管理',Users]] as const
+const sections=['service','index','notifications','models','transfer','users']
 const settingTabs=sections.map((_,i)=>String(i))
 const selector='triai:settings-select'
 function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
-  const [section,setSection]=useSessionTab<string>('settings','0',settingTabs)
+  const account=useContext(Account)
+  const groups=import.meta.env.MODE==='web'&&account?.admin?adminGroups:baseGroups
+  const [section,setSection]=useSessionTab<string>('settings','0',settingTabs.slice(0,groups.length))
   const [alerts,setAlerts]=useState(failureAlerts)
   useLayoutEffect(()=>{
     function select(event?:Event){
@@ -51,12 +54,12 @@ function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
         sessionStorage.removeItem(selector)
       }catch{ /* An in-window event still works if storage is unavailable. */ }
       const tab=sections.indexOf(target)
-      if(tab>=0)setSection(String(tab))
+      if(tab>=0&&tab<groups.length)setSection(String(tab))
     }
     select()
     window.addEventListener(selector,select)
     return ()=>window.removeEventListener(selector,select)
-  },[])
+  },[groups,setSection])
   const appearance=<>
     <section className="aux-card">
       <h2><Bell aria-hidden/>通知与外观</h2>
@@ -70,13 +73,18 @@ function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
       </div>
     </section>
   </>
+  const panels=[
+    <>{service}{import.meta.env.MODE==='web'&&<><CurrentAccount/><OAuthSettings/><McpDomain/></>}<Accounts/></>,
+    <><Storage/><ClausePreference/>{index}</>,
+    appearance,<Model/>,<Transfer/>,<UserSettings/>,
+  ]
   return <><h1>设置</h1><SmoothTab className="workspace-tabs max-w-none settings preferences" label="设置分类" value={section}
     activeColor="bg-secondary" activeTextColor="text-secondary-foreground"
     onValueChange={setSection}
     items={groups.map(([title,icon],i)=>({
       title,icon,id:String(i),
       content:section===String(i)?<div className="preferences-content">
-        {i===0?<>{service}{import.meta.env.MODE==='web'&&<><UserSettings/><OAuthSettings/><McpDomain/></>}<Accounts/></>:i===1?<><Storage/><ClausePreference/>{index}</>:i===2?appearance:i===3?<Model/>:<Transfer/>}
+        {panels[i]}
       </div>:undefined,
     }))}/></>
 }

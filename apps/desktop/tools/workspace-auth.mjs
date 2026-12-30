@@ -110,7 +110,7 @@ export function accounts(dir){
   return issue(res,lookup(id))
  }
  function manage(actor,a){
-  if(!actor.admin)fail('PERMISSION')
+  if(!actor.admin||!sql('SELECT 1 FROM users WHERE id=? AND admin=1 AND enabled=1').get(actor.id))fail('PERMISSION')
   if(a.op==='oauth'){
    if(a.provider!==undefined){
     if(!Object.hasOwn(clients,a.provider))fail('BAD_FRAME')
@@ -124,12 +124,26 @@ export function accounts(dir){
   }
   if(a.op==='save'){
    const u=lookup(a.id)
-   if(!u||u.admin||typeof a.enabled!=='boolean'||!Array.isArray(a.rights)||a.rights.some(r=>!permissions.includes(r)))fail('BAD_FRAME')
-   sql('UPDATE users SET enabled=?,rights=? WHERE id=?').run(Number(a.enabled),JSON.stringify([...new Set(a.rights)]),u.id)
-   if(!a.enabled)sql('DELETE FROM sessions WHERE user=?').run(u.id)
+   if(!u||typeof a.enabled!=='boolean'||!Array.isArray(a.rights)||a.rights.some(r=>!permissions.includes(r)))fail('BAD_FRAME')
+   if(u.id===actor.id)fail('SELF_EDIT')
+   const admin=a.admin??false
+   if(typeof admin!=='boolean'||(admin&&!u.admin&&!a.enabled))fail('BAD_FRAME')
+   if(a.version!==version(u))fail('STALE')
+   // Keep the user's ordinary permissions separate from effective admin permissions.
+   const rights=admin?u.rights:JSON.stringify([...new Set(a.rights)])
+   db.exec('BEGIN IMMEDIATE')
+   try{
+    const changed=sql('UPDATE users SET admin=?,enabled=?,rights=? WHERE id=? AND admin=? AND enabled=? AND rights=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND admin=1 AND enabled=1)')
+     .run(Number(admin),Number(a.enabled),rights,u.id,u.admin,u.enabled,u.rights,actor.id)
+    if(!changed.changes)fail('STALE')
+    if(!a.enabled||admin!==!!u.admin)sql('DELETE FROM sessions WHERE user=?').run(u.id)
+    db.exec('COMMIT')
+   }catch(e){db.exec('ROLLBACK');throw e}
   }else if(a.op!=='list')fail('BAD_FRAME')
-  return sql('SELECT id,name,platform,admin,enabled,rights FROM users ORDER BY admin DESC,name').all().map(project)
+  return sql('SELECT id,name,platform,admin,enabled,rights FROM users ORDER BY admin DESC,name').all()
+   .map(u=>({...project(u),memberRights:JSON.parse(u.rights),version:version(u)}))
  }
+ function version(u){return digest(JSON.stringify([u.id,u.admin,u.enabled,u.rights]))}
  function allowed(id,right){
   const u=lookup(id)
   return !!u?.enabled&&(!!u.admin||JSON.parse(u.rights).includes(right))
