@@ -1,5 +1,8 @@
 //! The SDK owns JSON-RPC framing, capability negotiation and request IDs.
-//! Only curated query tools enter this transport. No child commands or files.
+//! The optional sealed catalog is configured only at host startup.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod activity;
+mod catalog;
 mod session;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -16,16 +19,17 @@ use triai_cli::client::TOOLS;
 struct Proxy {
     definitions: Vec<Tool>,
     session: session::Session,
+    catalog: Option<catalog::Catalog>,
 }
 
 impl Proxy {
-    fn new(session: session::Session) -> Result<Self, ()> {
+    fn new(session: session::Session, policy:Option<&std::path::Path>) -> Result<Self, ()> {
         macro_rules! catalog {
             ($($name:literal),+) => {
                 [$(include_str!(concat!("../../../../integrations/v1/tools/",$name,".json"))),+]
             }
         }
-        let definitions = catalog!(
+        let mut definitions = catalog!(
             "context",
             "search",
             "references",
@@ -45,7 +49,8 @@ impl Proxy {
             Ok(tool)
         })
         .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { definitions, session })
+        let catalog=policy.map(|path| catalog::Catalog::open(path,&mut definitions)).transpose()?;
+        Ok(Self { definitions, session, catalog })
     }
 }
 
@@ -75,13 +80,19 @@ impl ServerHandler for Proxy {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let args = Value::Object(request.arguments.unwrap_or_default());
+        let failure = |code: &str| CallToolResult::error(vec![Content::text(code.to_owned())]);
+        if let Some(view) = self.catalog.as_ref().filter(|v| v.accepts(&request.name)) {
+            return Ok(tokio::select! {
+                _ = context.ct.cancelled() => failure("CANCELLED"),
+                result = view.call(request.name.into_owned(), args) => result.unwrap_or_else(failure),
+            });
+        }
         let op = request
             .name
             .strip_prefix("triai_")
             .and_then(|s| TOOLS.iter().copied().find(|&op| op == s))
             .ok_or_else(|| ErrorData::invalid_params("UNKNOWN_TOOL", None))?;
-        let args = Value::Object(request.arguments.unwrap_or_default());
-        let failure = |code: &str| CallToolResult::error(vec![Content::text(code.to_owned())]);
         Ok(match self.session.call(op,args,context).await {
             Ok(output)=>CallToolResult::structured(output),
             Err(err)=>failure(&err.code()),
@@ -90,22 +101,26 @@ impl ServerHandler for Proxy {
 }
 
 pub fn run() -> Result<(), ()> {
-    serve(session::Session::default())
+    serve(session::Session::default(), None)
+}
+
+pub(super) fn run_catalog(policy: &std::path::Path) -> Result<(), ()> {
+    serve(session::Session::default(), Some(policy))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) fn run_desktop(workspace: String) -> Result<(), ()> {
-    serve(session::Session::desktop(workspace))
+    serve(session::Session::desktop(workspace), None)
 }
 
-fn serve(session: session::Session) -> Result<(), ()> {
+fn serve(session: session::Session, policy:Option<&std::path::Path>) -> Result<(), ()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .map_err(|_| ())?;
     let outcome = runtime.block_on(async {
-        let service = Proxy::new(session)?.serve(stdio()).await.map_err(|_| ())?;
+        let service = Proxy::new(session,policy)?.serve(stdio()).await.map_err(|_| ())?;
         match service.waiting().await.map_err(|_| ())? {
             rmcp::service::QuitReason::JoinError(_) => Err(()),
             _ => Ok(()),

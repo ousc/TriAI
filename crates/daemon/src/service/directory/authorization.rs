@@ -42,7 +42,7 @@ fn hex(s: &str) -> bool {
 
 impl Config {
     fn select(self, policy: &Policy, repository: &str) -> Result<BTreeMap<String, Entry>, Error> {
-        if self.workspace != policy.workspace || !(1..=32).contains(&self.entries.len()) {
+        if self.workspace != policy.workspace || self.entries.is_empty() {
             return Err(Error::Forbidden);
         }
         let mut seen = BTreeSet::new();

@@ -50,7 +50,7 @@ fn catalog(registry:&Registry, pairs:Vec<Pair>, coverage:&[u8])->Result<Catalog,
         if !selected.remove(&Pair{profile:recipe.profile.clone(),dependencies:recipe.dependencies}) {continue}
         let inputs=recipe.inputs;
         if inputs.producer!="git-syntax/1" || inputs.coverage!=coverage
-            || inputs.dependencies.len()>=128 || inputs.dependencies.contains_key("root")
+            || inputs.dependencies.contains_key("root")
             || catalog.approved.first().is_some_and(|base|
                 base.dependencies.len()!=inputs.dependencies.len() ||
                 inputs.dependencies.iter().any(|(slot,m)|base.dependencies.get(slot)
@@ -65,7 +65,7 @@ fn catalog(registry:&Registry, pairs:Vec<Pair>, coverage:&[u8])->Result<Catalog,
         }
         catalog.approved.push(inputs);
     }
-    if !selected.is_empty() || catalog.branches.values().map(BTreeSet::len).sum::<usize>()>512 ||
+    if !selected.is_empty() || catalog.branches.values().any(|refs|refs.len()>512) ||
         catalog.profiles.values().collect::<BTreeSet<_>>().len()!=catalog.profiles.len() {
         return Err(DENIED);
     }

@@ -6,7 +6,21 @@ mod source_index;
 mod selection;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
-use triai_analysis::{grammar::Tool, workspace::initial};
+use triai_analysis::{grammar::Tool, workspace::{initial, sync::Failure}};
+use triai_daemon::selection_binding::MAX_PROFILE;
+
+fn read_grants(mut input: impl std::io::Read) -> Result<Vec<PathBuf>, &'static str> {
+    let mut header = [0u8; 8];
+    input.read_exact(&mut header).map_err(|_| "NO_GRANT")?;
+    let len = u64::from_be_bytes(header);
+    if len == 0 || len > MAX_PROFILE as u64 { return Err("NO_GRANT"); }
+    let mut bytes = vec![0; len as usize];
+    input.read_exact(&mut bytes).map_err(|_| "NO_GRANT")?;
+    let paths: Vec<String> = serde_json::from_slice(&bytes).map_err(|_| "NO_GRANT")?;
+    if paths.is_empty() || paths.iter().any(|p| !std::path::Path::new(p).is_absolute()
+        || p.chars().any(char::is_control)) { return Err("NO_GRANT"); }
+    Ok(paths.into_iter().map(PathBuf::from).collect())
+}
 
 struct Request {
     profile: PathBuf,
@@ -25,9 +39,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, &'static str
     let mut fields = BTreeMap::new();
     let mut allowed = Vec::new();
     let mut expect_stdin = false;
+    let mut pipe = false;
     let mut api_slot = false;
     let mut staged = false;
     while let Some(key) = args.next() {
+        if key == "--grants-stdin" {
+            if pipe { return Err("ARGUMENTS"); }
+            pipe = true;
+            continue;
+        }
         if key == "--staged" {
             if staged { return Err("ARGUMENTS"); }
             staged = true;
@@ -48,7 +68,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, &'static str
             return Err("ARGUMENTS");
         }
         match key.as_str() {
-            "--allow" if allowed.len() < 2 => allowed.push(PathBuf::from(value)),
+            "--allow" => allowed.push(PathBuf::from(value)),
             "--profile" | "--store" | "--workspace" | "--release" | "--grammar" | "--sha256" => {
                 if fields.insert(key, value).is_some() {
                     return Err("ARGUMENTS");
@@ -56,6 +76,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Request, &'static str
             }
             _ => return Err("ARGUMENTS"),
         }
+    }
+    if pipe {
+        if !expect_stdin || !allowed.is_empty() { return Err("ARGUMENTS"); }
+        allowed = read_grants(std::io::stdin().lock())?;
     }
     if allowed.is_empty() || (api_slot && allowed.len() != 2) { return Err("NO_GRANT"); }
     let mut take = |key: &str| fields.remove(key).ok_or("ARGUMENTS");
@@ -157,11 +181,29 @@ pub fn run() -> Result<(), &'static str> {
         Tool::bundle(&req.grammar, &req.digest).map_err(|_| "GRAMMAR")?
     };
     // Neither a second repository nor its filename selects an import rule.
-    let build = if req.api_slot { initial::build_api_slot } else { source_index::build };
-    let initial = build(&granted.registry, &req.workspace, &req.release, &granted.root,
-        granted.dependency.as_ref(), Arc::new(tool), &|| false).map_err(|_| "BUILD")?;
-    let (policy, spans) = policy::policy(&req.workspace, &initial, req.api_slot)?;
     let profile = granted.profile()?;
+    let dirs=profile["repositories"].as_array().ok_or("BAD_PROFILE")?.iter().map(|row| {
+        row.get("includeDirs").cloned().map(serde_json::from_value::<Vec<String>>)
+            .transpose().map(Option::unwrap_or_default).map_err(|_|"BAD_PROFILE")
+    }).collect::<Result<Vec<_>,_>>()?;
+    if req.api_slot && dirs.iter().any(|d|!d.is_empty()) {return Err("INVALID_SOURCES");}
+    let initial = if req.api_slot {
+        let [dep] = granted.dependencies.as_slice() else { return Err("NO_GRANT") };
+        initial::build_api_slot(&granted.registry, &req.workspace, &req.release, &granted.root,
+            Some(dep), Arc::new(tool), &|| false).map_err(|_| "BUILD")?
+    } else {
+        source_index::build(&granted.registry, &req.workspace, &req.release, &granted.root,
+            &granted.dependencies, Arc::new(tool), &|| false,req.profile.parent(),&dirs).map_err(|err| match err {
+                Failure::Missing => "NO_SOURCES",
+                Failure::Invalid => "INVALID_SOURCES",
+                Failure::Offline => "OFFLINE",
+                Failure::Cancelled => "STALE",
+                Failure::Unauthorized => "FORBIDDEN",
+                Failure::Build => "BUILD",
+            })?
+    };
+    let (policy, spans) = policy::policy(&req.workspace, &initial, req.api_slot)?;
+
     let _guard = granted.publication_guard()?;
     granted.recheck(&req.profile, &req.allowed)?;
     // The selected loader checked this manifest digest. The snapshot uses
@@ -210,7 +252,11 @@ fn explicit_grants_and_unique_arguments() {
     for line in [format!("{args} --allow /r --expect-stdin"), format!("--expect-stdin {args} --allow /r")] {
         assert!(parse_line(&line).unwrap().expect_stdin);
     }
-    for extra in ["--workspace z", "--unsafe true", "--allow /b --allow /c", "--store",
+    let grants = (0..1000).map(|i| format!(" --allow /r{i}")).collect::<String>();
+    assert_eq!(parse_line(&format!("{args}{grants}")).unwrap().allowed.len(), 1000);
+    assert_eq!(parse_line(&format!("{args}{grants} --allow /extra")).unwrap().allowed.len(), 1001);
+    assert!(parse_line(&format!("{args}{grants} --api-slot")).is_err());
+    for extra in ["--workspace z", "--unsafe true", "--store",
         "--expect-stdin --expect-stdin", "--expect-stdin yes", "--allow --expect-stdin"] {
         assert!(parse_line(&format!("{args} --allow /r {extra}")).is_err());
     }

@@ -5,6 +5,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const MAX_POLICY: usize = 16 * 1024 * 1024;
+/// Maximum encoded private selection, shared by both platform decoders.
+pub const MAX_PROFILE: usize = 16 * 1024 * 1024;
 const ERROR: &str = "BAD_PROFILE";
 
 // The Windows launcher deliberately inherits no diagnostic stream. Keep
@@ -13,6 +15,12 @@ const ERROR: &str = "BAD_PROFILE";
 pub const SELECTION_CHANGED: u32 = 0x5452_0001;
 #[cfg(windows)]
 pub const SELECTION_DENIED: u32 = 0x5452_0002;
+#[cfg(windows)]
+pub const NO_SOURCES: u32 = 0x5452_0003;
+#[cfg(windows)]
+pub const INVALID_SOURCES: u32 = 0x5452_0004;
+#[cfg(windows)]
+pub const OFFLINE: u32 = 0x5452_0005;
 
 /// Both ends pass a strictly decoded desktop record. Encode fields in
 /// wire-independent order (serde_json feature unification can change map order).
@@ -39,7 +47,7 @@ pub fn digest_for(
     let repositories = profile["repositories"].as_array().ok_or(ERROR)?;
     if profile.as_object().is_none_or(|obj| obj.len() != 2)
         || profile["schema"] != "triai-selection/1"
-        || !(1..=2).contains(&repositories.len())
+        || repositories.is_empty()
         || (api_slot && repositories.len() != 2)
         || workspace.trim().is_empty() || release.trim().is_empty()
         || grammar_sha256.len() != 64
@@ -49,13 +57,19 @@ pub fn digest_for(
         return Err(ERROR);
     }
     let mut hash = Sha256::new();
-    let prefix: &[u8] = if api_slot {
-        b"triai/selection-binding/api-slot/1\0"
+    // Preserve existing receipts. Never truncate a larger selection to a byte.
+    if let Ok(count) = u8::try_from(repositories.len()) {
+        let prefix: &[u8] = if api_slot {
+            b"triai/selection-binding/api-slot/1\0"
+        } else {
+            b"triai/selection-binding/1\0"
+        };
+        hash.update(prefix);
+        hash.update([count]);
     } else {
-        b"triai/selection-binding/1\0"
-    };
-    hash.update(prefix);
-    hash.update([repositories.len() as u8]);
+        hash.update(b"triai/selection-binding/2\0");
+        hash.update((repositories.len() as u64).to_be_bytes());
+    }
     let mut append = |bytes: &[u8]| {
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
@@ -64,9 +78,19 @@ pub fn digest_for(
         append(field.as_bytes());
     }
     const KEYS: [&str; 6] = ["path", "device", "inode", "name", "branch", "commit"];
+    let scoped=repositories.iter().any(|row|row.get("includeDirs").is_some());
+    if scoped {append(b"directory-scope/1");}
     for row in repositories {
+        if scoped {
+            let dirs:Vec<String>=match row.get("includeDirs"){
+                Some(v)=>serde_json::from_value(v.clone()).map_err(|_|ERROR)?,
+                None=>Vec::new(),
+            };
+            if !triai_core::workspace::directories::valid(&dirs){return Err(ERROR)}
+            append(&serde_json::to_vec(&dirs).map_err(|_|ERROR)?);
+        }
         let fields = row.as_object().ok_or(ERROR)?;
-        if fields.len() != KEYS.len() { return Err(ERROR); }
+        if fields.len() != KEYS.len()+usize::from(fields.contains_key("includeDirs")) { return Err(ERROR); }
         for key in KEYS {
             let value = fields.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or(ERROR)?;
             append(value.as_bytes());
@@ -80,6 +104,38 @@ pub fn digest_for(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn wide_counts_are_unambiguous_and_short_receipts_stay_compatible() {
+        let grammar = "a".repeat(64);
+        let row = |i: usize| json!({"path":format!("/r/{i}"),"device":"1","inode":i.to_string(),
+            "name":i.to_string(),"branch":"main","commit":"b".repeat(40)});
+        for n in [255usize, 256, 1001] {
+            let rows: Vec<_> = (1..=n).map(row).collect();
+            let profile = json!({"schema":"triai-selection/1","repositories":rows});
+            let mut encoded = Vec::new();
+            if n == 255 {
+                encoded.extend_from_slice(b"triai/selection-binding/1\0\xff");
+            } else {
+                encoded.extend_from_slice(b"triai/selection-binding/2\0");
+                encoded.extend_from_slice(&(n as u64).to_be_bytes());
+            }
+            let mut append = |v: &str| {
+                encoded.extend_from_slice(&(v.len() as u64).to_be_bytes());
+                encoded.extend_from_slice(v.as_bytes());
+            };
+            for text in ["w","r",grammar.as_str()] { append(text); }
+            for item in &rows {
+                for field in ["path","device","inode","name","branch","commit"] {
+                    append(item[field].as_str().unwrap());
+                }
+            }
+            append("{}");
+            assert_eq!(digest(&profile, "w", "r", &grammar, b"{}").unwrap(),
+                format!("{:x}", Sha256::digest(encoded)));
+            assert!(digest_for(&profile, "w", "r", &grammar, b"{}", true).is_err());
+        }
+    }
 
     #[test]
     fn only_the_explicit_slot_changes_the_binding_prefix() {

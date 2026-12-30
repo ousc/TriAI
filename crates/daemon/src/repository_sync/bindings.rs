@@ -60,7 +60,7 @@ fn branch(repo: &str, name: &str) -> Result<Mount, Error> {
 }
 
 fn slots(rows: &[Slot], repo: &str) -> bool {
-    (1..=128).contains(&rows.len()) && rows[0].slot == "root" && rows[0].repository == repo
+    !rows.is_empty() && rows[0].slot == "root" && rows[0].repository == repo
         && rows.iter().map(|m| &m.slot).collect::<BTreeSet<_>>().len() == rows.len()
         && rows.iter().all(|m| identity(&m.slot) && oid(&m.commit) && branch(&m.repository,&m.branch).is_ok())
 }
@@ -93,18 +93,22 @@ pub fn validate_result(req: &Request, value: &Value) -> Result<(), Error> {
     let revision = decimal(&view.revision).ok_or(Error::BadFrame)?;
     if revision == 0 || !slots(&view.mounts,repo) || !view.profiles.contains(&view.profile)
         || view.profiles.len()>128 || !view.profiles.iter().all(|p| identity(p))
-        || !view.profiles.windows(2).all(|p| p[0]<p[1]) || view.refs.len()>512 {
+        || !view.profiles.windows(2).all(|p| p[0]<p[1]) {
         return Err(Error::BadFrame);
     }
-    let mut seen = BTreeSet::new();
+    // Bound each repository's branch list independently. Index it once rather
+    // than walking every reference for each mounted dependency.
+    let mut refs: BTreeMap<&str, BTreeMap<&str, &str>> = view.mounts.iter()
+        .map(|m| (m.repository.as_str(), BTreeMap::new())).collect();
     for h in &view.refs {
-        if !oid(&h.commit) || !seen.insert((&h.repository,&h.branch))
-            || branch(&h.repository,&h.branch).is_err() || !view.mounts.iter().any(|m| m.repository==h.repository) {
+        let branches = refs.get_mut(h.repository.as_str()).ok_or(Error::BadFrame)?;
+        if !oid(&h.commit) || branch(&h.repository,&h.branch).is_err()
+            || branches.len() >= 512 || branches.insert(&h.branch, &h.commit).is_some() {
             return Err(Error::BadFrame);
         }
     }
-    if !view.mounts.iter().all(|m| view.refs.iter().any(|h|
-        h.repository==m.repository && h.branch==m.branch && h.commit==m.commit)) {
+    if !view.mounts.iter().all(|m| refs.get(m.repository.as_str())
+        .and_then(|branches| branches.get(m.branch.as_str())).copied() == Some(m.commit.as_str())) {
         return Err(Error::BadFrame);
     }
     if req.op=="binding_save" {
@@ -161,8 +165,9 @@ impl Editor {
         }
         let mut refs=Vec::new();
         for repo in config.repositories.keys() {
-            for name in catalog.branches.get(repo).ok_or(Error::Forbidden)? {
-                if refs.len()>=512 {return Err(Error::BadQuery)}
+            let branches = catalog.branches.get(repo).ok_or(Error::Forbidden)?;
+            if branches.len() > 512 { return Err(Error::BadQuery); }
+            for name in branches {
                 let mount=branch(repo,name)?;
                 let commit=resolve(&mount).map_err(|e| match e {
                     Error::BadSource | Error::NoRelease if saving => Error::StaleParent, other => other,

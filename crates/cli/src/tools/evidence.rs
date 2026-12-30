@@ -46,7 +46,31 @@ fn source_id(value: &Value) -> Option<(usize, &str)> {
     (id.len() <= 128 && decimal(value)).then_some((id.len(), id))
 }
 
-fn source_symbols(query: &Value, result: &Value) -> bool {
+// Keep document text and tool arguments out of the MCP projection. Nullable
+// target fields must still be present, and form a single evidence location.
+fn document_row(row: &Value) -> bool {
+    let digest = |v: &Value| v.as_str().is_some_and(|s| {
+        s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    });
+    let line = |v: &Value| v.as_u64().is_some_and(|n| n > 0);
+    let (Some(to), Some(target_line)) = (row.get("to"), row.get("target_line")) else {
+        return false;
+    };
+    shape(row, 8) && digest(&row["from"]) && line(&row["line"]) && digest(&row["trace"])
+        && (matches!(row["kind"].as_str(), Some("term" | "reference" | "definition_use" | "binding" | "condition" | "exception"))
+            && matches!(row["status"].as_str(), Some("verified" | "candidate" | "ambiguous" | "unknown"))
+            || (matches!(row["kind"].as_str(),Some("interface_contract"|"generated_call"|"intrinsic_mapping"|"runtime_binding"|"diagnostic_guard"|"clause_implementation"|"exception_guard"|"api_declaration"|"compiler_option"))
+                && (matches!(row["status"].as_str(),Some("static_verified"|"excluded"|"candidate"|"unknown"))
+                || (matches!(row["kind"].as_str(),Some("diagnostic_guard"|"clause_implementation"|"exception_guard"|"api_declaration"|"compiler_option"))
+                    && matches!(row["status"].as_str(),Some("agent_supported"|"agent_disputed")))) && !to.is_null())
+            || (row["kind"]=="list_context"
+                && row["status"]=="candidate" && !to.is_null())
+            || (row["kind"] == "grammar_placeholder" && to.is_null() && row["status"] == "unknown"))
+        && ((digest(to) && line(target_line))
+            || (to.is_null() && target_line.is_null() && row["status"] != "verified"))
+}
+
+fn indexed_rows(query: &Value, result: &Value) -> bool {
     let Some(rows) = result["rows"].as_array() else { return false };
     if !shape(result, 3) || !page(query, result)
         || rows.len() > query["limit"].as_u64().unwrap_or(10) as usize
@@ -57,10 +81,16 @@ fn source_symbols(query: &Value, result: &Value) -> bool {
     let mut previous = None;
     for row in rows {
         let Some(site) = source_id(&row["site"]) else { return false };
+        if previous.is_some_and(|last| last >= site) { return false; }
+        previous = Some(site);
+        if query["op"] == "document_relations" {
+            if !document_row(row) { return false; }
+            continue;
+        }
         let Some(candidates) = row["candidates"].as_array() else { return false };
         let Some(truncated) = row["truncated"].as_bool() else { return false };
         if !shape(row, 6) || source_id(&row["reference"]).is_none()
-            || row["site"] == row["reference"] || previous.is_some_and(|last| last >= site)
+            || row["site"] == row["reference"]
             || !["owner", "target"].iter().all(|key|
                 row.get(*key).is_some_and(|v| v.is_null() || source_id(v).is_some()))
             || (!row["target"].is_null() && (row["owner"].is_null() || !candidates.is_empty()))
@@ -73,7 +103,6 @@ fn source_symbols(query: &Value, result: &Value) -> bool {
         {
             return false;
         }
-        previous = Some(site);
     }
     true
 }
@@ -106,7 +135,7 @@ impl Boundary {
             if more {
                 return Ok(Some(Self::Select(rows.last().ok_or(BAD)?.clone())));
             }
-        } else if result["op"] == "source_symbols" {
+        } else if matches!(result["op"].as_str(), Some("source_symbols" | "document_relations")) {
             let rows = result["rows"].as_array().ok_or(BAD)?;
             if let Some(boundary) = previous {
                 let Self::SourceSite(last) = boundary else { return Err(BAD) };
@@ -144,8 +173,8 @@ pub(super) fn valid(op: &str, args: &Value, out: &Value, plan: &Plan) -> bool {
         if r["op"] == "ask" {
             return shape(r, 2) && r["member"].is_boolean();
         }
-        if r["op"] == "source_symbols" {
-            return source_symbols(q, r);
+        if matches!(r["op"].as_str(), Some("source_symbols" | "document_relations")) {
+            return indexed_rows(q, r);
         }
         let Some(rows) = r["rows"].as_array() else {
             return false;
@@ -228,7 +257,7 @@ impl Tools {
             if bytes.len() > MAX_BYTES { return Err(BUSY); }
             return String::from_utf8(bytes).map_err(|_| BAD);
         }
-        if op != "query" || !matches!(args["request"]["op"].as_str(), Some("select" | "source_symbols"))
+        if op != "query" || !matches!(args["request"]["op"].as_str(), Some("select" | "source_symbols" | "document_relations"))
             || args["request"].get("cursor").is_some()
         {
             return Err(ClientError::Tool(Error::BadQuery));
@@ -379,6 +408,16 @@ mod tests {
     use crate::tools::{Permission, tests::session};
     use std::collections::VecDeque;
     use triai_core::{honey, package::Package};
+
+    #[test]
+    fn glossary_hole_cannot_claim_a_declaration() {
+        let mut row = json!({"site":"1","kind":"grammar_placeholder","from":"a".repeat(64),
+            "line":3,"to":null,"target_line":null,"status":"unknown","trace":"b".repeat(64)});
+        assert!(document_row(&row));
+        row["to"] = json!("c".repeat(64));
+        row["target_line"] = json!(7);
+        assert!(!document_row(&row));
+    }
 
     #[test]
     fn natural_order_wildcards_and_fixed_slots() {

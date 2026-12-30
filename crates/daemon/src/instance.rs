@@ -109,7 +109,9 @@ fn directory(root: &Path) -> io::Result<(PathBuf, File)> {
 fn endpoint(root: &Path, create: bool) -> io::Result<PathBuf> {
     let run = root.join(RUN);
     #[cfg(target_os = "macos")]
-    darwin::check_length(&run.join(ENDPOINT))?;
+    let name = darwin::endpoint_name(&run)?;
+    #[cfg(not(target_os = "macos"))]
+    let name = ENDPOINT;
     if create {
         match fs::DirBuilder::new().mode(0o700).create(&run) {
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
@@ -121,7 +123,7 @@ fn endpoint(root: &Path, create: bool) -> io::Result<PathBuf> {
     if !meta.is_dir() || meta.mode() & 0o077 != 0 {
         return Err(permission_denied());
     }
-    Ok(run.join(ENDPOINT))
+    Ok(run.join(name))
 }
 
 fn identity(path: &Path) -> io::Result<(u64, u64)> {

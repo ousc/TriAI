@@ -189,6 +189,7 @@ fn atom(v: &Value, p: &Plan, select: bool) -> bool {
 fn query(v: &Value, p: &Plan) -> bool {
     match v["op"].as_str() {
         Some("ask") => fields(v, &["query"], &["op", "query"]) && expression(&v["query"], 0, 0, p),
+        Some("document_relations") => fields(v, &["op"], &["op", "limit", "cursor"]) && paging(v),
         Some("source_symbols") => {
             fields(v, &["op"], &["op", "entity", "limit", "cursor"])
                 && v.get("entity").is_none_or(|e| decimal(e) && e.as_str().is_some_and(|s| s.len() <= 128))

@@ -44,8 +44,8 @@ pub(super) fn validate(workspace:&str,release:&str,req:&Request,after:Option<&[N
     let scope=Scope{workspace,permissions:&BTreeSet::from([Permission::Read])};
     req.validate(&scope,|_,id|id==release,plan)?;
     let query=&req.args["request"];
-    // Only the service retains the approved syntax package and source index.
-    if req.op == "query" && query["op"] == "source_symbols" {
+    // Only the service retains the approved package and its derived indexes.
+    if req.op == "query" && matches!(query["op"].as_str(), Some("source_symbols" | "document_relations")) {
         return Err(Error::IndexNotReady);
     }
     if matches!(req.op.as_str(),"references"|"calls"|"trace"|"impact"){

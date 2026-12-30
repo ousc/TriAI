@@ -95,8 +95,10 @@ fn selected(workspace: &str, initial: &Initial, api_slot: bool) -> Option<Vec<Sp
     if manifests.next().is_some() { return None }
     let snapshot = Snapshot::restore(objects.get(object)?, &initial.publication).ok()?;
     let inputs = snapshot.inputs();
+    use triai_analysis::workspace::capture::{structural_coverage,structural_path};
+    let structural = !api_slot && inputs.coverage == structural_coverage(&initial.files);
     if inputs.workspace != workspace || inputs.producer != "triai-syntax"
-        || inputs.coverage.as_slice() != b"tracked-languages/1" { return None }
+        || (!structural && inputs.coverage.as_slice() != b"tracked-languages/1") { return None }
     let grammar = grammar_pin(&inputs.configuration, api_slot)?;
     if api_slot {
         let [root, dep] = initial.files.as_slice() else { return None };
@@ -109,9 +111,15 @@ fn selected(workspace: &str, initial: &Initial, api_slot: bool) -> Option<Vec<Sp
     let producer = identity_key(&[&inputs.producer, &grammar]);
     let mut allowed = BTreeMap::new();
     for file in &initial.files {
-        if !file.path.ends_with(b".ets") && !file.path.ends_with(b".cj") { return None }
+        // Markdown belongs to the approved file inventory. It can provide
+        // clause evidence, but it never grants parser or text-search spans.
+        let syntax = if file.path.ends_with(b".ets") { Some(true) }
+            else if file.path.ends_with(b".cj") { Some(false) }
+            else if !api_slot && file.path.ends_with(b".md") { None }
+            else if structural && structural_path(&file.path) { None }
+            else { return None };
         let tag = serde_json::to_string(&(&file.slot, &file.path)).ok()?;
-        if allowed.insert(tag, file.path.ends_with(b".ets")).is_some() { return None }
+        if allowed.insert(tag, syntax).is_some() { return None }
     }
     let mut files = BTreeMap::new();
     let mut checked = BTreeSet::new();
@@ -119,15 +127,19 @@ fn selected(workspace: &str, initial: &Initial, api_slot: bool) -> Option<Vec<Sp
         let [_, file, path, blob] = fields.as_slice() else { return None };
         let &("path", raw) = keys.get(path)? else { return None };
         let [tag]: [String; 1] = serde_json::from_str(raw).ok()?;
-        let arkts = allowed.remove(&tag)?;
+        let syntax = allowed.remove(&tag)?;
         let &("blob", blob_key) = keys.get(blob)? else { return None };
         if checked.insert(blob) {
             let bytes = objects.get(&ObjectId::Number(blob.clone()))?;
             if blob_key != identity_key(&[format!("{:x}", Sha256::digest(bytes))]) { return None }
         }
+        if syntax.is_none() {
+            let bytes = objects.get(&ObjectId::Number(blob.clone()))?;
+            if bytes.contains(&0) || std::str::from_utf8(bytes).is_err() { return None; }
+        }
         let file_key = identity_key(&[tag.as_str(), blob_key]);
         if keys.get(file)? != &("file", file_key.as_str())
-            || files.insert(file, (blob, tag, blob_key, arkts)).is_some() {
+            || files.insert(file, (blob, tag, blob_key, syntax)).is_some() {
             return None;
         }
     }
@@ -141,7 +153,7 @@ fn selected(workspace: &str, initial: &Initial, api_slot: bool) -> Option<Vec<Sp
             || p.rows.binary_search(row).is_err() || p.ids.binary_search(id).is_err() {
             return None;
         }
-        let (blob, tag, blob_key, arkts) = files.get(file)?;
+        let (blob, tag, blob_key, Some(arkts)) = files.get(file)? else { return None };
         if !matches!(object, ObjectId::Number(n) if n == *blob) { return None }
         let &("occurrence", occurrence) = keys.get(id)? else { return None };
         // sync_language qualifies grammar-local file 1 by slot, path and
@@ -200,7 +212,9 @@ mod tests {
     };
 
     // Only the inventory and syntax fields consumed by this projection.
-    fn fixture() -> Initial {
+    fn fixture() -> Initial { fixture_named(b"sample.ets") }
+
+    fn fixture_named(path: &[u8]) -> Initial {
         let inputs = Inputs {
             workspace: "w".into(),
             root: Mount { repository: "root".into(), selection: Ref::Commit("1".repeat(40)) },
@@ -217,7 +231,7 @@ mod tests {
             target: Target {generation: 1, fingerprint: snapshot.fingerprint()},
         };
         let manifest = snapshot.archive(&publication).unwrap();
-        let file = File { slot: None, path: b"sample.ets".to_vec() };
+        let file = File { slot: None, path: path.to_vec() };
         let tag = serde_json::to_string(&(&file.slot, &file.path)).unwrap();
         let bytes = b"resolve lookup(id)".to_vec();
         let blob = identity_key(&[format!("{:x}", Sha256::digest(&bytes))]);
@@ -304,6 +318,25 @@ mod tests {
         let mut changed = fixture();
         changed.package.objects[1].1[0] = b'd';
         assert_eq!(policy("w", &changed, false), Err(INVALID));
+    }
+
+    #[test]
+    fn markdown_inventory_cannot_grant_syntax_spans() {
+        let mut input = fixture_named(b"docs/chapter.md");
+        // Even perfectly bound occurrence IDs cannot turn prose into syntax.
+        assert_eq!(policy("w", &input, false), Err(INVALID));
+        input.package.sources.retain(|s| s.0.0 != "rangeAt");
+        input.package.rows.retain(|r| r.0 != "rangeAt");
+        let (bytes, count) = policy("w", &input, false).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(wire["text_search"], serde_json::json!([]));
+        assert_eq!(wire["replay"], false);
+        let digest = Sha256::digest(serde_json::to_vec(&input.package).unwrap());
+        assert_eq!(wire["approved"]["first"], format!("{digest:x}"));
+        assert_eq!(policy("w", &input, true), Err(INVALID));
+        input.package.objects[1].1[0] ^= 1;
+        assert_eq!(policy("w", &input, false), Err(INVALID));
     }
 
     #[test]

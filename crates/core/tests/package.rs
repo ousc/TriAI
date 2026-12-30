@@ -163,9 +163,12 @@ fn dictionary_canonicality_and_history_replay() {
     assert_eq!(history.allocations()[2].added.len(), 1);
     assert_eq!(history.allocations()[2].added[0].0, Nat::from(259));
     let mut replay = History::default();
+    let mut decoded = History::default();
     for input in [p, q, r] {
-        accept(&mut replay, &input).unwrap();
+        let pkg = accept(&mut replay, &input).unwrap();
+        decoded.accept_decoded(&pkg).unwrap();
     }
+    assert_eq!(history.allocations(), decoded.allocations());
     assert_eq!(history.allocations(), replay.allocations());
 }
 
@@ -436,4 +439,26 @@ fn failed_review_does_not_consume_release_or_identity() {
     assert_eq!(valid.sources.len(), 4);
     assert_eq!(h.head(), Some("r2"));
     assert_eq!(h.allocations()[1].added, valid.dictionary[3..]);
+}
+
+#[test]
+fn decoded_replay_rejects_invalid_wire_values_before_recording() {
+    let mut p = base();
+    rows(&mut p, json!([["byteSize", [256, 3]]]));
+    let package = parse(&p).unwrap();
+    let mut history = History::default();
+    let mut bad = package.clone();
+    bad.objects[1].0 = triai_core::package::ObjectId::Name(String::new());
+    assert_eq!(history.accept_decoded(&bad), Err(Error::BadPackage));
+    let mut bad = package.clone();
+    bad.sources.clear();
+    assert_eq!(history.accept_decoded(&bad), Err(Error::BadSource));
+    assert!(history.head().is_none());
+    history.accept_decoded(&package).unwrap();
+    let mut child = package;
+    child.parent = Some("r1".into());
+    child.release = "r2".into();
+    child.objects[0].1[0] ^= 1;
+    assert_eq!(history.accept_decoded(&child), Err(Error::BadSource));
+    assert_eq!(history.head(), Some("r1"));
 }

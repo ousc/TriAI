@@ -15,12 +15,12 @@ type Reply<T> = Result<T, &'static str>;
 const INVALID: &str = "BAD_PROFILE";
 const DENIED: &str = "FORBIDDEN";
 const MOVED: &str = "STALE";
-const LIMIT: u64 = 32 * 1024;
+const LIMIT: u64 = triai_daemon::selection_binding::MAX_PROFILE as u64;
 
 pub struct Selection {
     pub registry: Registry,
     pub root: Selected,
-    pub dependency: Option<Selected>,
+    pub dependencies: Vec<Selected>,
     original: Receipt,
 }
 
@@ -40,6 +40,8 @@ struct Entry {
     inode: String,
     branch: String,
     commit: String,
+    #[serde(default, rename="includeDirs", skip_serializing_if="Option::is_none")]
+    include_dirs: Option<Vec<String>>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -71,13 +73,16 @@ fn decode(bytes: &[u8]) -> Reply<Profile> {
     // Do not collapse duplicate JSON keys before typed deserialization.
     if bytes.len() > LIMIT as usize { return Err(INVALID); }
     let p: Profile = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    if p.schema != "triai-selection/1" || !(1..=2).contains(&p.repositories.len())
+    if p.schema != "triai-selection/1" || p.repositories.is_empty()
         || serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| INVALID)?
             != serde_json::to_value(&p).map_err(|_| INVALID)?
     {
         return Err(INVALID);
     }
     for row in &p.repositories {
+        if row.include_dirs.as_ref().is_some_and(|d| !triai_core::workspace::directories::valid(d)) {
+            return Err(INVALID);
+        }
         absolute(Path::new(&row.path))?;
         if row.path.rsplit('/').next() != Some(row.name.as_str())
             || !printable(&row.name) || row.name.contains(['\\', ':'])
@@ -166,21 +171,20 @@ fn receipt(path: &Path) -> Reply<Receipt> {
 }
 
 fn check_roots(rows: &[Entry], allowed: &[PathBuf]) -> Reply<()> {
-    if rows.len() != allowed.len() || !(1..=2).contains(&allowed.len()) { return Err(DENIED); }
+    if rows.len() != allowed.len() || allowed.is_empty() { return Err(DENIED); }
     for (row, root) in rows.iter().zip(allowed) {
         if row.path != absolute(root)? { return Err(DENIED); }
     }
-    let mut previous = None;
+    let mut identities = std::collections::BTreeSet::new();
     for (row, root) in rows.iter().zip(allowed) {
         let dir = directory(root, false)?;
         let meta = dir.metadata().map_err(|_| DENIED)?;
         let id = (meta.dev(), meta.ino());
         if id.1 == 0 || row.device != id.0.to_string() || row.inode != id.1.to_string()
-            || Some(id) == previous
+            || !identities.insert(id)
         {
             return Err(DENIED);
         }
-        previous = Some(id);
         let git = statat(&dir, ".git", AtFlags::SYMLINK_NOFOLLOW).map_err(|_| DENIED)?;
         if FileType::from_raw_mode(git.st_mode) != FileType::Directory { return Err(DENIED); }
     }
@@ -223,8 +227,12 @@ pub fn load(profile: &Path, allowed: &[PathBuf], expected: Option<impl Read>) ->
         })
     };
     let root = bind(0, "root")?;
-    let dependency = if rows.len() == 2 { Some(bind(1, "dependency")?) } else { None };
-    let selection = Selection { registry, root, dependency, original };
+    let mut dependencies = Vec::new();
+    for index in 1..rows.len() {
+        let name = if index == 1 { "dependency".to_owned() } else { format!("dependency{index}") };
+        dependencies.push(bind(index, &name)?);
+    }
+    let selection = Selection { registry, root, dependencies, original };
     selection.recheck(profile, allowed)?;
     Ok(selection)
 }
@@ -249,7 +257,7 @@ impl Selection {
         let rows = &self.original.profile.repositories;
         check_roots(rows, allowed)?;
         verify(&self.registry, &self.root)?;
-        if let Some(dep) = &self.dependency { verify(&self.registry, dep)?; }
+        for dep in &self.dependencies { verify(&self.registry, dep)?; }
         check_roots(rows, allowed)?;
         if receipt(profile)? != self.original { return Err(MOVED); }
         Ok(())
@@ -285,6 +293,19 @@ mod tests {
         let profile = parent.join("profile.json");
         put(&profile, &json!({"schema":"triai-selection/1","repositories":[entry(&roots[0]),entry(&roots[1])]}));
         (tmp, profile, roots)
+    }
+
+    #[test]
+    fn large_profile_needs_a_matching_grant_for_every_entry() {
+        let rows: Vec<_> = (1..=1001).map(|i| json!({
+            "path":format!("/r/{i}"),"name":i.to_string(),"device":"1","inode":i.to_string(),
+            "branch":"main","commit":"b".repeat(40)
+        })).collect();
+        let bytes = serde_json::to_vec(&json!({"schema":"triai-selection/1","repositories":rows})).unwrap();
+        let profile = decode(&bytes).unwrap();
+        assert_eq!(profile.repositories.len(), 1001);
+        assert_eq!(check_roots(&profile.repositories, &[]), Err(DENIED));
+        assert!(decode(br#"{"schema":"triai-selection/1","repositories":[]}"#).is_err());
     }
 
     #[test]

@@ -52,7 +52,7 @@ pub(super) fn roaming_data() -> Reply<PathBuf> {
     path
 }
 
-fn local_drive(path: &Path) -> Reply<()> {
+pub(super) fn local_drive(path: &Path) -> Reply<()> {
     if !path.is_absolute() { return Err(ClientError::Offline); }
     // Reject remote, device and mapped network paths before canonicalization.
     let Some(Component::Prefix(prefix)) = path.components().next() else {

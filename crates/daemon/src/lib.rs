@@ -40,3 +40,4 @@ pub mod service;
 pub mod repository_sync;
 #[cfg(test)]
 mod consumer_contracts;
+pub mod clause_mailbox;

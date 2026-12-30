@@ -38,15 +38,32 @@ pub fn connect_desktop(workspace: &str) -> Result<Connection, ClientError> {
 /// request. Resolving Head a second time could race a concurrent publication.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub fn connect_desktop_context(workspace: &str) -> Result<(Connection, Value), ClientError> {
-    use std::env::var_os;
-    #[cfg(unix)]
-    use std::path::PathBuf;
     if !desktop_workspace(workspace) {
         return Err(ClientError::Tool(Error::BadQuery));
     }
-    if var_os("TRIAI_STORE").is_some() {
+    if std::env::var_os("TRIAI_STORE").is_some() {
         return Err(ClientError::Tool(Error::Forbidden));
     }
+    let store = desktop_data()?.join("initial").join("knowledge");
+    let mut connection = connect_path(&store)?;
+    let context = Tools::resolve(&mut connection, serde_json::json!({}))?;
+    if context["workspace"].as_str() != Some(workspace) {
+        return Err(ClientError::Tool(Error::Forbidden));
+    }
+    Ok((connection, context))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod collections;
+
+/// Shared discovery root. Activity is a sibling of the knowledge store, never a
+/// file inside a snapshot. Discovery does not create a missing directory.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub fn desktop_data() -> Result<std::path::PathBuf, ClientError> {
+    #[cfg(unix)]
+    use std::env::var_os;
+    #[cfg(unix)]
+    use std::path::PathBuf;
     #[cfg(target_os = "linux")]
     let data = match var_os("XDG_DATA_HOME") {
         Some(path) => PathBuf::from(path),
@@ -60,13 +77,9 @@ pub fn connect_desktop_context(workspace: &str) -> Result<(Connection, Value), C
     if !data.is_absolute() {
         return Err(ClientError::Offline);
     }
-    let store = data.join("com.ousc.triai").join("initial").join("knowledge");
-    let mut connection = connect_path(&store)?;
-    let context = Tools::resolve(&mut connection, serde_json::json!({}))?;
-    if context["workspace"].as_str() != Some(workspace) {
-        return Err(ClientError::Tool(Error::Forbidden));
-    }
-    Ok((connection, context))
+    #[cfg(windows)]
+    windows::local_drive(&data)?;
+    collections::resolve(data.join("com.ousc.triai"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

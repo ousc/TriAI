@@ -3028,6 +3028,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "rmcp",
+ "rustix 1.1.7",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",
