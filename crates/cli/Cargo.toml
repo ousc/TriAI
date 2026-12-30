@@ -15,6 +15,8 @@ base64 = "0.22"
 triai-core.workspace = true
 triai-daemon = { path = "../daemon" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 
 [dependencies.rmcp]
 version = "=1.1.0"
@@ -25,8 +27,8 @@ features = ["server", "transport-io"]
 version = "1"
 features = ["rt-multi-thread","time","sync","macros"]
 
-[dev-dependencies]
-sha2 = "0.10"
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = [

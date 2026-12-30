@@ -10,6 +10,22 @@ use triai_analysis::workspace::{
 };
 
 const CANDIDATES: usize = 32;
+use triai_analysis::production::source_inventory::{Finding,approved_findings};
+
+// Keep only the immutable projection from the package already authenticated
+// at startup. Never share it with a branch, a later epoch or another pin.
+pub(super) struct Documents {
+    key: Key,
+    rows: Arc<Vec<Finding>>,
+}
+impl Documents {
+    pub(super) fn approved(package:&triai_core::package::Package,generation:u64,
+        snapshot:&str,approved:&str)->Option<Self>{
+        let rows=approved_findings(package).ok()?;
+        Some(Self{key:Key{epoch:0,routed:false,release:package.release.clone(),
+            generation,snapshot:snapshot.into(),approved:approved.into()},rows:Arc::new(rows)})
+    }
+}
 type Calls = BTreeMap<Nat, Call>;
 
 // The service owns one immutable policy and one workspace. Retain only the
@@ -125,12 +141,37 @@ impl<V: EvidenceVerifier + Send + Sync> Running<'_, V> {
             Some([last]) => Bound::Excluded(last),
             _ => return Err(Error::BadCursor),
         };
-        let calls = self.calls_for(lease, Key {
+        let key = Key {
             epoch: self.epoch, routed: self.routed.is_some(),
             release: rev.id.clone(), generation: rev.target.generation,
             snapshot: rev.target.fingerprint.clone(),
             approved: self.approved_digest(&rev.id).ok_or(Error::Forbidden)?.clone(),
-        })?;
+        };
+        if query["op"]=="document_relations" {
+            let findings=if let Some(cache)=self.host.initial_documents.as_ref().filter(|d|d.key==key){
+                Arc::clone(&cache.rows)
+            } else {
+                let p=self.read(lease).map_err(failure)?;
+                if p.release!=rev.id || p.schema!=RULES || !self.allows_package(&p){return Err(Error::Forbidden)}
+                Arc::new(approved_findings(&p).map_err(|_|Error::IndexNotReady)?)
+            };
+            let first=match after{None=>0,Some([last])=>last.to_string().parse::<usize>().map_err(|_|Error::BadCursor)?,_=>return Err(Error::BadCursor)};
+            if first>findings.len(){return Err(Error::BadCursor)}
+            let end=first.saturating_add(limit as usize).min(findings.len());
+            let mut rows=Vec::new();
+            for (offset,finding) in findings[first..end].iter().enumerate(){
+                let mut row=json!(finding);
+                row["site"]=json!((first+offset+1).to_string());
+                rows.push(row);
+            }
+            self.authorize()?;
+            self.check()?;
+            lease.revision(self.grant).map_err(failure)?;
+            return Ok(Reply::Wire{value:json!({"workspace":self.scope.workspace,"release":rev.id,
+                "result":{"op":"document_relations","rows":rows,"next_cursor":null}}),
+                next:(end<findings.len()).then(||vec![Nat::from(end as u64)]),issued:Vec::new()});
+        }
+        let calls = self.calls_for(lease,key)?;
         let mut rows = Vec::new();
         let mut next = None;
         let mut last = None;

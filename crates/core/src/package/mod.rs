@@ -133,6 +133,30 @@ impl History {
         verifier: Option<&dyn EvidenceVerifier>,
     ) -> Result<Package, Error> {
         let package = self.preview(bytes, verifier)?;
+        self.record(&package);
+        Ok(package)
+    }
+
+    /// Revalidate a decoded package against this history without encoding
+    /// its binary objects as JSON a second time. As with accept(), producer
+    /// authenticity must have been established separately by the caller.
+    pub fn accept_decoded(&mut self, package: &Package) -> Result<(), Error> {
+        // Constructor invariants otherwise provided by wire::decode.
+        let invalid = |id: &ObjectId| matches!(id, ObjectId::Name(s) if s.is_empty());
+        if package.schema != "triai/1" || package.release.is_empty()
+            || package.parent.as_deref() == Some("")
+            || package.objects.iter().any(|(id, _)| invalid(id))
+            || package.sources.iter().any(|s| invalid(&s.1))
+            || package.approvals.iter().any(|(_, a, b, c)| invalid(a) || invalid(b) || invalid(c))
+        {
+            return Err(Error::BadPackage);
+        }
+        self.check_decoded(package, None)?;
+        self.record(package);
+        Ok(())
+    }
+
+    fn record(&mut self, package: &Package) {
         let mut added = Vec::new();
         for (id, kind, key) in &package.dictionary {
             if let std::collections::btree_map::Entry::Vacant(entry) =
@@ -153,7 +177,6 @@ impl History {
             release: package.release.clone(),
             added,
         });
-        Ok(package)
     }
 
     /// Check a complete candidate against the current history without allocating
@@ -164,6 +187,15 @@ impl History {
         verifier: Option<&dyn EvidenceVerifier>,
     ) -> Result<Package, Error> {
         let package = wire::decode(bytes)?;
+        self.check_decoded(&package, verifier)?;
+        Ok(package)
+    }
+
+    fn check_decoded(
+        &self,
+        package: &Package,
+        verifier: Option<&dyn EvidenceVerifier>,
+    ) -> Result<(), Error> {
         if package.parent.as_deref() != self.head() {
             return Err(Error::StaleParent);
         }
@@ -182,7 +214,7 @@ impl History {
         if !actual.into_iter().eq(expected.iter()) {
             return Err(Error::BadPackage);
         }
-        checks::structure(&package)?;
+        checks::structure(package)?;
         if package
             .objects
             .iter()
@@ -190,9 +222,9 @@ impl History {
         {
             return Err(Error::BadSource);
         }
-        checks::sources(&package, verifier)?;
+        checks::sources(package, verifier)?;
         validate_base(&package.ids, &package.rows)?;
-        Ok(package)
+        Ok(())
     }
 }
 

@@ -16,6 +16,9 @@ fn main() {
         let status = match code {
             "STALE" => triai_daemon::selection_binding::SELECTION_CHANGED as i32,
             "FORBIDDEN" | "NO_GRANT" => triai_daemon::selection_binding::SELECTION_DENIED as i32,
+            "NO_SOURCES" => triai_daemon::selection_binding::NO_SOURCES as i32,
+            "INVALID_SOURCES" => triai_daemon::selection_binding::INVALID_SOURCES as i32,
+            "OFFLINE" => triai_daemon::selection_binding::OFFLINE as i32,
             _ => 1,
         };
         #[cfg(not(windows))]

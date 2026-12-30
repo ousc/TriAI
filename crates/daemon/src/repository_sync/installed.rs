@@ -31,6 +31,8 @@ const DENIED: Error = Error::Forbidden;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Source {
+    #[serde(default, rename="includeDirs")]
+    include_dirs: Vec<String>,
     repository: String,
     path: PathBuf,
 }
@@ -210,20 +212,32 @@ pub(crate) fn entries(root: &Path, workspace: &str) -> Result<Vec<Startup>, Erro
     registry.authorize_sync(&registry_file)?;
     let bytes = private_file(&manifest)?;
     let install: Installation = serde_json::from_slice(&bytes).map_err(|_| DENIED)?;
-    if install.schema != "triai-repository-install/1" || install.workspace != workspace
+    let structural=install.schema=="triai-repository-install/2";
+    if (!structural && install.schema != "triai-repository-install/1") || install.workspace != workspace
+        || (structural && install.files.len()>4096)
         || registry.workspace() != workspace || install.repository != registry.repository()
-        || !(1..=16).contains(&install.targets.len()) || !(1..=64).contains(&install.sources.len())
+        || !(1..=16).contains(&install.targets.len()) || install.sources.is_empty()
         || install.files.is_empty()
     { return Err(DENIED); }
     let mut units = BTreeSet::new();
     for unit in install.files {
-        if !(unit.path.ends_with(".cj") || unit.path.ends_with(".ets"))
+        if !(unit.path.ends_with(".cj") || unit.path.ends_with(".ets") || unit.path.ends_with(".md")
+            || (structural && triai_analysis::workspace::capture::structural_path(unit.path.as_bytes())))
             || unit.path.chars().any(|c| c.is_control() || matches!(c, '\\' | ':'))
             || unit.path.split('/').any(|s| matches!(s, "" | "." | "..") || s.eq_ignore_ascii_case(".git"))
             || !units.insert(File { slot: unit.slot, path: unit.path.into_bytes() })
         { return Err(DENIED); }
     }
-    let files: Vec<_> = units.into_iter().collect();
+    let mut scopes=std::collections::BTreeMap::new();
+    for source in &install.sources {
+        if !triai_core::workspace::directories::valid(&source.include_dirs)
+            || scopes.insert(source.repository.clone(),source.include_dirs.clone()).is_some() {
+            return Err(DENIED)
+        }
+    }
+    let mut files: Vec<_> = units.into_iter().collect();
+    let scoped=scopes.values().any(|dirs|!dirs.is_empty());
+    let mut selected=None;
     let mut required = BTreeSet::from([install.repository.clone()]);
     let coverage = Sha256::digest(&bytes).to_vec();
     for recipe in registry.recipes() {
@@ -231,8 +245,22 @@ pub(crate) fn entries(root: &Path, workspace: &str) -> Result<Vec<Startup>, Erro
             || files.iter().filter_map(|f| f.slot.as_ref())
                 .any(|slot| !recipe.inputs.dependencies.contains_key(slot))
         { return Err(DENIED); }
+        if scoped {
+            // The same verifier serves every approved recipe. Never merge
+            // incompatible allowlists or let a route widen its siblings.
+            let mut allowed=Vec::new();
+            for file in &files {
+                let mount=if let Some(slot)=&file.slot {recipe.inputs.dependencies.get(slot).ok_or(DENIED)?}
+                    else {&recipe.inputs.root};
+                let dirs=scopes.get(&mount.repository).ok_or(DENIED)?;
+                if triai_core::workspace::directories::includes(dirs,&file.path){allowed.push(file.clone());}
+            }
+            if allowed.is_empty() || selected.as_ref().is_some_and(|old|old!=&allowed){return Err(DENIED)}
+            selected=Some(allowed);
+        }
         required.extend(recipe.inputs.dependencies.into_values().map(|m| m.repository));
     }
+    if scoped {files=selected.ok_or(DENIED)?;}
     let mut routes = BTreeSet::new();
     for route in install.targets {
         let mount = route.selection.mount(registry.repository())?;
@@ -303,7 +331,11 @@ pub(crate) fn entries(root: &Path, workspace: &str) -> Result<Vec<Startup>, Erro
         targets.insert(key, target);
     }
     check()?;
-    let builder = Builder::new(Languages::new(tool, files));
+    let mut builder = Builder::new(Languages::new(tool, files.clone()));
+    if scoped {builder.restrict_capture(&files);}
+    if let Some(agent)=crate::clause_mailbox::producer::Scheduled::from_host(){
+        builder=builder.with_clause_agent(agent);
+    }
     let mut entry = Startup::pipeline(registry, registry_file, mirror, builder, targets, None)
         .require_resources(check);
     if let Some(binding) = initial {

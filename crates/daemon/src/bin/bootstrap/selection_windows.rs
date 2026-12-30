@@ -22,12 +22,12 @@ type Identity = (u64, u128);
 const INVALID: &str = "BAD_PROFILE";
 const DENIED: &str = "FORBIDDEN";
 const MOVED: &str = "STALE";
-const LIMIT: u64 = 32 * 1024;
+const LIMIT: u64 = triai_daemon::selection_binding::MAX_PROFILE as u64;
 
 pub struct Selection {
     pub registry: Registry,
     pub root: Selected,
-    pub dependency: Option<Selected>,
+    pub dependencies: Vec<Selected>,
     file: PathBuf,
     stamp: Stamp,
     original: Profile,
@@ -50,6 +50,8 @@ struct Entry {
     inode: String,
     branch: String,
     commit: String,
+    #[serde(default, rename="includeDirs", skip_serializing_if="Option::is_none")]
+    include_dirs: Option<Vec<String>>,
 }
 
 fn printable(s: &str) -> bool {
@@ -87,18 +89,21 @@ fn decode(bytes: &[u8]) -> Reply<Profile> {
     // Reject duplicate keys before constructing a Value, and positional structs
     // by comparing against the named serialization.
     let p: Profile = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    if p.schema != "triai-selection/1" || !(1..=2).contains(&p.repositories.len())
+    if p.schema != "triai-selection/1" || p.repositories.is_empty()
         || serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| INVALID)?
             != serde_json::to_value(&p).map_err(|_| INVALID)?
     {
         return Err(INVALID);
     }
-    let mut previous = None;
+    let mut paths = std::collections::BTreeSet::new();
     for row in &p.repositories {
+        if row.include_dirs.as_ref().is_some_and(|d| !triai_core::workspace::directories::valid(d)) {
+            return Err(INVALID);
+        }
         let path = local(&row.path)?;
         let key = path.to_uppercase();
         if path.rsplit('\\').next() != Some(row.name.as_str())
-            || previous.replace(key.clone()) == Some(key)
+            || !paths.insert(key)
             || !printable(&row.name) || !printable(&row.branch) || row.branch.len() > 255
             || row.branch.split('/').count() > 32 || row.commit.bytes().all(|b| b == b'0')
         {
@@ -163,11 +168,11 @@ fn hold(physical: &str, expected: &str) -> Reply<Directory> {
 }
 
 fn pin_roots(rows: &[Entry], allowed: &[PathBuf]) -> Reply<Vec<Vec<Directory>>> {
-    if rows.len() != allowed.len() { return Err(DENIED); }
+    if rows.len() != allowed.len() || allowed.is_empty() { return Err(DENIED); }
     for (row, root) in rows.iter().zip(allowed) {
         if root.to_str() != Some(row.path.as_str()) { return Err(DENIED); }
     }
-    let mut previous = None;
+    let mut identities = std::collections::BTreeSet::new();
     let mut pins = Vec::new();
     for (row, root) in rows.iter().zip(allowed) {
         let dos = local(root.to_str().ok_or(INVALID)?)?;
@@ -191,7 +196,7 @@ fn pin_roots(rows: &[Entry], allowed: &[PathBuf]) -> Reply<Vec<Vec<Directory>>> 
         }
         let id = chain.last().ok_or(DENIED)?.id;
         if row.device != id.0.to_string() || row.inode != id.1.to_string()
-            || previous.replace(id) == Some(id) || device(drive)? != target
+            || !identities.insert(id) || device(drive)? != target
         {
             return Err(DENIED);
         }
@@ -238,8 +243,12 @@ pub fn load(profile: &Path, allowed: &[PathBuf], expected: Option<impl Read>) ->
         })
     };
     let root = bind(0, "root")?;
-    let dependency = if rows.len() == 2 { Some(bind(1, "dependency")?) } else { None };
-    let selection = Selection { registry, root, dependency, file: profile.into(), stamp, original, pins };
+    let mut dependencies = Vec::new();
+    for index in 1..rows.len() {
+        let name = if index == 1 { "dependency".to_owned() } else { format!("dependency{index}") };
+        dependencies.push(bind(index, &name)?);
+    }
+    let selection = Selection { registry, root, dependencies, file: profile.into(), stamp, original, pins };
     selection.recheck(profile, allowed)?;
     Ok(selection)
 }
@@ -274,7 +283,7 @@ impl Selection {
         self.compare(&bytes, stamp)?;
         self.check_roots(allowed)?;
         verify(&self.registry, &self.root)?;
-        if let Some(dep) = &self.dependency { verify(&self.registry, dep)?; }
+        for dep in &self.dependencies { verify(&self.registry, dep)?; }
         self.check_roots(allowed)?;
         let (bytes, stamp) = private_stamped(profile).map_err(|_| DENIED)?;
         self.compare(&bytes, stamp)

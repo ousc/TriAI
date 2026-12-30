@@ -232,6 +232,8 @@ pub struct Service<V>{
     #[cfg(feature="repository-sync")]
     source_calls:source_index::Cache,
     #[cfg(feature="repository-sync")]
+    initial_documents:Option<source_index::Documents>,
+    #[cfg(feature="repository-sync")]
     routes:std::sync::OnceLock<crate::repository_sync::fleet::Routes>,
     #[cfg(feature="repository-sync")]
     installed_sync:std::sync::OnceLock<()>,
@@ -658,7 +660,7 @@ impl<V:EvidenceVerifier+Send+Sync> Running<'_,V>{
             let pos=state.positions.remove(&token).ok_or(Error::BadCursor)?;
             (pos.lease,Some(pos.after))
         }else{(pin,None)};
-        let reply=if req.op=="query" && req.args["request"]["op"]=="source_symbols" {
+        let reply=if req.op=="query" && matches!(req.args["request"]["op"].as_str(),Some("source_symbols"|"document_relations")) {
             #[cfg(feature="repository-sync")]
             { self.source_page(&lease,&req,after.as_deref())? }
             #[cfg(not(feature="repository-sync"))]
@@ -773,39 +775,59 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
         #[cfg(windows)]
         let (objects,root_guard)=host::prepare_root(&root,&policy.workspace)?;
         let config=lbug::SystemConfig::default()
-            .max_num_threads(2).buffer_pool_size(128<<20).max_db_size(1<<34)
+            .max_num_threads(2).max_db_size(1<<34)
             .throw_on_wal_replay_failure(true);
         #[cfg(windows)]
         let config=config.read_only(true);
         let db=lbug::Database::new(root.join("catalog.lbug"),config).map_err(|_|Error::Internal)?;
         let archive=Archive::open(objects).map_err(|_|Error::Internal)?;
         #[cfg(unix)]
-        let store=Native::open(db,archive,verifier).map_err(failure)?;
+        let (store,head)=Native::open_with_head(db,archive,verifier).map_err(failure)?;
         #[cfg(windows)]
-        let store=Native::open_existing(db,archive,verifier).map_err(failure)?;
+        let (store,head)=Native::open_existing_with_head(db,archive,verifier).map_err(failure)?;
         let grant=store.connect("bootstrap".into()).map_err(failure)?;
         let current=store.current(&grant).map_err(failure)?;
+        #[cfg(feature="repository-sync")]
+        let mut initial_documents=None;
+        if head.as_ref().map(|p|&p.release)!=current.as_ref(){return Err(Error::Forbidden)}
         if policy.approved.is_empty() {
             if current.is_some(){return Err(Error::Forbidden)}
-        } else if current.is_none(){
-            #[cfg(windows)]
-            return Err(Error::Forbidden);
-            #[cfg(unix)]
-            {
-                let (input,_)=private_stamped(&root.join("initial.json"))?;
-                let p=Package::parse(&input).map_err(|_|Error::BadPackage)?;
+        } else {
+            // The opening replay has verified every archive and physical
+            // partition. Fresh publication also restores the staged archive
+            // and compares it with both the candidate and the stored rows.
+            // Reuse only that immutable bootstrap result, never a live cache.
+            let package=if let Some(p)=head{
                 if !policy.allows(&p){return Err(Error::Forbidden)}
-                let target=Target{generation:1,fingerprint:digest(&p)?};
-                store.observe(target.clone()).map_err(failure)?;
-                let staged=store.stage(&grant,&input,target,RULES).map_err(failure)?;
-                store.publish_checked(&grant,staged,||watch.initial(&root,&policy)
-                    .map_err(|_|catalog::Error::Denied)).map_err(failure)?;
-            }
-        }
-        if !policy.approved.is_empty() {
+                p
+            }else{
+                #[cfg(windows)]
+                return Err(Error::Forbidden);
+                #[cfg(unix)]
+                {
+                    let (input,_)=private_stamped(&root.join("initial.json"))?;
+                    let p=Package::parse(&input).map_err(|_|Error::BadPackage)?;
+                    let fingerprint=digest(&p)?;
+                    if policy.approved.get(&p.release)!=Some(&fingerprint){return Err(Error::Forbidden)}
+                    let target=Target{generation:1,fingerprint};
+                    store.observe(target.clone()).map_err(failure)?;
+                    let staged=store.stage(&grant,&input,target,RULES).map_err(failure)?;
+                    if staged.package!=p{return Err(Error::BadPackage)}
+                    store.publish_checked(&grant,staged,||watch.initial(&root,&policy)
+                        .map_err(|_|catalog::Error::Denied)).map_err(failure)?;
+                    p
+                }
+            };
             let current=store.current(&grant).map_err(failure)?.ok_or(Error::NoRelease)?;
             let lease=store.pin(&grant,&current,RULES,Instant::now()+TTL).map_err(failure)?;
-            if !policy.allows(&store.read(&grant,&lease).map_err(failure)?){return Err(Error::Forbidden)}
+            let rev=lease.revision(&grant).map_err(failure)?;
+            if package.release!=rev.id{return Err(Error::Forbidden)}
+            #[cfg(feature="repository-sync")]
+            if package.schema==RULES {
+                initial_documents=source_index::Documents::approved(
+                    &package,rev.target.generation,&rev.target.fingerprint,
+                    policy.approved.get(&rev.id).ok_or(Error::Forbidden)?);
+            }
         }
         store.revoke(&grant).map_err(failure)?;
         let quota=Quota{queued:1,running:READ_LIMIT,parallelism:READ_LIMIT,
@@ -814,6 +836,8 @@ impl<V:EvidenceVerifier+Send+Sync> Service<V>{
         let service=Self{
             #[cfg(feature="repository-sync")]
             source_calls:Default::default(),
+            #[cfg(feature="repository-sync")]
+            initial_documents,
             #[cfg(feature="repository-sync")]
             routes:std::sync::OnceLock::new(),
             #[cfg(feature="repository-sync")]

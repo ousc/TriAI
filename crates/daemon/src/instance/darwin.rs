@@ -9,19 +9,24 @@ use std::{
     path::Path,
 };
 
-pub(super) fn check_length(path: &Path) -> io::Result<()> {
-    // Use the very same byte limit as UnixListener::bind (Darwin's sun_path
-    // includes room for the NUL). Never shorten names or change the host cwd.
-    SocketAddr::from_pathname(path).map(|_| ())
+// Keep the same pinned private directory and never change cwd. Only the
+// socket basename differs when Darwin cannot represent the regular pathname.
+pub(super) fn endpoint_name(dir: &Path) -> io::Result<&'static str> {
+    if SocketAddr::from_pathname(dir.join(ENDPOINT)).is_ok() { return Ok(ENDPOINT); }
+    SocketAddr::from_pathname(dir.join("s"))?;
+    Ok("s")
 }
 
 #[derive(Debug)]
-pub(super) struct Run(File);
+pub(super) struct Run(File, &'static str);
 
 impl Run {
     pub(super) fn open(root: &File, endpoint: &Path) -> io::Result<Self> {
         let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
-        let run = Self(File::from(openat(root, RUN, flags, Mode::empty())?));
+        let dir = endpoint.parent().ok_or_else(permission_denied)?;
+        let name = endpoint_name(dir)?;
+        if dir.join(name) != endpoint { return Err(permission_denied()); }
+        let run = Self(File::from(openat(root, RUN, flags, Mode::empty())?), name);
         run.check_path(endpoint)?;
         Ok(run)
     }
@@ -40,7 +45,7 @@ impl Run {
     }
 
     fn mode(&self, socket: (u64, u64)) -> io::Result<u32> {
-        let meta = statat(&self.0, ENDPOINT, AtFlags::SYMLINK_NOFOLLOW)?;
+        let meta = statat(&self.0, self.1, AtFlags::SYMLINK_NOFOLLOW)?;
         check_owner(meta.st_uid)?;
         if meta.st_mode & libc::S_IFMT != libc::S_IFSOCK
             || meta.st_nlink != 1
@@ -55,7 +60,7 @@ impl Run {
         self.mode(socket)?;
         chmodat(
             &self.0,
-            ENDPOINT,
+            self.1,
             Mode::RUSR | Mode::WUSR,
             AtFlags::SYMLINK_NOFOLLOW,
         )?;
@@ -72,6 +77,6 @@ impl Run {
 
     pub(super) fn remove(&self, socket: (u64, u64)) -> io::Result<()> {
         self.mode(socket)?;
-        Ok(unlinkat(&self.0, ENDPOINT, AtFlags::empty())?)
+        Ok(unlinkat(&self.0, self.1, AtFlags::empty())?)
     }
 }

@@ -16,8 +16,8 @@ pub(super) fn checked(
     if rows != trusted.rows || records != trusted.sources || index != staged.sources {
         return Err(Error::ReplayMismatch);
     }
-    let bytes = serde_json::to_vec(trusted).map_err(|e| Error::Storage(Box::new(e)))?;
-    let mut rebuilt = history.accept(&bytes)?;
+    history.accept_decoded(trusted)?;
+    let mut rebuilt = trusted.clone();
     let identities = identity::native::read(c, &rebuilt, history)?;
     if identities != staged.identity
         || identities.dictionary().iter().any(|(n, kind, key)| {

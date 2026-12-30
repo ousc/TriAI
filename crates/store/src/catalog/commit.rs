@@ -176,6 +176,12 @@ fn worker<T: Send>(f: impl FnOnce(&Runtime) -> Result<T> + Send) -> Result<T> {
 
 impl<V: EvidenceVerifier + Send + Sync> Native<V> {
     pub fn open(db: Database, archive: Archive, verifier: V) -> Result<Self> {
+        Self::open_with_head(db, archive, verifier).map(|(store, _)| store)
+    }
+
+    /// The host opening the database can consume the head already verified
+    /// by full ledger replay. Never reuse this image for subsequent reads.
+    pub fn open_with_head(db: Database, archive: Archive, verifier: V) -> Result<(Self, Option<Package>)> {
         let order = {
             let c = Connection::new(&db)?;
             schema::native::install(&c)?;
@@ -192,6 +198,11 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
     /// seeding a release. The caller must open the database with
     /// SystemConfig::read_only(true) before handing it to this method.
     pub fn open_existing(db: Database, archive: Archive, verifier: V) -> Result<Self> {
+        Self::open_existing_with_head(db, archive, verifier).map(|(store, _)| store)
+    }
+
+    /// Read-only bootstrap, including the final ledger stability check.
+    pub fn open_existing_with_head(db: Database, archive: Archive, verifier: V) -> Result<(Self, Option<Package>)> {
         let order = ledger(&Connection::new(&db)?)?;
         if order.is_empty() {
             return Err(Error::NoRelease);
@@ -205,7 +216,7 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
         verifier: V,
         order: Vec<Entry>,
         read_only: bool,
-    ) -> Result<Self> {
+    ) -> Result<(Self, Option<Package>)> {
         let gc = Collector::new(archive.clone());
         let read_only_guard = if read_only { Some(gc.building()?) } else { None };
         let mut store = Self {
@@ -217,8 +228,8 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
             state: Mutex::default(),
         };
         let mut state = State::default();
-        worker(|rt| {
-            store.replay(rt, &order, |entry, data| {
+        let head = worker(|rt| {
+            let (_, head) = store.replay(rt, &order, |entry, data| {
                 state.sessions.observe(entry.target.clone())?;
                 state.desired = Some(entry.target.clone());
                 state.record(
@@ -226,13 +237,13 @@ impl<V: EvidenceVerifier + Send + Sync> Native<V> {
                     store.gc.pin(Owner::Release, data.references())?,
                 )
             })?;
-            Ok(())
+            Ok(head)
         })?;
         if read_only && ledger(&Connection::new(&store.db)?)? != order {
             return Err(Error::ReplayMismatch);
         }
         store.state = Mutex::new(state);
-        Ok(store)
+        Ok((store, head))
     }
 
     fn require_writer(&self) -> Result<()> {

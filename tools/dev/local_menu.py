@@ -43,7 +43,7 @@ def check_destination(prefix):
     for root in app_roots():
         for path in (root, root.resolve()):
             require(not prefix.is_relative_to(path) and not path.is_relative_to(prefix),
-                    "安装目录与 triAI 配置或数据目录重叠，请另选目录")
+                    "安装目录与 TriAI 配置或数据目录重叠，请另选目录")
 
 
 def menu_spec(prefix):
@@ -62,7 +62,7 @@ def menu_spec(prefix):
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=triAI\n"
+        "Name=TriAI\n"
         "Comment=本地代码知识库\n"
         f'Exec="{prefix / "bin/triai-desktop"}"\n'
         f"Icon={prefix / ICON}\n"

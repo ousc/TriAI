@@ -24,7 +24,7 @@ pub(crate) fn main() {
                 && !(cfg!(feature="search-text") && key.as_bytes() == b"TRIAI_POSITION_GRANT")
                 && !matches!(
                     key.to_str(),
-                    Some("TRIAI_STORE" | "TRIAI_WORKSPACE" | "TRIAI_OWNER_PID")
+                    Some("TRIAI_STORE" | "TRIAI_WORKSPACE" | "TRIAI_CLAUSE_HOST" | "TRIAI_OWNER_PID")
                 )
         })
     {
@@ -66,6 +66,7 @@ pub(crate) fn main(){
                 !name.get(..6).is_some_and(|s| s.eq_ignore_ascii_case(b"TRIAI_"))
                     || name.eq_ignore_ascii_case(b"TRIAI_STORE")
                     || name.eq_ignore_ascii_case(b"TRIAI_WORKSPACE")
+                    || name.eq_ignore_ascii_case(b"TRIAI_CLAUSE_HOST")
                     || (source && (name.eq_ignore_ascii_case(b"TRIAI_OWNER_PID")
                         || name.eq_ignore_ascii_case(b"TRIAI_POSITION_GRANT")))
             });

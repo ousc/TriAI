@@ -291,7 +291,7 @@ def install(args):
     print(prefix / "bin/triai-desktop")
     if entry:
         print(f"菜单文件 {menu}", file=sys.stderr)
-        print("在应用菜单中搜索 triAI。", file=sys.stderr)
+        print("在应用菜单中搜索 TriAI。", file=sys.stderr)
     config, data = app_roots()
     if os.path.lexists(data / "initial/knowledge"):
         print("已有知识库，请先用新版本打开，保留原配置和旧版本。", file=sys.stderr)

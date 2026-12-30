@@ -245,7 +245,7 @@ pub(super) fn install(
         let archive = Archive::open(objects).map_err(|_| "STORE_OBJECTS")?;
         let catalog = root.join("catalog.lbug");
         let db = lbug::Database::new(&catalog, lbug::SystemConfig::default()
-            .max_num_threads(2).buffer_pool_size(128 << 20).max_db_size(1 << 34)
+            .max_num_threads(2).max_db_size(1 << 34)
             .throw_on_wal_replay_failure(true)).map_err(|_| "STORE_OPEN")?;
         let mut store = Native::open(db, archive, verifier).map_err(|_| "STORE_OPEN")?;
         let writer = store.connect("bootstrap".into()).map_err(|_| "STORE_OPEN")?;

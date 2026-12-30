@@ -202,7 +202,7 @@ fn check_expected(profile: &Path, store: &Path, grants: &[&Path], recorded: &Val
     let duplicate = format!(r#"{{"schema":"triai-selection/1","schema":"triai-selection/1","repositories":{}}}"#,
         recorded["repositories"]);
     let mut oversized = expected.clone();
-    oversized.resize(32 * 1024 + 1, b' ');
+    oversized.resize(selection_binding::MAX_PROFILE + 1, b' ');
     for invalid in [
         Vec::new(), vec![0xff], expected[..expected.len()-1].to_vec(),
         [expected.as_slice(), b"{}"].concat(), serde_json::to_vec(&unknown).unwrap(),
@@ -211,9 +211,9 @@ fn check_expected(profile: &Path, store: &Path, grants: &[&Path], recorded: &Val
         stdin_error(profile, store, grants, &invalid, "BAD_PROFILE");
         assert!(!store.try_exists().unwrap());
     }
-    // Different formatting and exactly 32 KiB are accepted. One byte over
+    // Different formatting and exactly 16 MiB are accepted. One byte over
     // that limit was rejected above despite being valid JSON.
-    expected.resize(32 * 1024, b' ');
+    expected.resize(selection_binding::MAX_PROFILE, b' ');
     let reply = bootstrap(profile, store, grants, Some(&expected));
     assert!(reply.status.success(), "stdin build refused: {}", String::from_utf8_lossy(&reply.stderr));
     assert_eq!(std::str::from_utf8(&reply.stdout).unwrap().lines().count(), 1);

@@ -62,7 +62,7 @@ pub(super) fn open(pin: &Pin, verifier: SyntaxVerifier) -> Result<Destination<Sy
     pin.inventory()?;
     let archive = Archive::open(pin.root.join("objects")).map_err(|_| Error::Internal)?;
     let db = lbug::Database::new(pin.root.join("catalog.lbug"), lbug::SystemConfig::default()
-        .max_num_threads(2).buffer_pool_size(128 << 20).max_db_size(1 << 34)
+        .max_num_threads(2).max_db_size(1 << 34)
         .throw_on_wal_replay_failure(true)).map_err(|_| Error::Internal)?;
     let store = Arc::new(Native::open(db, archive, verifier).map_err(|_| Error::Internal)?);
     pin.check()?;

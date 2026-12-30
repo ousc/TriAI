@@ -11,11 +11,11 @@ use triai_core::{SIGNATURES, check_catalog};
 
 fn usage() -> String {
     let help = format!(
-        "Usage: triai <version|self-check|mcp|offline>\ntriai <{}> --json JSON\nSet TRIAI_STORE to the absolute store directory of the local service.\ntriai offline ask FILE RELEASE JSON\ntriai offline <select|explain> FILE RELEASE RULE ARGS\ntriai offline replay HONEY",
+        "Usage: triai <version|self-check|mcp|offline>\ntriai mcp --catalog ABSOLUTE_MANIFEST\ntriai <{}> --json JSON\nSet TRIAI_STORE to the absolute store directory of the local service.\ntriai offline ask FILE RELEASE JSON\ntriai offline <select|explain> FILE RELEASE RULE ARGS\ntriai offline replay HONEY",
         TOOLS.join("|")
     );
     let help = format!(
-        "{help}\ntriai <search|references|calls|trace|impact> --all-pages --json JSON  (merged items)\ntriai query --all-pages --json JSON    (select or source_symbols, merged rows)\ntriai explain --all-pages --json JSON  (replay, verified Honey JSON)\nStart without a cursor. --all-pages follows continuations on one connection."
+        "{help}\ntriai <search|references|calls|trace|impact> --all-pages --json JSON  (merged items)\ntriai query --all-pages --json JSON    (select, source_symbols or document_relations, merged rows)\ntriai explain --all-pages --json JSON  (replay, verified Honey JSON)\nStart without a cursor. --all-pages follows continuations on one connection."
     );
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     return format!("{help}\ntriai mcp --desktop WORKSPACE\ntriai <tool> --desktop WORKSPACE --json JSON");
@@ -96,6 +96,8 @@ fn main() -> ExitCode {
     if command.as_deref() == Some(std::ffi::OsStr::new("mcp")) {
         let result = match (args.next(), args.next(), args.next()) {
             (None, None, None) => mcp::run(),
+            (Some(flag), Some(path), None) if flag == "--catalog" && std::path::Path::new(&path).is_absolute() =>
+                mcp::run_catalog(std::path::Path::new(&path)),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             (Some(flag), Some(id), None) if flag == "--desktop"
                 && id.to_str().is_some_and(local::desktop_workspace)

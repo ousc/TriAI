@@ -17,6 +17,8 @@ const MAX_SUBJECTS:usize=1024;
 
 #[derive(Default)]
 struct Control {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    running: Option<super::activity::Running>,
     stopped:bool,
     interrupt:Option<Box<dyn FnOnce()+Send>>,
 }
@@ -30,6 +32,8 @@ impl Drop for Guard{
     fn drop(&mut self){
         let mut c=self.0.lock().unwrap_or_else(|e|e.into_inner());
         c.stopped=true;
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some(activity) = c.running.take() { activity.finish(Err(CANCELLED)); }
         if let Some(shutdown)=c.interrupt.take(){shutdown()}
     }
 }
@@ -39,9 +43,15 @@ struct Worker {
     control:Shared,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     workspace: Option<Arc<str>>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    activity: Option<(super::activity::Sender, &'static str)>,
 }
 impl Exchange for Worker {
     fn send(&mut self,op:&str,args:Value)->Result<Value,ClientError>{
+        // A reused peer has already validated this exact continuation or
+        // honey subject. A fresh peer supplies the authenticated Head itself.
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let mut authorized = self.io.0.is_some();
         if self.io.0.is_none() {
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             let connection = match self.workspace.as_deref() {
@@ -50,7 +60,11 @@ impl Exchange for Worker {
                     self.io.0 = Some(connection);
                     return Ok(context);
                 }
-                Some(id) => local::connect_desktop(id)?,
+                Some(id) => {
+                    let (connection, context) = local::connect_desktop_context(id)?;
+                    authorized = context["release"] == args["release"];
+                    connection
+                }
                 None => local::connect()?,
             };
             #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -61,7 +75,18 @@ impl Exchange for Worker {
             let mut c=self.control.lock().map_err(|_|ClientError::Disconnected)?;
             if c.stopped{return Err(CANCELLED)}
             #[cfg(any(target_os="linux",target_os="macos",windows))]
-            {c.interrupt=Some(Box::new(self.io.0.as_ref().ok_or(ClientError::Disconnected)?.interrupt_handle()?));}
+            {
+                c.interrupt=Some(Box::new(self.io.0.as_ref().ok_or(ClientError::Disconnected)?.interrupt_handle()?));
+                if c.running.is_none() {
+                    if let (Some((tx, client)), Some(workspace), Some(release)) =
+                        (&self.activity, &self.workspace, args["release"].as_str())
+                    {
+                        if authorized || tx.known(release) {
+                            c.running = tx.start(workspace, release, op, client, None);
+                        }
+                    }
+                }
+            }
         }
         self.io.send(op,args)
     }
@@ -133,6 +158,8 @@ impl ContextPins {
 pub(super) struct Session {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     workspace: Option<Arc<str>>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    activity: Option<super::activity::Sender>,
     pins: tokio::sync::Mutex<ContextPins>,
     parked:Arc<Mutex<Vec<Parked>>>,
     active:Mutex<std::collections::HashSet<rmcp::model::RequestId>>,
@@ -159,7 +186,11 @@ fn continuation(op:&str,mut args:Value,out:&Value)->Option<String>{
 impl Session{
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(super) fn desktop(workspace: String) -> Self {
-        Self { workspace: Some(workspace.into()), ..Self::default() }
+        Self {
+            workspace: Some(workspace.into()),
+            activity: super::activity::Sender::spawn(),
+            ..Self::default()
+        }
     }
 
     // Check scope before consuming a parked cursor or a honey-bound peer.
@@ -258,7 +289,38 @@ impl Session{
         Ok(())
     }
     pub(super) async fn call(&self,op:&'static str,args:Value,context:RequestContext<RoleServer>)->Result<Value,ClientError>{
-        let _live=self.start(context.id)?;
+        let guard = Guard::default();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let started = Instant::now();
+        let result = self.perform(op, args, &context, &guard).await;
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let (Some(tx), Some(workspace)) = (&self.activity, &self.workspace) {
+            let running = guard.0.lock().unwrap_or_else(|e|e.into_inner()).running.take();
+            let observed = running.is_some();
+            if let Some(activity) = running {
+                activity.finish(result.as_ref().map(|_| ()).map_err(|e| *e));
+            }
+            if let Ok(value) = &result {
+                if let Some(release) = value["release"].as_str() {
+                    tx.remember(release);
+                    // An unseen historical release cannot be emitted from
+                    // request input. Report only a validated terminal event.
+                    if !observed && op != "context" {
+                        let name = context.peer.peer_info().map(|peer| peer.client_info.name.as_str());
+                        let client = super::activity::label(name.unwrap_or_default());
+                        if let Some(call) = tx.start(workspace, release, op, client, Some(started)) {
+                            call.finish(Ok(()));
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    async fn perform(&self, op: &'static str, args: Value, context: &RequestContext<RoleServer>,
+                     guard: &Guard) -> Result<Value, ClientError> {
+        let _live=self.start(context.id.clone())?;
         if context.ct.is_cancelled(){return Err(CANCELLED)}
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let args = self.bind(op, args)?;
@@ -293,12 +355,16 @@ impl Session{
         }else{
             self.checkout(token,honey,Instant::now())?
         };
-        let guard=Guard::default();
         let mut worker = Worker {
             io,
             control: guard.0.clone(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             workspace: self.workspace.clone(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            activity: self.activity.as_ref().filter(|_| op != "context").map(|tx| {
+                let name = context.peer.peer_info().map(|peer| peer.client_info.name.as_str());
+                (tx.clone(), super::activity::label(name.unwrap_or_default()))
+            }),
         };
         let task=tokio::task::spawn_blocking(move||{
             let value=local::dispatch(&mut worker,op,args.clone())?;

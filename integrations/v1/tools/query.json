@@ -1,6 +1,6 @@
 {
   "name": "triai_query",
-  "description": "Evaluate a closed query, select numeric tuples from R01–R85, or read static source call targets and unresolved candidates. Natural constants are decimal strings. Each null is an independent select slot.",
+  "description": "Evaluate a closed query, select numeric tuples from R01–R85, read static source call targets, or inspect document relations by blob SHA-256 and line. Candidate, ambiguous and unknown results are not verified links. Natural constants are decimal strings. Each null is an independent select slot.",
   "annotations": {"readOnlyHint":true,"openWorldHint":false},
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -30,6 +30,16 @@
               "cursor": {"type":"string","minLength":1}
             },
             "required": ["op","relation","args"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {"const":"document_relations"},
+              "limit": {"type":"integer","minimum":1,"maximum":100},
+              "cursor": {"type":"string","minLength":1,"pattern":"\\S"}
+            },
+            "required": ["op"],
             "additionalProperties": false
           },
           {
@@ -106,6 +116,80 @@
                 "items": {"type":"array","items":{"type":"string","pattern":"^(0|[1-9][0-9]*)$"},"minItems":1}
               },
               "next_cursor": {"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}
+            },
+            "required": ["op","rows","next_cursor"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "op": {"const":"document_relations"},
+              "rows": {
+                "type":"array","maxItems":100,
+                "items":{"oneOf":[
+                  {
+                    "type":"object",
+                    "properties":{
+                      "site":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+                      "from":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "line":{"type":"integer","minimum":1},
+                      "to":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "target_line":{"type":"integer","minimum":1},
+                      "kind":{"enum":["term","reference","definition_use","binding","condition","exception"]},
+                      "status":{"enum":["verified","candidate","ambiguous","unknown"]},
+                      "trace":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+                    },
+                    "required":["site","from","line","to","target_line","kind","status","trace"],
+                    "additionalProperties":false
+                  },
+                  {
+                    "type":"object",
+                    "properties":{
+                      "site":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+                      "from":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "line":{"type":"integer","minimum":1},
+                      "to":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "target_line":{"type":"integer","minimum":1},
+                      "kind":{"enum":["interface_contract","generated_call","intrinsic_mapping","runtime_binding","diagnostic_guard","clause_implementation","exception_guard","api_declaration","compiler_option"]},
+                      "status":{"enum":["static_verified","excluded","candidate","unknown","agent_supported","agent_disputed"]},
+                      "trace":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+                    },
+                    "required":["site","from","line","to","target_line","kind","status","trace"],
+                    "additionalProperties":false
+                  },
+                  {
+                    "type":"object",
+                    "properties":{
+                      "site":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+                      "from":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "line":{"type":"integer","minimum":1},
+                      "to":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "target_line":{"type":"integer","minimum":1},
+                      "kind":{"enum":["list_context"]},
+                      "status":{"enum":["candidate"]},
+                      "trace":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+                    },
+                    "required":["site","from","line","to","target_line","kind","status","trace"],
+                    "additionalProperties":false
+                  },
+                  {
+                    "type":"object",
+                    "properties":{
+                      "site":{"type":"string","pattern":"^(0|[1-9][0-9]{0,127})$"},
+                      "from":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+                      "line":{"type":"integer","minimum":1},
+                      "to":{"type":"null"},
+                      "target_line":{"type":"null"},
+                      "kind":{"enum":["term","reference","grammar_placeholder","definition_use","binding","condition","exception"]},
+                      "status":{"enum":["candidate","ambiguous","unknown"]},
+                      "trace":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+                    },
+                    "required":["site","from","line","to","target_line","kind","status","trace"],
+                    "additionalProperties":false
+                  }
+                ]}
+              },
+              "next_cursor": {"anyOf":[{"type":"string","minLength":1,"pattern":"\\S"},{"type":"null"}]}
             },
             "required": ["op","rows","next_cursor"],
             "additionalProperties": false

@@ -115,7 +115,7 @@ impl FleetPolicy {
         let mut names = BTreeSet::new();
         if marker != stamp(&path)? || present(&root.join("tui.json"))?
             || catalog.schema != "triai-tui-repositories/1" || catalog.workspace != workspace
-            || !(1..=16).contains(&catalog.repositories.len())
+            || catalog.repositories.is_empty()
             || catalog.repositories.iter().any(|id|
                 !crate::repository_sync::identity(id) || !names.insert(id.clone()))
         { return Err(DENIED); }
@@ -191,7 +191,7 @@ fn destination(path: &Path, verifier: SyntaxVerifier) -> Result<Destination<Synt
         }
     }
     let db = lbug::Database::new(path.join("catalog.lbug"), lbug::SystemConfig::default()
-        .max_num_threads(2).buffer_pool_size(128 << 20).max_db_size(1 << 34)
+        .max_num_threads(2).max_db_size(1 << 34)
         .throw_on_wal_replay_failure(true)).map_err(|_| Error::Internal)?;
     let archive = Archive::open(objects).map_err(|_| Error::Internal)?;
     let store = Arc::new(Native::open(db, archive, verifier).map_err(|_| Error::Internal)?);
