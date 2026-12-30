@@ -13,11 +13,21 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [...(mode==="browser"?[localBridge()]:[]), tailwindcss(), {
     name: 'exclude-sample-from-desktop',
-    transformIndexHtml() {
+    transformIndexHtml(html) {
       const digest = process.env.VITE_TRIAI_PUBLIC_ATLAS
       if (mode !== 'web' || !digest) return
       if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('Expected a SHA-256 digest for the public atlas')
-      return [{tag:'meta', attrs:{name:'triai-atlas',content:digest}, injectTo:'head'}]
+      // Only public atlas sites start directly in the workspace. The placeholder
+      // is visible before the JS bundle arrives and replaced by React on mount.
+      const loading = `<div id="root"><div role="status" style="position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:white;color:#42516a;font:14px system-ui,sans-serif">
+        <img src="./favicon.ico" width="42" height="42" alt="TriAI">
+        正在加载工作区…
+        <progress aria-label="正在加载工作区" style="height:5px;accent-color:#346ad0"></progress>
+      </div></div>`
+      return {
+        html: html.replace('<div id="intro" hidden></div>', '').replace('<div id="root"></div>', loading),
+        tags: [{tag:'meta', attrs:{name:'triai-atlas', content:digest}, injectTo:'head'}],
+      }
     },
     generateBundle(_, bundle) {
       if (mode === 'sample') return
