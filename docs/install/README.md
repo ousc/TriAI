@@ -14,6 +14,8 @@
 
 桌面运行库、分析器、语法资源和模型应随受信安装物或经核验的离线资源包取得。模型与向量索引缺失时仍可使用精确检索。仅下文的配置预览脚本需要 Python 3.11+，Python 3.10 需要 tomli。发行程序不依赖 Python、Rust、Node 或本机编译器。
 
+[部署网页版](web.md)可通过 HTTPS 访问已有知识库。
+
 ## Linux 原生程序
 
 通过 SSH 管理 Linux 工作区，见[终端安装与授权](terminal.md)。在图形会话中[查看发布历史](desktop-publications.md)。
