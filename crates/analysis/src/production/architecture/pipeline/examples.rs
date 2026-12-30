@@ -9,7 +9,7 @@ struct Site {
     text: String,
 }
 #[derive(Default)]
-struct Catalog {
+pub(super) struct Catalog {
     symbols: BTreeMap<String, Vec<Site>>,
     packages: BTreeMap<String, BTreeMap<String, Site>>,
     requests: Vec<(Site, String, bool)>,
@@ -29,7 +29,7 @@ fn site(file: &File, i: usize, line: &str) -> Site {
     }
 }
 impl Catalog {
-    fn code(&mut self, f: &File, lines: &[&str], base: usize, doc: bool) {
+    pub(super) fn code(&mut self, f: &File, lines: &[&str], base: usize, doc: bool) {
         let mut package = String::new();
         let mut depth = 0i32;
         let mut comment = 0usize;
@@ -208,7 +208,7 @@ impl Catalog {
     fn resolve(self) -> (Vec<Value>, Vec<Value>) {
         self.resolve_scope(false)
     }
-    fn resolve_scope(self, local: bool) -> (Vec<Value>, Vec<Value>) {
+    pub(super) fn resolve_scope(self, local: bool) -> (Vec<Value>, Vec<Value>) {
         let mut links = vec![];
         let mut open = vec![];
         let mut emit = |a: &Site, b: &Site, kind: &str, id: &str, verified: bool| {

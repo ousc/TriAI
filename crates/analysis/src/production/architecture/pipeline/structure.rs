@@ -9,9 +9,7 @@ pub fn components_index(input: &Path, out: &Path) -> Result<()> {
     let mut catalog = Sha256::new();
     let mut blob = fs::File::open(input.join("inputs.bin"))?;
     let mut available = BTreeSet::new();
-    let mut facts = vec![];
-    let mut members: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut scopes = BTreeMap::<String, Fact>::new();
+    let mut collector = collector::Collector::default();
     for raw in BufReader::new(fs::File::open(input.join("catalog.jsonl"))?).split(b'\n') {
         let raw = raw?;
         catalog.update(&raw);
@@ -19,27 +17,7 @@ pub fn components_index(input: &Path, out: &Path) -> Result<()> {
         let row: Row = serde_json::from_slice(&raw)?;
         let file = &row.file;
         available.insert((file.repo.clone(), file.path.clone()));
-        let leaf = file.path.rsplit('/').next().unwrap_or_default();
-        let manifest = matches!(leaf, "bundle.json" | "BUILD.gn");
-        let build = leaf == "CMakeLists.txt" || leaf.ends_with(".cmake");
-        if !manifest
-            && !build
-            && !matches!(
-                leaf.rsplit('.').next().unwrap_or_default(),
-                "cj" | "go"
-                    | "java"
-                    | "kt"
-                    | "scala"
-                    | "proto"
-                    | "cpp"
-                    | "cc"
-                    | "cxx"
-                    | "h"
-                    | "hpp"
-                    | "cs"
-                    | "rs"
-            )
-        {
+        if !collector::Collector::wants(&file.path) {
             continue;
         }
         let (Some(off), Some(size), Some(hash)) = (row.offset, row.size, row.hash) else {
@@ -54,66 +32,17 @@ pub fn components_index(input: &Path, out: &Path) -> Result<()> {
         let Ok(source) = String::from_utf8(bytes) else {
             continue;
         };
-        let mut local = vec![];
-        if manifest {
-            manifests::scan(file, &source, &mut local)
-        } else {
-            components::scan(file, &source, &mut local)
-        }
-        for mut fact in local {
-            if fact.kind == "gn-target" {
-                fact.attrs.insert("kind".into(), fact.object.clone());
-                fact.object = fact.subject.clone();
-                fact.subject = format!("gn:{}", fact.id());
-                fact.kind = "component".into();
-                fact.stage = "AR02".into();
-            }
-            if fact.stage != "AR02" {
-                continue;
-            }
-            if fact.kind == "member" && !build {
-                members
-                    .entry(fact.subject.clone())
-                    .or_default()
-                    .insert(fact.object.clone());
-                scopes
-                    .entry(fact.subject.clone())
-                    .and_modify(|prev| {
-                        if fact < *prev {
-                            prev.clone_from(&fact)
-                        }
-                    })
-                    .or_insert(fact);
-            } else if fact.status == "declared"
-                && matches!(
-                    fact.kind.as_str(),
-                    "component" | "member" | "order" | "link" | "object-input"
-                )
-            {
-                facts.push(fact);
-            }
-        }
+        collector.scan(file, &source);
     }
     let catalog = format!("{:x}", catalog.finalize());
     if snapshot["catalog"] != catalog {
         return Err(invalid("component catalog mismatch"));
     }
-    components::resolve(&scopes.into_values().collect::<Vec<_>>(), &mut facts);
-    facts.retain(|f| f.kind != "member" || available.contains(&(f.repo.clone(), f.object.clone())));
-    for f in &mut facts {
-        if f.kind == "component"
-            && let Some(paths) = members.get(&f.subject)
-        {
-            f.attrs
-                .insert("members".into(), serde_json::to_string(paths)?);
-        }
-    }
-    facts.sort();
-    facts.dedup();
+    let facts = collector.finish(&available)?;
     save(
         out,
         "components.json",
-        &json!({"schema":1,"scope":"AR02","catalog":catalog,"snapshot":sha(&metadata),"rules":digest(&(components::VERSION,manifests::VERSION,include_str!("structure.rs"),include_str!("../components.rs"),include_str!("../manifests.rs"))),"facts":facts}),
+        &json!({"schema":1,"scope":"AR02","catalog":catalog,"snapshot":sha(&metadata),"rules":digest(&(components::VERSION,manifests::VERSION,include_str!("collector.rs"),include_str!("structure.rs"),include_str!("../components.rs"),include_str!("../manifests.rs"))),"facts":facts}),
     )
 }
 

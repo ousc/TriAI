@@ -17,3 +17,4 @@ mod pipeline;
 pub mod products;
 pub mod roles;
 pub use pipeline::{atlas_index, hierarchy_index, component_tree, component_imports, components_index, contracts_index, project, run};
+pub use pipeline::live::Live;

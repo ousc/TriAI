@@ -14,6 +14,9 @@ mod records;
 use records::*;
 #[path = "../../../../../../crates/analysis/src/production/architecture/manifests.rs"]
 mod manifests;
+#[path = "atlas_structure.rs"]
+mod structure;
+pub(super) use structure::architecture;
 #[path = "../../../../../../crates/analysis/src/production/s02/pipeline/source_semantics.rs"]
 mod source_semantics;
 mod source_types {
@@ -68,6 +71,32 @@ fn build_files(t: &Tree, out: &mut Vec<Fact>) -> Reply<()> {
         .iter()
         .filter(|(p, _)| p.ends_with(".gn") || p.rsplit('/').next() == Some("bundle.json"))
         .collect::<Vec<_>>();
+    batch(
+        t,
+        files,
+        |path, text| {
+            manifests::scan(
+                &File {
+                    repo: t.name.clone(),
+                    commit: t.commit.clone(),
+                    path: path.to_owned(),
+                    config: "source-only".into(),
+                },
+                text,
+                out,
+            );
+            Ok(())
+        },
+        true,
+    )
+}
+
+fn batch(
+    t: &Tree,
+    files: Vec<(&String, &String)>,
+    mut visit: impl FnMut(&str, &str) -> std::io::Result<()>,
+    strict: bool,
+) -> Reply<()> {
     if files.is_empty() {
         return Ok(());
     }
@@ -99,17 +128,11 @@ fn build_files(t: &Tree, out: &mut Vec<Fact>) -> Reply<()> {
             if raw.pop() != Some(10) {
                 return Err(std::io::ErrorKind::InvalidData.into());
             }
-            let text = std::str::from_utf8(&raw).map_err(|_| std::io::ErrorKind::InvalidData)?;
-            manifests::scan(
-                &File {
-                    repo: t.name.clone(),
-                    commit: t.commit.clone(),
-                    path: path.clone(),
-                    config: "source-only".into(),
-                },
-                text,
-                out,
-            );
+            match std::str::from_utf8(&raw) {
+                Ok(text) if strict || !text.contains('\0') => visit(path, text)?,
+                _ if strict => return Err(std::io::ErrorKind::InvalidData.into()),
+                _ => continue,
+            }
         }
         Ok(())
     })();
@@ -166,7 +189,10 @@ pub(super) fn build_links(view: &mut Catalog) -> Reply<()> {
             target_text: b.text.clone(),
             kind: "gn-external".into(),
             resource: [
-                if e.attrs.get("binding").is_some_and(|v|v=="component-manifest") {
+                if e.attrs
+                    .get("binding")
+                    .is_some_and(|v| v == "component-manifest")
+                {
                     "组件清单依赖"
                 } else {
                     "构建依赖声明"

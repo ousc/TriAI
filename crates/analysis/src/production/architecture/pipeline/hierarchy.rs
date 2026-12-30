@@ -15,7 +15,7 @@ struct Node {
     sample: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
-struct Hierarchy {
+pub(super) struct Hierarchy {
     schema: usize,
     repo: String,
     commit: String,
@@ -42,7 +42,7 @@ fn ancestors(dir: &str, visit: &mut impl FnMut(&str)) {
     }
     visit(dir)
 }
-fn derive(
+pub(super) fn derive(
     repo: &str,
     pin: &Value,
     rules: &str,

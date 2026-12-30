@@ -201,6 +201,8 @@ pub async fn triai_atlas(
     repo: Option<String>,
     commit: Option<String>,
     path: Option<String>,
+    architecture_repo: Option<String>,
+    architecture_commit: Option<String>,
 ) -> Reply<Value> {
     trusted_document(&webview)?;
     let dir = directory(&webview)?;
@@ -275,7 +277,29 @@ pub async fn triai_atlas(
                 view
             }
         };
-        let result = view.answer(release, &names, file)?;
+        let mut result = view.answer(release, &names, file)?;
+        match (architecture_repo, architecture_commit) {
+            (None, None) => {}
+            (Some(repo), Some(commit)) if file.is_none() && oid(&commit) => {
+                if !names.contains(&repo) {
+                    return Err("FORBIDDEN");
+                }
+                let tree = view
+                    .trees
+                    .iter()
+                    .find(|t| t.name == repo && t.commit == commit)
+                    .ok_or("STALE")?;
+                let mut projection = inventory::architecture(tree)?;
+                for key in ["architecture", "texts", "hierarchy"] {
+                    result[key] = projection[key].take();
+                }
+                result["links"]
+                    .as_array_mut()
+                    .ok_or("BAD_FRAME")?
+                    .append(projection["links"].as_array_mut().ok_or("BAD_FRAME")?);
+            }
+            _ => return Err("BAD_FRAME"),
+        }
         #[cfg(installed_bootstrap)]
         if approved
             .as_ref()
