@@ -1,13 +1,21 @@
 // node tools/architecture/zoom.mjs INPUT.json OUTPUT.html
-// A portable viewer. The producer supplies the pinned inventory and verified links.
-import {readFileSync,writeFileSync} from 'node:fs'
+// Pass optional JSON relation arrays after OUTPUT. TRIAI_EMBED=1 updates the
+// existing client preview in place. Keep its original single-repository views.
+import {readFileSync,writeFileSync,renameSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {gzipSync} from 'node:zlib'
 import {createHash} from 'node:crypto'
 
-const [source,out]=process.argv.slice(2)
+const [source,out,...layers]=process.argv.slice(2)
 if(!source||!out||resolve(source)===resolve(out))throw Error('node tools/architecture/zoom.mjs INPUT.json OUTPUT.html')
 const data=JSON.parse(readFileSync(source,'utf8'))
+for(const file of layers){
+  for(const e of JSON.parse(readFileSync(file,'utf8'))){
+    if(!['call','interface','docs','doccode'].includes(e.kind)||!['candidate','verified'].includes(e.status)||
+       ![e.sourceCommit,e.targetCommit].every(id=>/^[a-f0-9]{40}$/.test(id))||!e.text?.trim()||!e.targetText?.trim())throw Error('Incomplete evidence')
+    data.links.push({...e,count:1})
+  }
+}
 const byName=new Map()
 for(const r of data.repositories){
   if(typeof r.repo!=='string'||!r.repo||typeof r.commit!=='string'||!r.commit||byName.has(r.repo)||
@@ -17,8 +25,8 @@ for(const r of data.repositories){
 }
 if(!byName.size||!data.release)throw Error('Expected a release and repository pins')
 for(const e of data.links){
-  if(e.status!=null&&e.status!=='verified'||!byName.get(e.source)?.has(e.from)||!byName.get(e.target)?.has(e.to)||
-     ![e.count,e.line,e.endLine].every(v=>Number.isSafeInteger(v)&&v>=1)||!e.kind)throw Error('Invalid verified link '+JSON.stringify(e).slice(0,500))
+  if(e.status!=null&&!['candidate','verified'].includes(e.status)||!byName.get(e.source)?.has(e.from)||!byName.get(e.target)?.has(e.to)||
+     ![e.count,e.line,e.endLine].every(v=>Number.isSafeInteger(v)&&v>=1)||!e.kind)throw Error('Invalid link '+JSON.stringify(e).slice(0,500))
 }
 const script='('+viewer.toString()+')()'
 const hash=createHash('sha256').update(script).digest('base64')
@@ -48,16 +56,77 @@ aside .row{justify-content:space-between}strong{font-size:14px}small{display:blo
 article{padding:11px 0;border-top:1px solid #e6ebf0;margin-top:10px}article button{white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start;color:#285992;padding:4px;width:100%;display:block}
 #loading{position:absolute;inset:40% 15%;text-align:center;color:#5f7084}
 [hidden]{display:none!important}@media(max-width:720px){header,footer{left:9px;right:9px}#hint{display:none}footer{justify-content:flex-end}#search{width:40vw}#backbar{max-width:54vw}#search input{font-size:12px}aside{right:10px}}
+#layers{display:flex;gap:3px;overflow:auto;max-width:100%;padding:4px;background:white;border:1px solid #e3e8ef;border-radius:12px;pointer-events:auto}
+#layers button{font-size:12px;padding:5px 8px}#layers b{font-size:11px;font-weight:500;opacity:.76}
+body:has(#lens:not([hidden])) #map{visibility:hidden}
+aside{background:white}
+${process.env.TRIAI_EMBED==='1'?'header{right:155px}':''}
+@media(max-width:780px){#backbar{max-width:calc(100% - 44vw)}}
+#lens{position:absolute;inset:76px 22px 73px;overflow:auto;background:#fafbfd;border:1px solid #e3e8ef;border-radius:14px}
+#lens>div{display:flex;align-items:center;gap:8px;background:#fafbfd;position:sticky;top:0;padding:12px 16px;border-bottom:1px solid #e6ebf0;flex-wrap:wrap}
+#lens select{font:inherit;border:1px solid #d7e0ec;border-radius:7px;background:white;color:inherit;padding:5px}
+#lens svg{width:100%;height:auto;min-width:460px;display:block;stroke:none}
+#lens g{cursor:pointer;outline:none}#lens g:is(:hover,:focus) rect{fill:#eef5ff;stroke:#6493c6}
+#lens g:is(:hover,:focus) path{stroke:#195eab;stroke-width:3;opacity:1}
+#lens:has(g:hover) g:not(:hover) path{opacity:.17}
+#lens:has(~aside:not([hidden])){right:386px}
+#detail article a{display:inline-block;font-size:12px}
+@media(max-width:920px){#hint{display:none}footer{flex-direction:column;align-items:start;bottom:6px}#lens{inset:70px 8px 108px}#lens:has(~aside:not([hidden])){right:8px}aside{max-height:calc(100dvh - 190px)}}
 </style></head><body>
 <canvas id="map" tabindex="0" aria-label="仓库地图。方向键平移，加减键缩放，回车展开中心区域，Esc 返回。"></canvas>
 <header><div id="backbar"><button id="back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24"><path d="M20 12H4m7 7-7-7 7-7"/></svg></button><span id="path">仓库地图</span></div>
 <div id="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5"/></svg><input id="query" type="search" aria-label="搜索仓库、目录或文件" placeholder="搜索仓库、目录或文件"><div id="results" hidden></div></div></header>
-<footer><span id="hint">按名称与连接分组，连线表示已核验声明　·　滚轮缩放　·　双击进入　·　单击查证据</span>
+<footer><div id="layers"></div>
 <nav><button id="edges" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="6" r="3"/><path d="M5 15Q6 5 16 6"/></svg>关联</button><button id="minus" aria-label="缩小">−</button><span id="zoom">100%</span><button id="plus" aria-label="放大">＋</button><button id="fit" title="适配全部" aria-label="适配全部"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button></nav></footer>
-<aside id="detail" hidden></aside><div id="tip" hidden></div><div id="loading">正在载入仓库地图…</div>
+<section id="lens" hidden></section><aside id="detail" hidden></aside><div id="tip" hidden></div><div id="loading">正在载入仓库地图…</div>
 <script type="application/octet-stream" id="data">${gzipSync(JSON.stringify(data)).toString('base64')}</script>
 <script>${script}</script></body></html>`
-writeFileSync(out,html)
+if(process.env.TRIAI_EMBED==='1'){
+  const client=readFileSync(out,'utf8')
+  const anchor='class MapPreview extends HTMLElement{'
+  const marker='/*TriAI atlas*/'
+  const end='/*end TriAI atlas*/'
+  if(!client.includes(anchor)||!client.includes("customElements.define('triai-architecture'"))throw Error('Unexpected preview')
+  const frame=`${marker}
+  if(!local&&this.overview){
+    queueMicrotask(()=>{
+      const tools=this.root.querySelector('header .tools')
+      if(!tools||tools.querySelector('.atlas-toggle'))return
+      const b=document.createElement('button')
+      b.className='atlas-toggle';b.textContent='仓库地图'
+      b.onclick=()=>{this.overview=false;this.render()}
+      tools.prepend(b)
+    })
+  }
+  if(!local&&!this.overview){
+    this.observer.disconnect()
+    this.root.innerHTML='<style>'+style+'</style><div class="shell" style="position:relative;height:max(480px,calc(100dvh - 238px));display:flex;flex-direction:column"><div style="position:absolute;right:14px;top:13px;display:flex;gap:5px"><button title="原有仓库筛选和分组">分组视图</button><button>全屏</button></div><iframe title="仓库地图" style="border:0;flex:1;width:100%;min-height:0"></iframe></div>'
+    const [group,full]=this.root.querySelectorAll('button')
+    group.onclick=()=>{this.overview=true;this.render();this.root.querySelector('[data-act=list]')?.click()}
+    full.onclick=()=>document.fullscreenElement?document.exitFullscreen():this.requestFullscreen()
+    this.onfullscreenchange=()=>{
+      if(!full.isConnected)return
+      full.textContent=document.fullscreenElement?'退出全屏':'全屏'
+      full.closest('.shell').style.height=document.fullscreenElement?'100dvh':'max(480px,calc(100dvh - 238px))'
+    }
+    this.root.querySelector('iframe').srcdoc=new TextDecoder().decode(Uint8Array.from(atob("${Buffer.from(html).toString('base64')}"),c=>c.charCodeAt(0)))
+    return
+  }
+  ${end}`
+  let next=client
+  if(client.includes(marker)){
+    if(client.indexOf(end)<client.indexOf(marker))throw Error('Invalid map markers')
+    next=client.slice(0,client.indexOf(marker))+frame+client.slice(client.indexOf(end)+end.length)
+  }else{
+    const init='this.wh=[1050,530];const local=this.local'
+    if(!client.includes(init))throw Error('Missing map host')
+    next=client.replace(init,()=>init+'\n  '+frame)
+  }
+  next=next.replace("b.title=document.fullscreenElement?", "if(!b)return;b.title=document.fullscreenElement?")
+    .replace("if(!b)return;if(!b)return;", "if(!b)return;")
+  writeFileSync(out+'.atlas-tmp',next,{flag:'wx'})
+  renameSync(out+'.atlas-tmp',out)
+}else writeFileSync(out,html)
 console.log(out,data.repositories.length,'repositories',data.links.length,'links')
 
 async function viewer(){
@@ -71,7 +140,11 @@ async function viewer(){
     const gz=Uint8Array.from(atob(payload),c=>c.charCodeAt(0))
     snapshot=await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
   }catch{ $('loading').textContent='无法解压快照，请使用新版浏览器。';return }
-  const {repositories,links,release}=snapshot
+  const {repositories,links:all,release}=snapshot
+  const labelsByKind={'gn-external':'构建依赖',call:'跨仓调用',interface:'接口',docs:'文档之间',doccode:'文档与代码'}
+  const links=all.filter(e=>e.status!=='candidate').sort((a,b)=>Number(!a.status)-Number(!b.status))
+  const historical=e=>e.sourceCommit&&(e.sourceCommit!==pins.get(e.source).commit||e.targetCommit!==pins.get(e.target).commit)
+  const lens=$('lens')
   const pins=new Map(repositories.map(r=>[r.repo,r]))
   const colors=[[50,112,166],[35,130,116],[132,99,170],[175,108,57],[79,133,72],[171,86,117],[65,131,150],[104,112,167]]
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
@@ -371,7 +444,7 @@ async function viewer(){
     for(const draw of labels)draw()
     $('zoom').textContent=fmt(Math.round(cam.s/base*100))+'%'
     $('back').disabled=!history.length&&cam.s<=base*1.01
-    $('path').textContent=selected?.type?title(selected):cam.s/base<1.15||!middle?'仓库地图  ·  '+repositories.length+' 仓  /  '+fmt(count)+' 条记录':title(middle)
+    $('path').textContent=selected?.type?title(selected):cam.s/base<1.15||!middle?'仓库地图  ·  '+repositories.length+' 仓  /  '+fmt(count)+' 条已核验（含历史）':title(middle)
     $('path').title='快照 '+release
   }
   function belongs(n,repo,path){
@@ -511,9 +584,9 @@ async function viewer(){
     if(navigator.clipboard)navigator.clipboard.writeText(path).then(()=>btn.textContent='已复制',fallback)
     else fallback()
   }
-  function sourceButton(el,repo,path,line){
-    const pin=pins.get(repo)
-    const btn=action(el,'复制路径',()=>copy(path,btn))
+  function sourceButton(el,repo,path,line,commit){
+    const pin={...pins.get(repo)};if(commit)pin.commit=commit
+    if(!commit){const btn=action(el,'复制路径',()=>copy(path,btn))}
     if(!pin.web||!/^https:\/\//i.test(pin.web)||!/^[a-f0-9]{7,64}$/i.test(pin.commit)||path.split('/').some(s=>s==='.'||s==='..'||!s))return
     let url
     try{url=new URL(pin.web)}catch{return}
@@ -535,7 +608,7 @@ async function viewer(){
     const row=node('div','',el);row.className='row'
     node('strong',n.items?'关联证据':hierarchy(n),row)
     const close=action(row,'×',dismiss);close.setAttribute('aria-label','关闭详情')
-    if(n.items)node('p',title(n.a)+' → '+title(n.b),el)
+    if(n.items)node('p',n.caption||title(n.a)+' → '+title(n.b),el)
     else{
       if(n.repo)node('small',title(n)+' · '+pins.get(n.repo).commit.slice(0,12),el)
       if(n.type==='file'){
@@ -545,7 +618,7 @@ async function viewer(){
           const pre=node('pre','',el)
           pre.style.cssText='overflow:auto;background:#f4f7fb;padding:10px;border-radius:9px;font:12px/1.6 ui-monospace,Menlo,monospace;max-height:33vh'
           const evidence=new Set()
-          for(const e of links)if(matches(n,e))evidence.add(e.source===n.repo&&e.from===n.path?e.line:e.endLine)
+          for(const e of links)if(matches(n,e)&&(!historical(e)||e.sameFiles))evidence.add(e.source===n.repo&&e.from===n.path?e.line:e.endLine)
           snippet.lines.forEach((raw,i)=>{
             const num=snippet.line+i
             const row=node('span',num+'  '+raw+'\n',pre)
@@ -558,21 +631,32 @@ async function viewer(){
       }
     }
     const items=n.items??links.filter(e=>matches(n,e))
-    node('small',fmt(items.reduce((s,e)=>s+e.count,0))+' 条关联记录  ·  '+release.slice(0,12),el)
+    node('small',fmt(items.reduce((s,e)=>s+e.count,0))+' 条关联记录',el)
     if(items.some(e=>e.kind==='gn-external'))node('small','GN 关系仅核实了静态依赖声明。',el)
     if(!items.length)node('p','当前版本没有收录此处的已核验关系。',el)
     let start=0
     function more(){
       for(const e of items.slice(start,start+10)){
         const block=node('article','',el)
+        const state=e.status==='candidate'?'待核对':'已核验'
+        const label=node('small',labelsByKind[e.kind]+' · '+state+(historical(e)?e.sameFiles?' · 历史证据，两端文件未变':' · 历史版本':''),block)
+        label.style.color=e.status==='candidate'?'#976215':'#147360'
         node('strong',e.resource||e.kind,block)
-        for(const [repo,path,line,raw] of [[e.source,e.from,e.line,e.text],[e.target,e.to,e.endLine,e.targetText]]){
-          action(block,(repo===e.source&&path===e.from?'使用方  ':'提供方  ')+repo+' / '+path+' · L'+line,()=>enter(locate(repo,path)))
+        if(e.kind==='call')node('small','静态调用证据，不能证明实际执行或最终重载。',block)
+        for(const [role,repo,path,line,last,raw,id] of [
+          ['起点',e.source,e.from,e.line,e.sourceLastLine,e.text,e.sourceCommit],
+          ['终点',e.target,e.to,e.endLine,e.targetLastLine,e.targetText,e.targetCommit]]){
+          const commit=id||pins.get(repo).commit
+          const name=role+'  '+repo+' / '+path+' · L'+line+(last>line?'–'+last:'')
+          if(commit!==pins.get(repo).commit&&!e.sameFiles)node('div',name,block)
+          else action(block,name,()=>{closeLens();enter(locate(repo,path))})
           if(raw){
-            const pre=node('pre',raw.slice(0,240),block)
-            pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6fa;padding:8px;border-radius:7px;font:12px/1.5 monospace;margin:3px 0'
+            const pre=node('pre',raw,block)
+            pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6fa;padding:8px;border-radius:7px;font:12px/1.5 monospace;margin:3px 0;max-height:165px;overflow:auto'
           }
-          node('small',pins.get(repo).commit,block)
+          const meta=node('div','',block);meta.className='row'
+          node('small',commit.slice(0,12),meta).title=commit
+          sourceButton(meta,repo,path,line,commit)
         }
       }
       start+=10
@@ -666,10 +750,116 @@ async function viewer(){
     showEdges=!showEdges
     $('edges').setAttribute('aria-pressed',String(showEdges));refresh()
   }
+  const switches=new Map()
+  function mark(kind){
+    for(const [k,button] of switches)button.setAttribute('aria-pressed',String(kind===k))
+    document.querySelector('nav').hidden=!!kind
+    $('back').parentNode.hidden=!!kind
+  }
+  function closeLens(){
+    if(lens.hidden)return
+    lens.hidden=true;mark('');dismiss()
+  }
+  switches.set('',action($('layers'),'地图',closeLens))
+  for(const [kind,name] of Object.entries(labelsByKind)){
+    const records=all.filter(e=>e.kind===kind)
+    if(!records.length)continue
+    const button=action($('layers'),name,()=>openLayer(kind,records))
+    switches.set(kind,button)
+    node('b',fmt(records.length),button)
+    button.title='含已核验和待核对记录'
+  }
+  mark('')
+  function groupBy(items,key){
+    const result=new Map()
+    for(const row of items){
+      const k=key(row)
+      if(!result.has(k))result.set(k,[])
+      result.get(k).push(row)
+    }
+    return result
+  }
+  function openLayer(kind,records){
+    dismiss();clearHint();mark(kind)
+    lens.hidden=false;lens.replaceChildren()
+    const bar=node('div','',lens)
+    node('strong',labelsByKind[kind],bar)
+    const status=node('select','',bar)
+    status.setAttribute('aria-label','核验状态')
+    for(const [v,name] of [['verified','已核验'],['candidate','待核对']]){
+      const n=records.filter(e=>(e.status||'verified')===v).length
+      if(n)node('option',name+' · '+n,status).value=v
+    }
+    const version=node('select','',bar)
+    version.setAttribute('aria-label','证据版本')
+    for(const [v,name] of [['all','全部版本'],['now','当前提交'],['old','历史提交']]){
+      node('option',name,version).value=v
+    }
+    const search=node('input','',bar)
+    search.placeholder='筛选仓库、文件或关系';search.type='search';search.style.cssText='width:185px;background:#edf1f6;border-radius:6px'
+    const summary=node('small','',bar)
+    const leave=action(bar,'返回地图',closeLens);leave.style.marginLeft='auto'
+    const body=node('div','',lens)
+    body.style.cssText='display:block;position:static;padding:0;background:transparent'
+    bar.style.zIndex=1
+    function plot(){
+      dismiss();body.replaceChildren();lens.scrollTop=0
+      const term=search.value.trim().toLowerCase()
+      const rows=records.filter(e=>(e.status||'verified')===status.value&&
+        (version.value==='all'||Boolean(historical(e))===(version.value==='old'))&&
+        (!term||[e.source,e.target,e.from,e.to,e.resource,e.text,e.targetText].join(' ').toLowerCase().includes(term)))
+      summary.textContent=rows.length+' 条 · 历史 '+rows.filter(historical).length
+      if(!rows.length){node('p','当前筛选没有记录',body).style.textAlign='center';return}
+      const chapters=kind==='docs'||kind==='doccode'
+      const left=e=>chapters?e.from:e.source
+      const right=e=>kind==='docs'?e.to:e.target
+      const a=groupBy(rows,left),b=groupBy(rows,right)
+      const svg=(tag,attrs,parent)=>{
+        const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
+        for(const [key,val] of Object.entries(attrs))el.setAttribute(key,val)
+        parent.append(el);return el
+      }
+      const height=Math.max(320,Math.max(a.size,b.size)*62+60)
+      const graph=svg('svg',{viewBox:'0 0 960 '+height},body)
+      const paint=status.value==='verified'?'#357dc0':'#b77a32'
+      function positions(groups){
+        return new Map([...groups.keys()].sort().map((key,i)=>[key,38+(height-50)*(i+.5)/groups.size]))
+      }
+      const src=positions(a),dst=positions(b)
+      const short=s=>s.split('/').at(-1).replace(/\.md$/,'').replaceAll('_',' ')
+      function interactive(caption,items){
+        const g=svg('g',{role:'button',tabindex:0,'aria-label':caption},graph)
+        svg('title',{},g).textContent=caption+' · '+items.length
+        g.onclick=()=>inspect({caption,items})
+        g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();g.onclick()}}
+        return g
+      }
+      for(const [key,items] of a)for(const [to,list] of groupBy(items,right)){
+        const y=src.get(key),z=dst.get(to)
+        const d='M315 '+y+' C465 '+y+' 495 '+z+' 637 '+z
+        const g=interactive(key+' → '+to,list)
+        svg('path',{d,stroke:paint,'stroke-width':Math.min(7,1+Math.log2(list.length)*.66),opacity:.58,'stroke-dasharray':status.value==='candidate'?'6 5':'none'},g)
+        svg('polygon',{points:'635,'+(z-5)+' 645,'+z+' 635,'+(z+5),fill:paint},g)
+        svg('path',{d,stroke:'transparent','stroke-width':13,style:'stroke:transparent;stroke-width:13'},g)
+      }
+      for(const [x,groups,coords,heading] of [[15,a,src,chapters?'规范章节':'来源仓库'],[645,b,dst,kind==='docs'?'关联章节':'目标仓库']]){
+        svg('text',{x:x+12,y:27,fill:'#64778b','font-size':13},graph).textContent=heading+'   /   '+groups.size
+        for(const [key,list] of groups){
+          const y=coords.get(key),g=interactive(key,list)
+          svg('rect',{x,y:y-22,width:300,height:44,rx:10,fill:'white',stroke:'#d7e1ea'},g)
+          const label=key.includes('/')?short(key):key
+          svg('text',{x:x+14,y:y+5,fill:'#243950','font-size':14,'font-weight':550},g).textContent=label.length>31?label.slice(0,30)+'…':label
+          svg('text',{x:x+286,y:y+5,fill:paint,'text-anchor':'end','font-size':13},g).textContent=list.length
+        }
+      }
+    }
+    status.onchange=version.onchange=search.oninput=plot;plot()
+  }
+
   const input=$('query'),results=$('results')
   let debounce
   input.oninput=()=>{
-    clearTimeout(debounce)
+    closeLens();clearTimeout(debounce)
     const q=input.value.toLowerCase().trim()
     results.hidden=true;results.replaceChildren()
     if(!q)return
@@ -703,9 +893,10 @@ async function viewer(){
     if(e.key==='Escape'){
       if(!results.hidden)results.hidden=true
       else if(!$('detail').hidden)dismiss()
-      else $('back').click()
+      else if(!lens.hidden)closeLens();else $('back').click()
       return
     }
+    if(!lens.hidden)return
     if(document.activeElement===input){
       if(e.key==='Enter'&&!results.hidden)results.querySelector('button')?.click()
       return
