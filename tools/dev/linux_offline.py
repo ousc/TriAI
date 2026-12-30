@@ -127,7 +127,7 @@ def maintain(prefix, repair):
     for folder in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
         folder.rmdir()
     prefix.rmdir()
-    print("已卸载 triAI，仓库配置和知识库已保留")
+    print("已卸载 TriAI，仓库配置和知识库已保留")
 
 
 def private_folder(folder, created):
@@ -203,7 +203,7 @@ def install(prefix, no_menu):
                       or path == prefix / "lib/triAI/grammar/probe")
         if not no_menu and menu not in files:
             publish_menu(rename_api(), menu, content)
-        print("已安装当前版本 triAI", prefix)
+        print("已安装当前版本 TriAI", prefix)
         launch_help(prefix, None if no_menu else menu)
         return
     entry = menu_spec(prefix) if no_menu else menu_entry(prefix)
@@ -230,12 +230,12 @@ def install(prefix, no_menu):
         for folder in created:
             private_folder(folder, created)
         finish(tree, prefix, None if no_menu else entry, rename_api())
-    print("已安装 triAI", prefix)
+    print("已安装 TriAI", prefix)
     launch_help(prefix, None if no_menu else entry[0])
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="triAI · Linux x86_64")
+    parser = argparse.ArgumentParser(description="TriAI · Linux x86_64")
     if ARCHIVE:
         parser.add_argument("prefix", type=Path, nargs="?")
         action = parser.add_mutually_exclusive_group()
