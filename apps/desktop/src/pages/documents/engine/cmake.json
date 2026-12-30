@@ -1,0 +1,18 @@
+{
+  "name":"CMake",
+  "scopeName":"source.cmake",
+  "fileTypes":["cmake","CMakeLists.txt"],
+  "patterns":[
+    {"name":"comment.block.cmake","begin":"#\\[(=*)\\[","end":"\\]\\1\\]"},
+    {"name":"comment.line.number-sign.cmake","match":"#.*$"},
+    {"name":"string.quoted.double.cmake","begin":"\"","end":"\"","patterns":[{"name":"constant.character.escape.cmake","match":"\\\\."},{"include":"#variable"}]},
+    {"name":"string.other.bracket.cmake","begin":"\\[(=*)\\[","end":"\\]\\1\\]"},
+    {"include":"#variable"},
+    {"name":"keyword.control.cmake","match":"(?i)\\b(if|else|elseif|endif|foreach|endforeach|while|endwhile|function|endfunction|macro|endmacro|return|break|continue|block|endblock)\\b(?=\\s*\\()"},
+    {"name":"entity.name.function.cmake","match":"\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()"},
+    {"name":"constant.language.cmake","match":"\\b(TRUE|FALSE|YES|NO|ON|OFF|CACHE|INTERNAL|PUBLIC|PRIVATE|INTERFACE|REQUIRED|OPTIONAL|PARENT_SCOPE)\\b"},
+    {"name":"variable.other.cmake","match":"\\b[A-Z][A-Z0-9_]+\\b"},
+    {"name":"constant.numeric.cmake","match":"\\b[0-9]+(?:\\.[0-9]+)*\\b"}
+  ],
+  "repository":{"variable":{"name":"variable.other.cmake","match":"\\$(?:ENV|CACHE)?\\{[^}]*\\}|\\$<[^>]*>"}}
+}

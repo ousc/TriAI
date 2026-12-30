@@ -9,7 +9,9 @@ main, main > section, .reader, .knowledge-grid > *, .explorer-grid > *, .aux-spl
    wrapping, truncation and sizing in the command palette and embedded UI. */
 @layer theme {
   :where(main > section) :where(code,pre,select,input,button) { max-inline-size:100% }
-  :where(main > section) pre { white-space:pre; overflow:auto; overscroll-behavior:contain }
+  /* Code can pan sideways. Let vertical gestures reach its enclosing reader,
+     even when the pre has no vertical overflow of its own. */
+  :where(main > section) pre { white-space:pre; overflow:auto; overscroll-behavior-x:contain }
   :where(main > section) code { overflow-wrap:anywhere }
   :where(main > section) button { overflow-wrap:anywhere; white-space:normal }
 }
