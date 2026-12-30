@@ -38,12 +38,19 @@ class Distribution(unittest.TestCase):
         for key in ("sign", "publish"):
             self.assertIn("github.ref_protected && github.event.created", jobs[key])
 
-    def test_dispatch_only(self):
+    def test_desktop_release_trigger(self):
         workflow = (Path(__file__).resolve().parents[2] /
                     ".github/workflows/desktop-distribution.yml").read_text()
         self.assertIn("workflow_dispatch:", workflow)
-        self.assertNotIn("push:", workflow)
-        self.assertNotIn("contents: write", workflow)
+        build, publish = workflow.split("\n  publish:\n")
+        self.assertIn("tags: ['v0.1.0']", build)
+        self.assertEqual(build.count("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"), 3)
+        self.assertNotIn("contents: write", build)
+        self.assertNotIn('sha256sum "$RUNNER_TEMP/', build)
+        self.assertIn("needs: [macos, windows, linux]", publish)
+        self.assertIn("uses: ./.github/workflows/release-desktop.yml", publish)
+        self.assertIn("if: github.event_name == 'push' && github.event.created", publish)
+        self.assertIn("github.ref == 'refs/tags/v0.1.0' && github.ref_name == vars.TRIAI_MANUAL_RELEASE_TAG", publish)
         self.assertNotIn("resources/validation.py", workflow)
         self.assertEqual(workflow.count("resources/distribution.py"), 3)
         self.assertEqual(workflow.count("tools/release/distribute.py"), 3)

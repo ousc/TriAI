@@ -1,6 +1,8 @@
 name: Desktop distribution
 on:
   workflow_dispatch:
+  push:
+    tags: ['v0.1.0']
 
 permissions:
   contents: read
@@ -11,7 +13,9 @@ concurrency:
 
 jobs:
   macos:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.event.created && github.ref == 'refs/tags/v0.1.0' && github.ref_name == vars.TRIAI_MANUAL_RELEASE_TAG)
     name: macOS DMG / ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 210
@@ -76,7 +80,7 @@ jobs:
           python3 -B tools/release/resources/distribution.py "$TARGET" "$RUNNER_TEMP/cangjie" \
             "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
             --openssl-root "$prefix" --openssl-license "$license"
-          pin=$(shasum -a 256 "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)
+          pin=$(shasum -a 256 < "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)
           [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
           echo "DISTRIBUTION_PIN=$pin" >> "$GITHUB_ENV"
       - name: Configure static OpenSSL and isolated native storage
@@ -109,7 +113,9 @@ jobs:
           compression-level: 0
 
   windows:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.event.created && github.ref == 'refs/tags/v0.1.0' && github.ref_name == vars.TRIAI_MANUAL_RELEASE_TAG)
     runs-on: windows-2022
     timeout-minutes: 240
     env:
@@ -209,7 +215,7 @@ jobs:
           python -B tools/release/resources/distribution.py "$TARGET" "$RUNNER_TEMP/cangjie" \
             "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
             --openssl-root "$OPENSSL_DIR" --openssl-license "$OPENSSL_DIR/share/openssl/copyright"
-          pin=$(sha256sum "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)
+          pin=$(sha256sum < "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)
           [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
           echo "DISTRIBUTION_PIN=$pin" >> "$GITHUB_ENV"
       - name: Package and inspect the installed native desktop
@@ -231,7 +237,9 @@ jobs:
           compression-level: 0
 
   linux:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.event.created && github.ref == 'refs/tags/v0.1.0' && github.ref_name == vars.TRIAI_MANUAL_RELEASE_TAG)
     name: Ubuntu 24.04 amd64 DEB
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -289,8 +297,8 @@ jobs:
           python3 -B tools/release/resources/distribution.py "$TARGET" "$RUNNER_TEMP/cangjie" \
             "$RUNNER_TEMP/arkts" "$RUNNER_TEMP/resources/$TARGET" \
             --sealed-out "$RUNNER_TEMP/sealed" --review-out "$RUNNER_TEMP/review"
-          echo "DISTRIBUTION_PIN=$(sha256sum "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          pin=$(sha256sum "$RUNNER_TEMP/sealed/manifest.json" | cut -d' ' -f1)
+          echo "DISTRIBUTION_PIN=$(sha256sum < "$RUNNER_TEMP/resources/$TARGET/resources.json" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          pin=$(sha256sum < "$RUNNER_TEMP/sealed/manifest.json" | cut -d' ' -f1)
           echo "GRAMMAR_PIN=$pin" >> "$GITHUB_ENV"
       - name: Build separate reader, native service, bootstrap, analyzer and CLI
         run: |
@@ -329,3 +337,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  publish:
+    needs: [macos, windows, linux]
+    if: github.event_name == 'push' && github.event.created && github.ref == 'refs/tags/v0.1.0' && github.ref_name == vars.TRIAI_MANUAL_RELEASE_TAG
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/release-desktop.yml

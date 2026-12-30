@@ -29,9 +29,10 @@ def read(path):
 
 def check_source(target, commit, pin):
     check_commit(commit)
+    event = (os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"])
     require(platform.system() == TARGETS[target][0] and os.environ["GITHUB_ACTIONS"] == "true"
-            and os.environ["GITHUB_REF"] == "refs/heads/main"
-            and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch", "native main dispatch required")
+            and event in {("workflow_dispatch", "refs/heads/main"), ("push", "refs/tags/v0.1.0")},
+            "expected a native main dispatch or the desktop release tag")
     require(not any(key.upper().startswith(("TRIAI_INSTALLED_", "TRIAI_LOCAL_", "TRIAI_MAC_",
                                              "TRIAI_VALIDATION_", "TRIAI_SIGNING_", "TAURI_SIGNING_"))
                     or key in {"TRIAI_INITIAL_HOST", "TAURI_CONFIG", "TRIAI_READER_PROBE"}
@@ -45,6 +46,8 @@ def check_source(target, commit, pin):
     require(version == read(ROOT / "apps/desktop/src-tauri/tauri.conf.json")["version"]
             and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
             and re.fullmatch("[0-9a-f]{64}", pin), "invalid application version or resource pin")
+    if event[0] == "push":
+        require(event[1] == f"refs/tags/v{version}", "tag and application version differ")
     return version
 
 
