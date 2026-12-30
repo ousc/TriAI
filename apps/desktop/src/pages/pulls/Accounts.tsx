@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useState,useEffect,useRef} from 'react'
 import {Button} from '@/preview/ui/button'
 import {Input} from '@/preview/ui/input'
@@ -12,7 +13,7 @@ export function Brand({id}:{id:Provider}){return <span className="pr-brand"><img
 export type AccountStatus={manual:boolean;oauth:boolean;connected:boolean;client?:string}
 type Operation='login'|'logout'|'save'|'erase'
 type Login={login:string}|{code?:string;url?:string;expires:number;interval:number}
-const browser=import.meta.env.MODE==='browser'
+const browser=workspaceBrowser
 
 export function Account({id,initial,expired=false,onUpdate}:{
  id:Provider;initial?:AccountStatus;expired?:boolean;onUpdate?:(status:AccountStatus)=>void

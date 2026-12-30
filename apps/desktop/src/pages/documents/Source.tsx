@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import { startTransition, useCallback, useLayoutEffect, useEffect, useId, useState, useRef } from 'react'
 import { Code2, X, GitBranch } from 'lucide-react'
 import {treeBodies} from './treeBodies'
@@ -36,7 +37,7 @@ async function invokeSource(
   if (bridge && authorizedHead) throw Error('FORBIDDEN')
   if (bridge)
     return bridge.invoke(action === 'source' ? 'triai_browse_source' : 'triai_open_source_file', args)
-  if (!import.meta.env.DEV || import.meta.env.MODE !== 'browser') throw Error('UNAVAILABLE')
+  if (!workspaceBrowser) throw Error('UNAVAILABLE')
   const response = await fetch('/__triai/' + action, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-triai-dev': '1' },

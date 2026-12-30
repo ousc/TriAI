@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {loadBuildLinks} from './atlasBuild'
 import type {Service} from './contracts'
 
@@ -26,7 +27,7 @@ type Reply=AtlasSnapshot & {body?:string}
 type Port={invoke:(name:string,args:object)=>Promise<unknown>}
 const port=()=> (window as Window&{__TAURI_INTERNALS__?:Port}).__TAURI_INTERNALS__
 const invalid=():never=>{throw Error('BAD_FRAME')}
-const browser=()=>import.meta.env.DEV&&import.meta.env.MODE==='browser'&&!port()
+const browser=()=>workspaceBrowser&&!port()
 
 async function post<T>(action:'evidence'|'source'|'local',args:object,signal?:AbortSignal):Promise<T>{
   if(!browser())throw Error('UNAVAILABLE')

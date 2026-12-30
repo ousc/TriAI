@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {selectionRequests} from './selectionRequests'
 import {approve, turnSettings} from './provider'
 import {option} from './modelCatalog'
@@ -93,7 +94,7 @@ export async function acp(provider:Provider,{prompt,history,images,probe,skillTe
  const {signal}=controller
  const stop=()=>controller.abort()
  const bridge=(window as Window & {__TAURI_INTERNALS__?:{invoke:(cmd:string,args:object)=>Promise<unknown>}}).__TAURI_INTERNALS__
- if(!bridge&&!(import.meta.env.DEV&&import.meta.env.MODE==='browser'))throw new Notice('未连接本机 Agent 服务')
+ if(!bridge&&!workspaceBrowser)throw new Notice('未连接本机 Agent 服务')
  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
  const invoke=async(op:'open'|'poll'|'send'|'close',params:Json={})=>{
   if(bridge)return bridge.invoke('triai_acp',{op,id,params})

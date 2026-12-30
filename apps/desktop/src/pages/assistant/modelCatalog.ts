@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useEffect,useSyncExternalStore} from 'react'
 import {acp} from './acp'
 
@@ -63,7 +64,7 @@ function initial(id:External,data:Record<string,unknown>){
  return entry
 }
 async function browserCatalog(id:External){
- if(import.meta.env.MODE!=='browser')throw Error('MISSING_TOOL')
+ if(!workspaceBrowser)throw Error('MISSING_TOOL')
  const response=await fetch('/__triai/models',{method:'POST',headers:{'Content-Type':'application/json','x-triai-dev':'1'},
    body:JSON.stringify({provider:id}),signal:AbortSignal.timeout(40000)})
  const {result,error}=await response.json()

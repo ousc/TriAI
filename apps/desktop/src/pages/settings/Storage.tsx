@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useEffect,useState} from 'react'
 import {FolderOpen,HardDrive,RotateCcw} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
@@ -8,7 +9,7 @@ type Bridge={invoke:<T>(command:string,args:object)=>Promise<T>}
 
 async function storage(op:Operation,bridge?:Bridge):Promise<Location>{
   if(bridge)return bridge.invoke<Location>('triai_storage',{op})
-  if(!import.meta.env.DEV||import.meta.env.MODE!=='browser')throw Error('UNAVAILABLE')
+  if(!workspaceBrowser)throw Error('UNAVAILABLE')
   const response=await fetch('/__triai/storage',{
     method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','x-triai-dev':'1'},
@@ -23,7 +24,7 @@ async function storage(op:Operation,bridge?:Bridge):Promise<Location>{
 
 export function Storage(){
   const bridge=(window as Window & {__TAURI_INTERNALS__?:Bridge}).__TAURI_INTERNALS__
-  return bridge||(import.meta.env.DEV&&import.meta.env.MODE==='browser')?<LocationSettings bridge={bridge}/>:null
+  return bridge||workspaceBrowser?<LocationSettings bridge={bridge}/>:null
 }
 
 function LocationSettings({bridge}:{bridge:Bridge|undefined}){

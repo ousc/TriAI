@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {File,GitBranch,Layers,ChevronDown} from 'lucide-react'
@@ -93,7 +94,7 @@ export function AtlasFooter({pin,branches,onBranch,files,indexed,visit}:Props){
   useEffect(()=>{
     set({})
     show(undefined)
-    if(!import.meta.env.DEV||import.meta.env.MODE!=='browser'||!sha.test(commit))return
+    if(!workspaceBrowser||!sha.test(commit))return
     const controller=new AbortController()
     void fetch('/__triai/coverage',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
       signal:controller.signal,headers:{'Content-Type':'application/json','x-triai-dev':'1'},

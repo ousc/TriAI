@@ -1,7 +1,8 @@
+import {workspaceBrowser} from "@/api/workspaceBrowser"
 import type {ManagedRepository} from '../../browser-dev/local'
 
 async function localRepositories():Promise<ManagedRepository[]>{
-  if(!import.meta.env.DEV)throw Error('UNAVAILABLE')
+  if(!workspaceBrowser)throw Error('UNAVAILABLE')
   const bridge=await import('../../browser-dev/local')
   return bridge.localRepositories()
 }

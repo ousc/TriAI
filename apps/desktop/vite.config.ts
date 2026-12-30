@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => ({
       if (required.size) this.error('正式入口缺少 Kokonut UI 组件 ' + [...required].join(', '))
       for (const output of Object.values(bundle)) {
         if (output.type === 'chunk' && Object.keys(output.modules).some(
-          id => id.replaceAll('\\','/').includes('/src/browser-dev/') || /\/src\/(?:sample\.ts|SampleApp\.tsx|api\/fixture\.ts)$/.test(id.replaceAll('\\', '/'))
+          id => mode !== 'web' && id.replaceAll('\\','/').includes('/src/browser-dev/') || /\/src\/(?:sample\.ts|SampleApp\.tsx|api\/fixture\.ts)$/.test(id.replaceAll('\\', '/'))
         )) this.error('样本数据不能打包到正式客户端')
       }
     },

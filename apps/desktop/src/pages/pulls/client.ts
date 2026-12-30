@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import type {nativeSession} from '../../api/native'
 export type Session=ReturnType<typeof nativeSession>
 export type Provider='github'|'gitcode'
@@ -6,7 +7,7 @@ export function invoke<T>(op:'triai_pulls'|'triai_remote',args:object):Promise<T
  return bridge?bridge.invoke<T>(op,args):Promise.reject('UNAVAILABLE')
 }
 export async function api<T>(provider:Provider,op:string,params:object={}):Promise<T>{
- if(import.meta.env.MODE==='browser'){
+ if(workspaceBrowser){
   let response:Response
   try{
    response=await fetch('/__triai/pulls',{

@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useEffect,useRef,useState} from 'react'
 import Tree,{type DataNode} from '@rc-component/tree'
 import '@rc-component/tree/assets/index.css'
@@ -47,7 +48,7 @@ export function explorer(pin:Pin,signal:AbortSignal){
   // Names only narrow the files to inspect. No search result is an edge.
   async function candidates(name:string,kind:'call'|'declaration',skip:string,site:{line:number;column:number},check:(unit:Unit)=>void|Promise<void>){
     let hints:{paths:string[];partial:boolean}|undefined
-    if(import.meta.env.DEV&&import.meta.env.MODE==='browser'&&!('__TAURI_INTERNALS__' in window)){
+    if(workspaceBrowser&&!('__TAURI_INTERNALS__' in window)){
       const response=await fetch('/__triai/usages',{method:'POST',signal,
         headers:{'Content-Type':'application/json','x-triai-dev':'1'},
         body:JSON.stringify({...pin,symbol:name,anchor:{path:skip,line:site.line,column:site.column,kind}})})

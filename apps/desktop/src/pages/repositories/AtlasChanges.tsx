@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {ArrowRight, ChevronDown, ChevronLeft, ChevronRight, FileDiff, GitCommitHorizontal} from 'lucide-react'
 import {Collapsible} from 'radix-ui'
@@ -15,7 +16,7 @@ import './atlas-changes.css'
 
 use([LineChart,GridComponent,TooltipComponent,CanvasRenderer])
 
-const browser=import.meta.env.DEV&&import.meta.env.MODE==='browser'
+const browser=workspaceBrowser
 const oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 type Revision={commit:string;subject:string;time:number}
 type Pin={name:string;branch:string;commit:string;url?:string}
@@ -29,7 +30,7 @@ async function read(pin:Pin, query:({path:string}|{offset:number})&{compare?:str
   const args={name,commit,branch,...query}
   const host=(window as Window & {__TAURI_INTERNALS__?:{invoke:(op:string,args:object)=>Promise<unknown>}}).__TAURI_INTERNALS__
   if(host)return host.invoke('triai_changes',args)
-  if(!import.meta.env.DEV||import.meta.env.MODE!=='browser')throw Error('UNAVAILABLE')
+  if(!workspaceBrowser)throw Error('UNAVAILABLE')
   const response=await fetch('/__triai/changes',{method:'POST',signal,credentials:'same-origin',redirect:'error',
     headers:{'Content-Type':'application/json','x-triai-dev':'1'},body:JSON.stringify({...args,url})})
   const data=await response.json()

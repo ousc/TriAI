@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import type {FileEntry} from './library'
 import type {Load} from './linkStore'
 import {treeBodies} from './treeBodies'
@@ -27,7 +28,7 @@ async function query({name, commit, branch, url}: UsagePin, symbol: string, sign
     __TAURI_INTERNALS__?: {invoke: (op: string, args: object) => Promise<unknown>}
   }).__TAURI_INTERNALS__
   if (native) return native.invoke('triai_usages', args)
-  if (!import.meta.env.DEV || import.meta.env.MODE !== 'browser') throw Error('UNAVAILABLE')
+  if (!workspaceBrowser) throw Error('UNAVAILABLE')
   const response = await fetch('/__triai/usages', {
     method: 'POST', signal,
     headers: {'Content-Type':'application/json','x-triai-dev':'1'},

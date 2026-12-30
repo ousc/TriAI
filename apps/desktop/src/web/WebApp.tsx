@@ -1,4 +1,3 @@
-import {PublicWorkspace} from './PublicWorkspace'
 import {OpenArchitecture} from '../pages/architecture/OpenArchitecture'
 import {lazy,Suspense} from 'react'
 import {RemoteSettings,useRemote} from '../pages/settings/Remote'
@@ -8,11 +7,8 @@ import './frame.css'
 import './web.css'
 const App=lazy(()=>import('../App').then(module=>({default:module.App})))
 
-// Only the HTTP session can enter the published reader. No dev bridge,
-// local repository picker or desktop agent is started by this entry point.
 export function WebApp(){
-  const digest=document.querySelector<HTMLMetaElement>('meta[name="triai-atlas"]')?.content
-  return digest?<PublicWorkspace key={digest} digest={digest}/>:<SessionEntry/>
+  return <SessionEntry/>
 }
 
 function SessionEntry(){

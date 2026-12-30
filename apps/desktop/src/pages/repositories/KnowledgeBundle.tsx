@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useState} from 'react'
 import {Archive,LoaderCircle} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
@@ -36,7 +37,7 @@ async function evidence(pins:Pin[],browser:boolean){
       }
     }))
   }
-  if(import.meta.env.DEV&&browser){
+  if(workspaceBrowser&&browser){
     const {exportCrossLinks}=await import('../assistant/crossEvidence')
     const cross=await exportCrossLinks(pins.map(({name,commit})=>({repo:name,commit})))
     for(const row of cross)result.push({...(row as object),origin:'agent'})

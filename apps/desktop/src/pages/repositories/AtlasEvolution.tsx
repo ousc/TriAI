@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {ChevronDown,ChevronLeft,ChevronRight,GitFork,FileDiff} from 'lucide-react'
 import {Collapsible} from 'radix-ui'
@@ -171,7 +172,7 @@ function Panel({op,pin,from,to,onSelect}:Props&{op:'graph'|'evolution'}){
 
 export function AtlasEvolution({pin,from,to,onSelect}:Props){
   const [opened,open]=useState<'graph'|'evolution'>()
-  if(!import.meta.env.DEV||import.meta.env.MODE!=='browser'||!oid(to))return null
+  if(!workspaceBrowser||!oid(to))return null
   return <div className="min-w-0">
     {(['graph','evolution'] as const).map(op=>{
       const Icon=op==='graph'?GitFork:FileDiff

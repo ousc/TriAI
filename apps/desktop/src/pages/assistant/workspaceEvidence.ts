@@ -1,8 +1,9 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {crossEvidence} from './crossEvidence'
 import type {SourceLink} from './selectionTools'
 
 export function workspaceEvidence(ctx:SourceLink,provider:string):SourceLink {
-  if(!import.meta.env.DEV||import.meta.env.MODE!=='browser'||'__TAURI_INTERNALS__' in window)return ctx
+  if(!workspaceBrowser||'__TAURI_INTERNALS__' in window)return ctx
   const ids=JSON.parse(ctx.scope)
   const repo=ctx.repo??(ids.length===2?ids[0]:undefined)
   if(!repo)return ctx

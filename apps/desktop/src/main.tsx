@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import Splash from './ui/brand/Splash'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -7,7 +8,7 @@ import './preview/desktop.css'
 import { diagnose } from './api/diagnostics'
 
 // Vite replaces MODE at build time. The release graph has no fixture imports.
-const entry = import.meta.env.DEV && import.meta.env.MODE==='browser' && !('__TAURI_INTERNALS__' in window)
+const entry = workspaceBrowser && !('__TAURI_INTERNALS__' in window)
   ? import('./browser-dev/Workspace').then(module=>module.BrowserWorkspace)
   : import.meta.env.MODE === 'web'
   ? import('./web/WebApp').then(module=>module.WebApp)

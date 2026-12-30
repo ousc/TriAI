@@ -1,3 +1,4 @@
+import {workspaceBrowser} from '@/api/workspaceBrowser'
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react'
 import {Link2,BookOpen} from 'lucide-react'
 import {DocumentCitation} from '../../components/kokonutui/ai-citations'
@@ -7,7 +8,7 @@ import type {UsagePin} from './Usages'
 import {isMarkdown,links,position,verify,type Load,type ManualLink,type Span} from './linkStore'
 import './related-knowledge.css'
 
-const CrossReferences=import.meta.env.DEV && import.meta.env.MODE==='browser'
+const CrossReferences=workspaceBrowser
   ? lazy(()=>import('../../browser-dev/CrossReferences')) : null
 
 type Props={
