@@ -426,7 +426,7 @@ pub fn anchor(d: &Duty, p: &Point, s: &Slice) -> Option<Value> {
         }
         _ => return None,
     };
-    let mut witnesses = vec![&p.guard, &p.effect];
+    let mut witnesses = vec![&p.guard, &p.effect, &p.decl];
     if !witnesses.contains(&proof) {
         witnesses.push(proof)
     }
