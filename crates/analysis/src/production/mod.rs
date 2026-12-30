@@ -30,3 +30,6 @@ pub mod denominator;
 pub mod read_trace;
 pub mod grammar_rules;
 pub mod alignment;
+pub mod boundary_inventory;
+pub mod lowering_evidence;
+pub mod architecture;
