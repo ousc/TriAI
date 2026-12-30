@@ -54,6 +54,20 @@ function recover() {
   for (const id of pending.keys()) void inWebView(id)
 }
 
+// Fetch the engine while the repository tree opens. No file data is requested.
+export function warmRenderer() {
+  if (worker || fallback || typeof Worker === 'undefined') return
+  try {
+    worker = new Worker(new URL('./render.worker.ts', import.meta.url), {type:'module'})
+    worker.onmessage = ({data}) => {
+      if (data.error) void inWebView(data.id)
+      else finish(data.id, data.html)
+    }
+    worker.onerror = recover
+    worker.onmessageerror = recover
+  } catch { recover() }
+}
+
 export function renderDocument(body: string, receive: Callback) {
   const hit=rendered.get(body)
   if(hit!==undefined){
@@ -73,15 +87,8 @@ export function renderDocument(body: string, receive: Callback) {
   if (fallback) void inWebView(id)
   else {
     try {
-      if (!worker) {
-        worker = new Worker(new URL('./render.worker.ts', import.meta.url), {type:'module'})
-        worker.onmessage = ({data}) => {
-          if (data.error) void inWebView(data.id)
-          else finish(data.id, data.html)
-        }
-        worker.onerror = recover
-        worker.onmessageerror = recover
-      }
+      warmRenderer()
+      if (!worker) throw Error('WORKER_UNAVAILABLE')
       worker.postMessage({id,body})
     } catch { recover() }
   }

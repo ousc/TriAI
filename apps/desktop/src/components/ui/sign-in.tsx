@@ -10,7 +10,7 @@ import './sign-in.css'
 
 const Workspace=lazy(()=>import('../../browser-dev/Workspace').then(m=>({default:m.BrowserWorkspace})))
 type Reply={user?:User;first?:boolean;register?:boolean;platform?:string;url?:string;code?:string;interval?:number;pending?:boolean}
-const errors:Record<string,string>={BAD_LOGIN:'账号或密码错误',INVALID_CODE:'安装验证码不正确',ACCOUNT_EXISTS:'账号已存在',INVALID_ACCOUNT:'账号须为 3–48 位字母、数字、点、横线或下划线',WEAK_PASSWORD:'密码至少 10 位',DISABLED:'账号已停用',EXPIRED:'认证已过期，请重新登录',DENIED:'未获得授权',ADMIN_REQUIRED:'请先创建管理员'}
+const errors:Record<string,string>={IO:'服务器未能连接授权平台，请稍后重试',CLIENT:'OAuth 应用配置无效，请联系管理员',BAD_LOGIN:'账号或密码错误',INVALID_CODE:'安装验证码不正确',ACCOUNT_EXISTS:'账号已存在',INVALID_ACCOUNT:'账号须为 3–48 位字母、数字、点、横线或下划线',WEAK_PASSWORD:'密码至少 10 位',DISABLED:'账号已停用',EXPIRED:'认证已过期，请重新登录',DENIED:'未获得授权',ADMIN_REQUIRED:'请先创建管理员'}
 export function SignInPage(){
  const [state,set]=useState<Reply>()
  const [busy,wait]=useState(false)

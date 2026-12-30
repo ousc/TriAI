@@ -37,14 +37,14 @@ export function McpDomain(){
  </section>
 }
 function status(k:Key){
- return k.revoked?'已吊销':k.discovered?'已发现工具':k.initialized?'已握手':k.configured?'等待握手':'待配置'
+ return k.revoked?'已吊销':k.pending&&k.configured?'等待轮换':k.discovered?'已发现工具':k.initialized?'已握手':k.configured?'等待握手':'待配置'
 }
 export function RemoteKeys({client}:{client:'codex'|'claude'}){
  const user=useContext(Account)
  const [data,set]=useState<Response>()
  const [invite,issue]=useState<Issued>()
  useEffect(()=>{if(invite){const t=setTimeout(()=>issue(undefined),600000);return ()=>clearTimeout(t)}},[invite])
- const [modal,show]=useState<'edit'|'prompt'|'revoke'|'delete'>()
+ const [modal,show]=useState<'rotate'|'edit'|'prompt'|'revoke'|'delete'>()
  const [id,select]=useState('')
  const [ids,pick]=useState<string[]>([])
  const [filter,search]=useState('')
@@ -83,7 +83,7 @@ export function RemoteKeys({client}:{client:'codex'|'claude'}){
   const code=invite?.id===k.id?invite.code:undefined
   if(!code||!data)return null
   const text=[
-   '请为 '+name+' 自动配置 TriAI 的 Streamable HTTP MCP 服务，名称 triai-'+k.id.slice(0,8)+'。保留其他服务配置。',
+   (k.configured?'请替换同名服务的旧凭据，不要重复添加服务。':'')+'请为 '+name+' 自动配置 TriAI 的 Streamable HTTP MCP 服务，名称 triai-'+k.id.slice(0,8)+'。保留其他服务配置。',
    '服务地址 '+data.origin+'/mcp。仅允许查询已授权仓库，禁止修改源码。',
    '一次性接入码 '+code+'（10 分钟内有效）。用 POST '+data.origin+'/mcp/enroll 兑换，接入码放在 Authorization: Bearer 请求头。禁止重定向，不要打印响应或把密钥写入项目。',
    '将响应中的 token 安全保存到当前用户的凭据存储，作为后续 MCP 请求的 Bearer Token。'+(client==='codex'?'使用 bearer_token_env_var 绑定用户环境变量。':'使用用户级 HTTP MCP 配置，以环境变量提供 Authorization。'),
@@ -98,14 +98,14 @@ export function RemoteKeys({client}:{client:'codex'|'claude'}){
  if(!can)return <section className="aux-card"><h2>MCP 接入</h2>请联系管理员开通 MCP 接入权限。</section>
  const choices=data?.repositories.filter(r=>r.name.toLowerCase().includes(filter.toLowerCase()))??[]
  return <section className="aux-card">
-  <h2><KeyRound/>MCP 接入<span className="grow"/><Button disabled={!data||busy} onClick={()=>edit()}><Plus/>创建 Key</Button></h2>
+  <h2><KeyRound/>MCP 接入<span className="grow"/><Button disabled={!data||busy} onClick={()=>edit()}><Plus style={{color:"inherit"}}/>创建 Key</Button></h2>
   {data&&<small>{data.origin}/mcp · {user?.name} 的工作区</small>}
   {error&&<p role="alert">{error}</p>}
   {data&&!data.keys.length&&<div className="preferences-row">尚未配置 {name}</div>}
   {data?.keys.map(k=><div key={k.id} className="grid min-w-0 gap-2 border-b py-4">
    <div className="flex flex-wrap items-center gap-3"><strong>{k.name}</strong><span>{status(k)}</span><span className="grow"/>
     {!k.revoked?<><Button size="sm" variant="outline" disabled={busy} onClick={()=>edit(k)}>修改范围与限速</Button>
-     <Button size="sm" variant="outline" disabled={busy} onClick={()=>void request('issue',{id:k.id})}>生成接入提示词</Button>
+     <Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(k.configured){select(k.id);show('rotate')}else void request('issue',{id:k.id})}}>{k.configured?'轮换 Key':'生成接入提示词'}</Button>
      <Button size="sm" variant="ghost" onClick={()=>{select(k.id);show('revoke')}}>吊销</Button></>:null}
     <Button size="sm" variant="ghost" onClick={()=>{select(k.id);show('delete')}}>删除</Button>
    </div>
@@ -115,8 +115,8 @@ export function RemoteKeys({client}:{client:'codex'|'claude'}){
    {!k.revoked&&invite?.id===k.id&&modal!=='prompt'&&prompt(k)}
   </div>)}
   <Dialog open={!!modal} onOpenChange={open=>{if(!open)show(undefined)}}>
-   <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-xl" aria-describedby={undefined}>
-    <DialogTitle>{modal==='edit'?current?'修改 Key':'配置接入':modal==='prompt'?name+' · 接入提示词':modal==='delete'?'删除 Key':'吊销 Key'}</DialogTitle>
+   <DialogContent className={modal==='edit'?'mcp-scope-dialog sm:max-w-xl':'max-h-[88dvh] overflow-y-auto sm:max-w-xl'} aria-describedby={undefined}>
+    <DialogTitle>{modal==='edit'?current?'修改 Key':'配置接入':modal==='prompt'?name+' · 接入提示词':modal==='rotate'?'轮换 Key':modal==='delete'?'删除 Key':'吊销 Key'}</DialogTitle>
     {modal==='edit'&&<form className="grid gap-4" onSubmit={e=>{
      e.preventDefault()
      const form=new FormData(e.currentTarget)
@@ -128,15 +128,19 @@ export function RemoteKeys({client}:{client:'codex'|'claude'}){
      <strong>工作区授权 · 只读 · 已选 {ids.length}</strong>
      <Input value={filter} onChange={e=>search(e.target.value)} placeholder="搜索仓库"/>
      <div className="flex gap-2"><Button type="button" variant="outline" size="sm" onClick={()=>pick([...new Set([...ids,...choices.map(r=>r.id)])])}>全选当前结果</Button><Button type="button" variant="ghost" size="sm" onClick={()=>pick([])}>清空</Button></div>
-     <div className="max-h-[30vh] overflow-y-auto">{choices.map(r=><label key={r.id} className="flex items-center gap-3 py-2">
+     <div className="mcp-scope-list">{choices.map(r=><label key={r.id} className="relative flex items-center gap-3 py-2">
       <Checkbox checked={ids.includes(r.id)} onCheckedChange={on=>pick(old=>on?[...old,r.id]:old.filter(x=>x!==r.id))}/>
       <span>{r.name}<small className="block">{r.branches.join('、')} · {r.dirs.join('、')||'全部目录'}</small></span>
      </label>)}</div>
-     <Button disabled={!ids.length||busy}>{current?'保存修改':'授权并生成接入提示词'}</Button>
+     <Button type="submit" disabled={!ids.length||busy}>{current?'保存修改':'授权并生成接入提示词'}</Button>
     </form>}
     {modal==='prompt'&&current&&<>
       <AIConnect title={name+' · MCP 接入'} release="" disabled={busy} state={current.discovered?'linked':'idle'} onCheck={()=>void request('list')}>{status(current)}</AIConnect>
       {prompt(current)??<small>接入码已使用或过期。需要重新接入时，请生成新的提示词。</small>}
+    </>}
+    {modal==='rotate'&&current&&<>
+     <p>为「{current.name}」生成新的接入提示词。之前未使用的接入码立即作废。新 Key 兑换成功后旧 Key 失效，授权范围、限速和调用统计保留。</p>
+     <Button disabled={busy} onClick={()=>void request('rotate',{id})}>确认轮换</Button>
     </>}
     {(modal==='delete'||modal==='revoke')&&current&&<>
      <p>{current.name} 将立即停止访问。{modal==='delete'?'调用统计也将删除。':'调用统计将保留。'}</p>

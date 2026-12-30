@@ -3,7 +3,7 @@ import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 import {join} from 'node:path'
 import {readFileSync,writeFileSync,unlinkSync,existsSync} from 'node:fs'
-import {pulls,disposePulls} from './dev-pulls.mjs'
+import {clients,pulls,disposePulls} from './dev-pulls.mjs'
 
 const permissions=['read','ai','mcp','index','sync','add','remove','storage','hosting','export']
 const digest=v=>createHash('sha256').update(v).digest('hex')
@@ -20,9 +20,15 @@ export function accounts(dir){
  db.exec(`CREATE TABLE IF NOT EXISTS users(
  id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, salt TEXT, password BLOB,
  identity TEXT UNIQUE, platform TEXT, admin INTEGER, enabled INTEGER, rights TEXT);
+ CREATE TABLE IF NOT EXISTS oauth_clients(provider TEXT PRIMARY KEY,client TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(key TEXT PRIMARY KEY,user TEXT,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON sessions(expires)`)
  const sql=q=>db.prepare(q)
+ function oauthClients(){
+  const values={...clients}
+  for(const {provider,client} of sql('SELECT * FROM oauth_clients').all())values[provider]=client
+  return values
+ }
  const first=()=>!sql('SELECT 1 FROM users LIMIT 1').get()
  const code=join(dir,'admin-code')
  if(first()&&!existsSync(code))writeFileSync(code,randomBytes(16).toString('hex')+'\n',{flag:'wx',mode:0o600})
@@ -62,7 +68,7 @@ export function accounts(dir){
    if(!['github','gitcode'].includes(a.provider))fail('BAD_FRAME')
    forget(key)
    const secret=token(),id=digest(secret),flow={provider:a.provider}
-   const result=await pulls(flow,{provider:a.provider,op:'login'})
+   const result=await pulls(flow,{provider:a.provider,op:'login'},oauthClients())
    flow.timer=setTimeout(()=>forget(id),900000)
    pending.set(id,flow)
    setCookie(res,'__Host-enroll',secret,900)
@@ -105,6 +111,17 @@ export function accounts(dir){
  }
  function manage(actor,a){
   if(!actor.admin)fail('PERMISSION')
+  if(a.op==='oauth'){
+   if(a.provider!==undefined){
+    if(!Object.hasOwn(clients,a.provider))fail('BAD_FRAME')
+    if(a.client===null)sql('DELETE FROM oauth_clients WHERE provider=?').run(a.provider)
+    else{
+     if(typeof a.client!=='string'||!/^[a-zA-Z0-9._-]{1,256}$/.test(a.client))fail('BAD_FRAME')
+     sql('INSERT OR REPLACE INTO oauth_clients VALUES(?,?)').run(a.provider,a.client)
+    }
+   }
+   return oauthClients()
+  }
   if(a.op==='save'){
    const u=lookup(a.id)
    if(!u||u.admin||typeof a.enabled!=='boolean'||!Array.isArray(a.rights)||a.rights.some(r=>!permissions.includes(r)))fail('BAD_FRAME')
@@ -117,7 +134,7 @@ export function accounts(dir){
   const u=lookup(id)
   return !!u?.enabled&&(!!u.admin||JSON.parse(u.rights).includes(right))
  }
- return {auth,signed,manage,allowed}
+ return {auth,signed,manage,allowed,oauthClients}
 }
 export function requireRights(user,op,a){
  const check=r=>{if(!user.rights.includes(r))fail('PERMISSION')}

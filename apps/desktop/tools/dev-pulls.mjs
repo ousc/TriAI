@@ -7,7 +7,7 @@ const github = 'https://api.github.com'
 const gitcode = 'https://api.gitcode.com/api/v5'
 const callbacks = new Map()
 const callback = process.env.TRIAI_ORIGIN ? process.env.TRIAI_ORIGIN+'/__triai/oauth/callback' : 'http://127.0.0.1:51879/callback'
-const clients = {
+export const clients = {
   github: process.env.TRIAI_GITHUB_CLIENT_ID ?? 'Ov23lii9r18KKsWgM6At',
   gitcode: process.env.TRIAI_GITCODE_CLIENT_ID ?? 'c85a958a90dd452fa36ffc1973cc4f52',
 }
@@ -44,11 +44,18 @@ async function request(url, token, fields) {
     headers.Authorization = 'Bearer ' + token
   }
   const limit = fields ? 65536 : 33554432
-  const response = await fetch(url, {
+  const send = () => fetch(url, {
     method:fields ? 'POST' : 'GET', headers, redirect:'error',
     body:fields ? new URLSearchParams(fields) : undefined,
     signal:AbortSignal.timeout(fields ? 25000 : 30000),
-  }).catch(() => fail('IO'))
+  })
+  // Retry only connection setup failures, never replay an ambiguous token exchange.
+  const response = await send().catch(async error => {
+    if (url.startsWith('https://github.com/login/') &&
+        ['UND_ERR_CONNECT_TIMEOUT','ETIMEDOUT','EAI_AGAIN'].includes(error.cause?.code))
+      return send().catch(() => fail('IO'))
+    fail('IO')
+  })
   if (response.status !== 200) {
     await response.body?.cancel().catch(() => {})
     fail(({401:'AUTH',403:'DENIED',404:'ABSENT',429:'RATE'})[response.status] || 'IO')
@@ -224,12 +231,12 @@ function endpoint(host, op, {repo, number, page=1, base, head, path, ref}) {
   fail()
 }
 
-export async function pulls(session, {provider, op, params = {}}) {
+export async function pulls(session, {provider, op, params = {}}, defaults=clients) {
   if (!['github','gitcode'].includes(provider) || !params || typeof params !== 'object' || Array.isArray(params)) fail()
   if (!slots.has(session)) slots.set(session, {github:{}, gitcode:{}})
   const slot = slots.get(session)[provider]
   const host = provider === 'github' ? github : gitcode
-  const client = clients[provider]
+  const client = defaults[provider]
   switch (op) {
     case 'status':
       return {login:slot.manual?slot.manualLogin:slot.oauthLogin,manual:!!slot.manual, oauth:!!slot.oauth, connected:!!(slot.manual || slot.oauth), client}

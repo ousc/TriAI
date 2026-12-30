@@ -29,7 +29,7 @@ async function dispatch(session,op,args){
   case 'storage':return session.storage(args)
   case 'authorize':return session.authorize(args)
   case 'revoke':return session.remove(args)
-  case 'pulls':return pulls(session,args)
+  case 'pulls':return pulls(session,args,users.oauthClients())
   case 'models':return inspectAgent(args.provider)
   case 'acp':return acpTurn(session,args)
  }

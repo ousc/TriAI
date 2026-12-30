@@ -74,7 +74,8 @@ export function mcp({root,port,allowed,catalog,execute}){
     sql('DELETE FROM hits WHERE id=?').run(old.id)
    }else if(a.op==='revoke'){
     sql('UPDATE grants SET revoked=1,digest=NULL,invite=NULL WHERE id=?').run(old.id)
-   }else if(a.op==='issue'){
+   }else if(a.op==='issue'||a.op==='rotate'){
+    if(Boolean(old.digest)!==(a.op==='rotate'))fail('STALE')
     const code=secret()
     sql('UPDATE grants SET invite=?,until=? WHERE id=?').run(hash(code),Date.now()+600000,old.id)
     issued={code,id:old.id}
@@ -94,8 +95,8 @@ export function mcp({root,port,allowed,catalog,execute}){
     }
    }else fail('BAD_FRAME')
   }
-  const keys=sql('SELECT id,name,scope,rpm,parallel,revoked,initialized,discovered,last,tool,calls,errors,limited,digest IS NOT NULL AS configured,invite IS NOT NULL AS pending FROM grants WHERE owner=? AND client=? ORDER BY rowid DESC')
-   .all(user.id,a.client).map(({scope,...r})=>({...r,scope:JSON.parse(scope)}))
+  const keys=sql('SELECT id,name,scope,rpm,parallel,revoked,initialized,discovered,last,tool,calls,errors,limited,digest IS NOT NULL AS configured,invite IS NOT NULL AND until>? AS pending FROM grants WHERE owner=? AND client=? ORDER BY rowid DESC')
+   .all(Date.now(),user.id,a.client).map(({scope,...r})=>({...r,scope:JSON.parse(scope)}))
   return {origin:origin(),repositories:repoRows.map(scope),keys,issued}
  }
  async function serve(req,res){

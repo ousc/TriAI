@@ -23,6 +23,13 @@ test('bootstrap and account lifetimes',async t=>{
  req.headers.cookie=cookie.split(';')[0]
  const actor=users.signed(req)
  assert(actor.admin)
+ const query={op:'oauth'}
+ assert.throws(()=>users.manage({admin:false},query),/PERMISSION/)
+ const defaults=users.manage(actor,query)
+ const override={...query,provider:'gitcode',client:'other-app'}
+ assert.equal(users.manage(actor,override).gitcode,'other-app')
+ assert.equal(accounts(dir).oauthClients().gitcode,'other-app')
+ assert.deepEqual(users.manage(actor,{...override,client:null}),defaults)
  await assert.rejects(auth({...profile,code}),/AUTH/)
  assert.throws(()=>users.manage(actor,{op:'save',id:actor.id,enabled:false,rights:[]}),/BAD_FRAME/)
  const previous=req.headers.cookie

@@ -9,6 +9,7 @@ import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 import { createFolders, SourceTree } from './SourceTree'
 import Documents from './Documents'
+import {warmRenderer} from './renderClient'
 import { fileOutline } from './outline'
 import { sourceTargets } from './sourceTargets'
 import {clearSite,expandedFolders,lastReading,lastSite,remember,rememberSite,type Reading} from './sourceSession'
@@ -116,6 +117,7 @@ export function RepositorySource({pin, onFiles}: {pin: Pin; onFiles?: OnFiles}) 
 }
 
 function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles?: OnFiles }) {
+  useEffect(warmRenderer,[])
   const [site, find] = useState<Site>()
   const filesCallback = useRef(onFiles)
   filesCallback.current = onFiles

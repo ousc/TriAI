@@ -119,7 +119,8 @@ export function useCode(name: string, lines: string[], interactive=false, symbol
       if (m[0].length >= fence.length) fence = m[0] + '`'
     }
     const input = fence + lang + '\n' + source + '\n' + fence
-    return renderDocument(input,html => {
+    let detach: (()=>void)|undefined
+    const cancel=renderDocument(input,html => {
       if (!html) return
       const elements = cleanCode(html).querySelectorAll<HTMLElement>('pre.codehl code .codehl-line')
       const rows = Array.from(elements, (el, index) => {
@@ -130,9 +131,21 @@ export function useCode(name: string, lines: string[], interactive=false, symbol
           return {end,blocked:nonCode(node),color:node instanceof HTMLElement ? node.style.color : ''}
         })
       })
-      const selected = window.getSelection()
-      if (!selected || selected.isCollapsed || !selected.anchorNode?.parentElement?.closest('.rawdoc')) set({ lines, rows })
+      // Painting replaces text nodes. Defer while copying, then apply the same result.
+      function paintWhenIdle(){
+        const selected=window.getSelection()
+        const anchor=selected?.anchorNode
+        if (selected && !selected.isCollapsed && (anchor instanceof Element?anchor:anchor?.parentElement)?.closest('.rawdoc')) {
+          document.addEventListener('selectionchange',paintWhenIdle)
+          detach=()=>document.removeEventListener('selectionchange',paintWhenIdle)
+          return
+        }
+        detach?.()
+        set({lines,rows})
+      }
+      paintWhenIdle()
     })
+    return ()=>{cancel?.();detach?.()}
   }, [name, lines])
   const paint = result?.lines === lines ? result.rows : undefined
   const ids=useMemo(()=>name && interactive ? sourceTargets(name,lines,symbols) : undefined,[name,lines,interactive,symbols])

@@ -33,7 +33,7 @@ export function Account({id,initial,expired=false,onUpdate}:{
    if(!active)return
    set(value)
    let saved=''
-   try{saved=localStorage.getItem(key)||''}catch{/* optional preference */}
+   try{if(import.meta.env.MODE!=='web')saved=localStorage.getItem(key)||''}catch{/* optional preference */}
    configure(saved||value.client||'')
   }).catch(e=>{if(active)fail(errorLabel(e))}).finally(()=>{if(active)wait(null)})
   return ()=>{active=false;live.current=false}
@@ -47,7 +47,7 @@ export function Account({id,initial,expired=false,onUpdate}:{
   let navigated=false
   try{
    if(tab)tab.opener=null
-   const result=await api<Login>(id,'login',{client:value})
+   const result=await api<Login>(id,'login',import.meta.env.MODE==='web'?{}:{client:value})
    if(!live.current)return
    if(!('login' in result)){
     if(tab){
@@ -71,7 +71,7 @@ export function Account({id,initial,expired=false,onUpdate}:{
      next=reply.interval
     }
    }
-   try{localStorage.setItem(key,value)}catch{/* session only */}
+   try{if(import.meta.env.MODE!=='web')localStorage.setItem(key,value)}catch{/* session only */}
   }finally{if(tab&&!navigated)tab.close()}
  }
  async function update(op:Operation){
@@ -101,7 +101,7 @@ export function Account({id,initial,expired=false,onUpdate}:{
    <span className="pr-auth-state" role="status">{busy==='login'?'等待浏览器授权':expired?(manual?'Token 已失效':'登录已失效'):manual?(oauth?'Token 优先':'Token 已启用'):oauth?'OAuth 已登录':busy==='status'?'':'未登录'}</span>
    <Button variant="ghost" size="sm" disabled={!!busy} aria-expanded={panel==='token'} onClick={()=>toggle('token')}>{manual?'管理 Token':'配置 Token'}</Button>
    <Button variant={loggedIn?'secondary':'default'} size="sm" disabled={!!busy} onClick={()=>update(loggedIn?'logout':'login')}>{loggedIn?'退出登录':expired&&oauth?'重新登录':'OAuth 登录'}</Button>
-   <Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={id+' OAuth 设置'} aria-expanded={panel==='client'} onClick={()=>toggle('client')}><Settings2/></Button>
+   {import.meta.env.MODE!=='web'&&<Button variant="ghost" size="icon-sm" disabled={!!busy} aria-label={id+' OAuth 设置'} aria-expanded={panel==='client'} onClick={()=>toggle('client')}><Settings2/></Button>}
   </div>
   {code&&<div role="status" className="pr-auth-edit">GitHub 设备码 <strong>{code}</strong></div>}
   {panel==='client'&&<div className="pr-auth-edit">

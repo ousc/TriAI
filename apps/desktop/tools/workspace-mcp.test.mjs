@@ -53,7 +53,18 @@ test('MCP one-time enrollment, live grants, discovery, limits and revocation',as
  assert.equal((await inflight).statusCode,403)
  assert.equal((await send(token,'tools/list')).statusCode,401)
  grant=true
+ await assert.rejects(manage('issue',{id}),/STALE/)
+ const first=await manage('rotate',{id})
+ const second=await manage('rotate',{id})
+ assert.equal((await send(first.issued.code)).statusCode,401)
+ assert.equal((await send(token,'tools/list')).statusCode,200)
+ const replacement=(await send(second.issued.code)).body.token
+ assert.equal((await send(token,'tools/list')).statusCode,401)
+ assert.equal((await key()).initialized,null)
+ assert.equal((await send(replacement,'initialize')).statusCode,200)
+ assert.equal((await key()).scope[0].name,'b')
  await manage('revoke',{id})
+ assert.equal((await send(replacement,'tools/list')).statusCode,401)
  assert.equal((await send(token,'tools/list')).statusCode,401)
  assert.equal((await key()).calls,3)
  await manage('delete',{id})
