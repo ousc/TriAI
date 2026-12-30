@@ -43,3 +43,48 @@ it('ignores a cancelled read before any native request',async()=>{
   await expect(loadAtlasData({signal:AbortSignal.abort()})).rejects.toThrow()
   expect(invoke).not.toHaveBeenCalled()
 })
+
+const request={architecture:{repo:to.repo,commit:to.commit},pins:[{name:to.repo,branch:'main',commit:to.commit}]}
+const code='fn read()'
+const textKey=[to.repo,to.commit,to.path].join('/')
+const proof={file:{repo:to.repo,path:to.path,commit:to.commit,config:'cfg'},line:1,text:code,start:0,end:code.length}
+const component={repo:to.repo,stage:'AR02',kind:'component',subject:'reader',object:'Reader',condition:'',status:'declared',
+  target_repo:'',gap:'',attrs:{members:JSON.stringify([to.path])},evidence:[proof]}
+const hierarchy=[{repo:to.repo,commit:to.commit,config:'cfg',schema:1,rules:'1'.repeat(64),revision:'2'.repeat(64),shared:[],
+  nodes:[{kind:'subsystem',parent:null,path:'lib',sample:to.path},{kind:'component',parent:0,path:'lib',fact:'reader'}]}]
+const detail={release:'service',repositories:[repositories[1]],warnings:[],links:[],texts:{[textKey]:code},architecture:[component],hierarchy}
+it('requests scoped native architecture with citations only for a single selected revision',async()=>{
+  const invoke=provide(detail)
+  expect(await loadAtlasData(request)).toMatchObject(detail)
+  expect(invoke).toHaveBeenCalledWith('triai_atlas',{pins:request.pins,architectureRepo:to.repo,architectureCommit:to.commit})
+  expect(await loadAtlasData({pins:request.pins})).not.toHaveProperty('texts')
+  await expect(loadAtlasData({...request,pins:[]})).rejects.toThrow()
+  expect(invoke).toHaveBeenCalledTimes(2)
+})
+it('keeps architecture on the first browser evidence page through pagination',async()=>{
+  vi.stubEnv('MODE','browser')
+  const link={...edge,source:to.repo,sourceCommit:to.commit,from:to.path,line:1,sourceLastLine:1,text:code,
+    endLine:1,targetLastLine:1,targetText:code,kind:'interface',resource:'导入声明'}
+  try{
+    const fetch=vi.fn(async (_:string,{body}:{body:string})=>{
+      const {offset}=JSON.parse(body)
+      const result={...(offset?{release:detail.release,links:[{...link,resource:"接口"}]}:{...detail,links:[link]}),batches:[],items:[],next:offset?null:1}
+      return {ok:true,json:async()=>({result})}
+    })
+    vi.stubGlobal('fetch',fetch)
+    expect(await loadAtlasData(request)).toMatchObject({...detail,links:[link,{...link,resource:"接口"}]})
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({architectureRepo:to.repo,architectureCommit:to.commit})
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({architectureRepo:to.repo,architectureCommit:to.commit,offset:1})
+  }finally{vi.unstubAllEnvs()}
+})
+it('rejects architecture from another revision, unauthorized text and quotations absent from the granted source',async()=>{
+  for(const invalid of [
+    {architecture:[{...component,evidence:[{...proof,file:{...proof.file,commit:from.commit}}]}]},
+    {hierarchy:[{...hierarchy[0],commit:from.commit}]},
+    {texts:{...detail.texts,[textKey+'.other']:code}},
+    {texts:{[textKey]:'unrelated'}},
+  ]){
+    provide({...detail,...invalid})
+    await expect(loadAtlasData(request)).rejects.toThrow()
+  }
+})

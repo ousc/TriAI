@@ -11,16 +11,17 @@ export type AtlasRepository={
   repo:string;commit:string;branch?:string;files:string[];web?:string;url?:string;includeDirs?:string[]
 }
 export type AtlasSnapshot={
+  texts?:Record<string,string>
   hierarchy?:import("../pages/architecture/hierarchy").Hierarchy[]
   architecture?:import('../pages/architecture/model').Fact[]
   release:string;repositories:AtlasRepository[];links:AtlasLink[];warnings:string[];pending?:boolean
 }
 type Pin={workspace?:string;repository?:string;name:string;branch:string;commit:string;url?:string|null}
-type Options={service?:Service;workspace?:string;release?:string;signal?:AbortSignal;pins?:readonly Pin[]}
+type Options={architecture?:{repo:string;commit:string};service?:Service;workspace?:string;release?:string;signal?:AbortSignal;pins?:readonly Pin[]}
 type FileOptions=Options & {repo:string;commit:string;path:string;branch?:string;url?:string|null;repository?:string}
 type Endpoint={repo:string;commit:string;path:string;start:number;end:number;excerpt:string}
 type Evidence={from:Endpoint;to:Endpoint;kind:string;stream:'docs'|'code';status:AtlasLink['status'];claim:string}
-type BrowserPage=Omit<AtlasSnapshot,'links'> & {items:Evidence[];next:number|null;batches:string[]}
+type BrowserPage=Omit<AtlasSnapshot,'links'> & {links?:AtlasLink[];items:Evidence[];next:number|null;batches:string[]}
 type Reply=AtlasSnapshot & {body?:string}
 type Port={invoke:(name:string,args:object)=>Promise<unknown>}
 const port=()=> (window as Window&{__TAURI_INTERNALS__?:Port}).__TAURI_INTERNALS__
@@ -48,20 +49,24 @@ export function projectEvidence({from:a,to:b,kind,stream,claim,status}:Evidence)
 
 async function discover(options:Options,file?:FileOptions):Promise<Reply>{
   const {pins,signal}=options
+  const request=options.architecture
+  if(request&&(file||pins?.length!==1||pins[0].name!==request.repo||pins[0].commit!==request.commit||!oid(request.commit)))invalid()
+  const scope=request?{architectureRepo:request.repo,architectureCommit:request.commit}:{}
   const point=file?{repo:file.repo,commit:file.commit,path:file.path,branch:file.branch,url:file.url}:{}
   const native=port()
   signal?.throwIfAborted()
   if(native){
-    const data=await native.invoke('triai_atlas',{...point,pins:pins?.map(({name,branch,commit})=>({name,branch,commit}))})
+    const data=await native.invoke('triai_atlas',{...scope,...point,pins:pins?.map(({name,branch,commit})=>({name,branch,commit}))})
     signal?.throwIfAborted()
     return data as Reply
   }
-  const args={op:'atlas',pins:pins?.map(({name,commit,branch,url})=>({name,commit,branch,url})),...point}
+  const args={op:'atlas',...scope,pins:pins?.map(({name,commit,branch,url})=>({name,commit,branch,url})),...point}
   const first=await post<BrowserPage>('evidence',args,signal)
   let page=first,offset=0
   const links:AtlasLink[]=[]
   for(;;){
-    if(!Array.isArray(page.items)||page.release!==first.release)invalid()
+    if(!Array.isArray(page.items)||page.release!==first.release||page.links!==undefined&&!Array.isArray(page.links))invalid()
+    for(const link of page.links??[])links.push(link)
     // Markdown hyperlinks have their own reader and are not semantic links.
     for(const row of page.items)if(row.kind!=='章节引用')links.push(projectEvidence(row))
     if(page.next===null)break
@@ -69,7 +74,7 @@ async function discover(options:Options,file?:FileOptions):Promise<Reply>{
     offset=page.next
     page=await post<BrowserPage>('evidence',{...args,offset,release:first.release,batches:first.batches},signal)
   }
-  return {release:first.release,repositories:first.repositories,links,pending:first.pending,warnings:first.warnings}
+  return {architecture:first.architecture,hierarchy:first.hierarchy,texts:first.texts,release:first.release,repositories:first.repositories,links,pending:first.pending,warnings:first.warnings}
 }
 
 const oid=(s:string)=>typeof s==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s)
@@ -119,7 +124,35 @@ async function load(options:Options,file?:FileOptions):Promise<AtlasSnapshot>{
     const pin=pins?.find(p=>p.name===r.repo&&p.commit===r.commit&&(!r.branch||r.branch===p.branch))
     return r.web||!pin?.url?r:{...r,web:pin.url}
   })
-  return {release:data.release,repositories,links,warnings,pending:data.pending}
+  const result:AtlasSnapshot={release:data.release,repositories,links,warnings,pending:data.pending}
+  if(options.architecture){
+    const {repo,commit}=options.architecture
+    const grant=repositories.find(r=>r.repo===repo&&r.commit===commit)
+    if(!grant)throw Error('FORBIDDEN')
+    const {validateSnapshot}=await import('../pages/architecture/knowledge')
+    function project({architecture,hierarchy,texts={}}:Pick<AtlasSnapshot,'architecture'|'hierarchy'|'texts'>){
+      const prefix=repo+'/'+commit+'/'
+      for(const [key,text] of Object.entries(texts)){
+        if(!key.startsWith(prefix)||!allowed.get(repo)?.(commit,key.slice(prefix.length))||typeof text!=='string')invalid()
+      }
+      validateSnapshot({...result,links:[],texts,architecture,hierarchy})
+      return {architecture,hierarchy,texts}
+    }
+    Object.assign(result,project(data))
+    // An imported package may provide evidence only within the live reader's
+    // grant. Never import its repository list, permissions, links or release.
+    if(!result.architecture?.length&&typeof indexedDB!=='undefined'){
+      try{
+        const {matchingArchitecture}=await import('../pages/architecture/atlasShelf')
+        const cached=await matchingArchitecture(repo,commit,grant.files,signal)
+        if(cached)Object.assign(result,project({...cached,texts:{...result.texts,...cached.texts}}))
+      }catch{
+        warnings.push('未能核对本地架构资料，已使用当前仓库数据')
+      }
+    }
+    signal?.throwIfAborted()
+  }
+  return result
 }
 
 export function loadAtlasData(options:Options={}):Promise<AtlasSnapshot>{

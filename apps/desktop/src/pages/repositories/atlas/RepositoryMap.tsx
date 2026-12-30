@@ -1,4 +1,4 @@
-import {RepositoryArchitecture} from '../../architecture/RepositoryArchitecture'
+import {LiveArchitecture,RepositoryArchitecture} from '../../architecture/RepositoryArchitecture'
 import {useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowLeft,Focus,LayoutGrid,Map as MapIcon,Maximize2,Minimize2,Minus,Plus,Search} from 'lucide-react'
 import {OrganizationBoard} from './OrganizationBoard'
@@ -68,12 +68,12 @@ export function RepositoryMap({pins,onOpen,release,query=''}:Props){
     {failed?'仓库地图读取失败':data?data.warnings.join(' · ')||'没有可查看的仓库':'正在读取仓库地图…'}
     {(failed||data)&&<Button variant="ghost" onClick={retry}>重新读取</Button>}
   </div>
-    :<MapView readFile={readFile} snapshot={data} onOpen={target=>onOpen({...target,
+    :<MapView livePins={selected} readFile={readFile} snapshot={data} onOpen={target=>onOpen({...target,
       branch:selected.find(p=>p.name===target.repo&&p.commit===target.commit)?.branch})}/>}
   </>
 }
 
-export function MapView({snapshot:source,onOpen,readFile}:{readFile:ReadFile;snapshot:AtlasSnapshot;onOpen:OpenSource}){
+export function MapView({snapshot:source,onOpen,readFile,livePins}:{livePins?:readonly Pin[];readFile:ReadFile;snapshot:AtlasSnapshot;onOpen:OpenSource}){
   const [hidden,hide]=useState(new Set<string>())
   const snapshot=useMemo(()=>{
     const repositories=source.repositories.filter(r=>!hidden.has(r.repo))
@@ -142,6 +142,7 @@ export function MapView({snapshot:source,onOpen,readFile}:{readFile:ReadFile;sna
     openArchitecture(repo)
   }
   const active=architecture&&snapshot.repositories.find(r=>r.repo===architecture)
+  const pin=active&&livePins?.find(p=>p.name===active.repo&&p.commit===active.commit)
   const options=snapshot.repositories.map(r=><SelectItem key={r.repo} value={r.repo}>{r.repo}</SelectItem>)
   return <>
     {active&&<div className="map-architecture">
@@ -154,7 +155,8 @@ export function MapView({snapshot:source,onOpen,readFile}:{readFile:ReadFile;sna
         </Select>
         <small>{active.commit.slice(0,12)}</small>
       </div>
-      <RepositoryArchitecture key={JSON.stringify([active.repo,active.commit])} snapshot={snapshot} repo={active.repo} onOpen={onOpen}/>
+      {pin?<LiveArchitecture key={JSON.stringify(pin)} pin={pin} files={active.files} onOpen={onOpen}/>:
+        <RepositoryArchitecture key={JSON.stringify([active.repo,active.commit])} snapshot={snapshot} repo={active.repo} onOpen={onOpen}/>}
     </div>}
     <div className="repo-map" style={active?{display:'none'}:undefined} data-expanded={expanded} data-grouped={grouped} onKeyDown={e=>{
     if(e.key==='Escape'){

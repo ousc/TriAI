@@ -142,6 +142,7 @@ test('live architecture reads only the selected repository when opened and opens
   await waitFor(()=>expect(loadAtlasData).toHaveBeenCalledTimes(1))
   const opts=vi.mocked(loadAtlasData).mock.calls[0][0]!
   expect(opts.pins).toEqual([pin])
+  expect(opts.architecture).toEqual({repo:pin.name,commit:pin.commit})
   const visit=vi.fn()
   const hasScroll='scrollIntoView' in HTMLElement.prototype
   window.addEventListener('triai:atlas-visit',visit)
@@ -162,4 +163,13 @@ test('live architecture reads only the selected repository when opened and opens
     window.removeEventListener('triai:atlas-visit',visit)
     if(!hasScroll)Reflect.deleteProperty(HTMLElement.prototype,'scrollIntoView')
   }
+})
+
+test('the live map requests one authorized repository when opening architecture',async()=>{
+  const pin={name:'guide',branch:'main',commit:a}
+  render(<MapView snapshot={data} readFile={vi.fn()} onOpen={()=>false} livePins={[pin,{name:'widget',branch:'main',commit:b}]}/>)
+  for(const name of ['切换视图','guide','系统架构'])fireEvent.click(screen.getByRole('button',{name}))
+  await waitFor(()=>expect(loadAtlasData).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(loadAtlasData).mock.calls[0][0]).toMatchObject({pins:[pin],architecture:{repo:pin.name,commit:pin.commit}})
+  await waitFor(()=>expect(screen.queryByText('正在读取仓库结构…')).toBeNull())
 })

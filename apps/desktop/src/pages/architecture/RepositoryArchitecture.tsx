@@ -38,7 +38,9 @@ export function RepositoryArchitecture({snapshot,repo,onOpen}:{snapshot:AtlasSna
 
 // The live view reads only the active version and the current reader grant.
 // Imported packages never supply repositories, links or file access here.
-export function LiveArchitecture({pin,files,visit}:{pin:Pin;files:readonly string[];visit:(path:string,line:number)=>void}){
+type LiveProps={pin:Pin;files:readonly string[]}&({visit:(path:string,line:number)=>void}|{onOpen:OpenSource})
+export function LiveArchitecture(props:LiveProps){
+  const {pin,files}=props
   const session=useContext(AssistantSession)
   const {name,commit,branch,url,workspace,repository}=pin
   const [data,set]=useState<AtlasSnapshot>()
@@ -48,7 +50,7 @@ export function LiveArchitecture({pin,files,visit}:{pin:Pin;files:readonly strin
     if(!commit)return
     const controller=new AbortController()
     set(undefined);fail(false)
-    void loadAtlasData({pins:[{name,commit,branch,url,workspace,repository}],service:session?.service,
+    void loadAtlasData({architecture:{repo:name,commit},pins:[{name,commit,branch,url,workspace,repository}],service:session?.service,
       workspace:session?.workspace,signal:controller.signal}).then(result=>{
       if(controller.signal.aborted)return
       if(result.repositories.some(r=>r.repo===name&&r.commit===commit))set(result)
@@ -63,9 +65,10 @@ export function LiveArchitecture({pin,files,visit}:{pin:Pin;files:readonly strin
     {failed?<div role="status">关联数据暂不可用。{files.length?'当前仅显示文件结构。':''}
       <Button variant="ghost" size="sm" onClick={()=>retry(n=>n+1)}>重新读取</Button></div>:
       !data&&<p role="status">正在读取仓库结构…</p>}
-    {(data||!!files.length)&&<RepositoryArchitecture snapshot={snapshot} repo={name} onOpen={target=>{
+    {(data||failed&&!!files.length)&&<RepositoryArchitecture snapshot={snapshot} repo={name} onOpen={target=>{
       if(target.repo!==name||target.commit!==commit)return false
-      visit(target.path,target.line)
+      if('onOpen' in props)return props.onOpen(target)
+      props.visit(target.path,target.line)
       return true
     }}/>}
   </>

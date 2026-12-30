@@ -91,7 +91,14 @@ export async function decodeKnowledge(file:Blob){
 // included immutable text, not a same-named file in the user's workspace.
 export function readKnowledge(raw:unknown):Knowledge{
   const data=raw as Knowledge & {schema:string}
-  ensure(data?.schema==='triai.atlas/1'&&oid(data.release)&&Array.isArray(data.repositories)&&data.repositories.length&&
+  ensure(data?.schema==='triai.atlas/1'&&oid(data.release))
+  return validateSnapshot(data)
+}
+
+// Live readers carry a service release identifier, not the package digest.
+// Both sources must bind declarations and hierarchy quotes to the same files.
+export function validateSnapshot(data:Knowledge):Knowledge{
+  ensure(Array.isArray(data.repositories)&&data.repositories.length&&
     Array.isArray(data.links)&&data.texts&&typeof data.texts==='object')
   const files=new Map<string,Set<string>>()
   const pins=new Map<string,string>()
