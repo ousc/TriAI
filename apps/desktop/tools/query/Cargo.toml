@@ -1,0 +1,10 @@
+[package]
+name = "triai-query-store"
+edition = "2021"
+version = "0.1.0"
+
+[workspace]
+
+[dependencies]
+redb = "=2.4.0"
+serde_json = "1"

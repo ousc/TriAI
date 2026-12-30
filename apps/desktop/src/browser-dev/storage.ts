@@ -1,7 +1,7 @@
 import {manifest,parseManifest,type ManifestItem} from '../pages/repositories/RepositoryManifest'
 
 export {repositoryViewKey} from '../navigation/useSessionTab'
-const key='triai.browser.repositories.v1'
+const key='triai.browser.repositories.v1'+(document.documentElement.dataset.account??'')
 export function readCatalog():ManifestItem[]{
   const saved=localStorage.getItem(key)
   return saved===null?[]:parseManifest(saved)

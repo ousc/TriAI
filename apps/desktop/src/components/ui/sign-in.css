@@ -1,0 +1,27 @@
+.tri-sign{display:flex;height:100dvh;width:100%;background:var(--background,#fff);color:var(--foreground,#18181b);font-size:14px}
+.tri-sign section{flex:1;display:flex;overflow:auto;padding:32px;box-sizing:border-box}
+.tri-form{margin:auto;width:min(100%,430px);display:grid;gap:22px;animation:signrise .36s ease-out}
+.tri-form h1{font-size:clamp(32px,4vw,48px);letter-spacing:-.04em;font-weight:500;line-height:1.15}
+.tri-form p,.tri-form small,.tri-or{color:var(--muted-foreground,#71717a)}
+.tri-form small{text-align:center;font-size:13px}
+.tri-form form,.tri-flow{display:grid;gap:18px}
+.tri-form label{display:grid;gap:7px;font-weight:500}
+.tri-form input,.tri-form button{box-sizing:border-box;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:16px;padding:15px 16px;width:100%;font-size:15px}
+.tri-form input{background:color-mix(in srgb,currentColor 4%,transparent);outline-color:#9c83e8}
+.tri-form label span{position:relative}
+.tri-form label button{position:absolute;right:6px;top:4px;border:none;padding:12px;width:auto}
+.tri-form svg,.tri-form img{height:20px;width:20px}
+.tri-form button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:500}
+.tri-form button:hover{background:color-mix(in srgb,currentColor 6%,transparent)}
+.tri-form .tri-primary{background:var(--foreground,#18181b);color:var(--background,#fff)}
+.tri-form .tri-primary:hover{opacity:.9;background:var(--foreground,#18181b)}
+.tri-form button:disabled{opacity:.6;cursor:wait}
+.tri-or,.tri-providers{display:flex;align-items:center;gap:16px}
+.tri-or:before,.tri-or:after{content:'';height:1px;background:currentColor;opacity:.22;flex:1}
+.tri-sign aside{flex:1;background-size:cover;background-position:center;margin:16px;border-radius:24px}
+.tri-flow strong{font-size:32px;letter-spacing:.1em}
+.tri-flow a{color:#8561db}
+.tri-form [role=alert]{color:#d44848}
+@keyframes signrise{from{opacity:0;transform:translateY(8px)}}
+@media(max-width:767px){.tri-sign aside{display:none}}
+@media(prefers-color-scheme:dark){.tri-form img[alt=""]:first-child{background:white;border-radius:50%}}

@@ -5,7 +5,8 @@ import {createHash, randomBytes} from 'node:crypto'
 const slots = new WeakMap()
 const github = 'https://api.github.com'
 const gitcode = 'https://api.gitcode.com/api/v5'
-const callback = 'http://127.0.0.1:51879/callback'
+const callbacks = new Map()
+const callback = process.env.TRIAI_ORIGIN ? process.env.TRIAI_ORIGIN+'/__triai/oauth/callback' : 'http://127.0.0.1:51879/callback'
 const clients = {
   github: process.env.TRIAI_GITHUB_CLIENT_ID ?? 'Ov23lii9r18KKsWgM6At',
   gitcode: process.env.TRIAI_GITCODE_CLIENT_ID ?? 'c85a958a90dd452fa36ffc1973cc4f52',
@@ -71,6 +72,7 @@ async function request(url, token, fields) {
 function stop(slot, flow = slot.flow) {
   if (!flow) return
   if (slot.flow === flow) delete slot.flow
+  callbacks.delete(flow.state)
   clearTimeout(flow.timer)
   flow.server?.close()
   flow.server?.closeAllConnections()
@@ -145,7 +147,8 @@ async function login(slot, gh, client) {
         code_challenge:createHash('sha256').update(flow.verifier).digest('base64url'),
         code_challenge_method:'S256',
       })
-      await listen(flow)
+      if(process.env.TRIAI_ORIGIN) callbacks.set(flow.state, flow)
+      else await listen(flow)
       result = {url:'https://gitcode.com/oauth/authorize?' + query, interval:1, expires:180}
     }
     if (flow !== slot.flow) fail('EXPIRED')
@@ -160,9 +163,9 @@ async function login(slot, gh, client) {
 }
 
 async function verify(host, token) {
-  const {login} = await request(host + '/user', token)
+  const {login,id} = await request(host + '/user', token)
   if (typeof login !== 'string' || !login) fail('AUTH')
-  return {login}
+  return {login,subject:(Number.isSafeInteger(id)||typeof id==='string')?String(id):undefined}
 }
 
 async function poll(slot, host) {
@@ -179,7 +182,7 @@ async function poll(slot, host) {
         client_id:flow.client, device_code:flow.device, grant_type:'urn:ietf:params:oauth:grant-type:device_code',
       })
       : await request('https://gitcode.com/oauth/token', null, {
-        grant_type:'authorization_code', client_id:flow.client, code:flow.code, code_verifier:flow.verifier,
+        grant_type:'authorization_code', client_id:flow.client, code:flow.code, code_verifier:flow.verifier,...(process.env.TRIAI_ORIGIN?{redirect_uri:callback}:{}),
       })
     if (flow !== slot.flow) fail('EXPIRED')
     if (gh && ['authorization_pending','slow_down'].includes(data.error)) {
@@ -258,4 +261,21 @@ export async function pulls(session, {provider, op, params = {}}) {
       return {content:data.content}
     }
   }
+}
+
+export function receiveCallback(req,res){
+ const params=new URL(req.url,process.env.TRIAI_ORIGIN).searchParams
+ const flow=callbacks.get(params.get('state'))
+ res.setHeader('Content-Type','text/plain; charset=utf-8')
+ res.setHeader('Referrer-Policy','no-referrer')
+ if(!flow||params.getAll('state').length!==1||Date.now()>=flow.end){
+  res.statusCode=400
+  return res.end('授权请求已过期')
+ }
+ callbacks.delete(flow.state)
+ flow.received=true
+ if(params.has('error'))flow.error='DENIED'
+ else if(params.getAll('code').length!==1||!params.get('code'))flow.error='AUTH'
+ else flow.code=params.get('code')
+ res.end(flow.error?'未授权，请返回 TriAI。':'请返回 TriAI 查看授权结果。')
 }

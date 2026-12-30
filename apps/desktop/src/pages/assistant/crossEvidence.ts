@@ -60,7 +60,7 @@ async function read(repos:ManagedRepository[],site:Site,signal:AbortSignal,prior
 function storage(signal:AbortSignal,file?:string,row?:Row):Promise<Row[]>{
   signal.throwIfAborted()
   return new Promise((resolve,reject)=>{
-    const request=indexedDB.open('triai-agent-evidence/1',1)
+    const request=indexedDB.open('triai-agent-evidence/1'+(document.documentElement.dataset.account??''),1)
     request.onupgradeneeded=()=>request.result.createObjectStore('proposals',{keyPath:'id'})
       .createIndex('files','keys',{multiEntry:true})
     request.onerror=()=>reject(request.error)
@@ -205,4 +205,15 @@ export async function exportCrossLinks(pins:Pin[]):Promise<unknown[]>{
     if(item.status==='candidate'&&[item.from,item.to].every(s=>pins.some(p=>p.repo===s.repo&&p.commit===s.commit)))items.push(item)
   }
   return items
+}
+
+export async function restoreCross(value:{from:Site;to:Site;kind:Row['kind'];provider?:string;claim?:string;created:number},repos:ManagedRepository[]){
+ const signal=new AbortController().signal
+ const {claim,kind,provider='builtin',created}=value
+ if(!claim||!valid({...value.from})||!valid({...value.to}))throw Error('BAD_FRAME')
+ const [from,to]=await Promise.all([read(repos,value.from,signal),read(repos,value.to,signal)])
+ const id=await sha(JSON.stringify([provider,kind,claim,from.repoId,describe(from),to.repoId,describe(to)]))
+ const keys=[...new Set([from,to].map(s=>key(s.repoId,s.path)))]
+ await storage(signal,undefined,{id,keys,from,to,kind,claim,origin:'agent',provider,created,status:'candidate'})
+ window.dispatchEvent(new Event('triai:source-links'))
 }

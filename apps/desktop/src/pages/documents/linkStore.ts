@@ -54,7 +54,7 @@ export function links(
   signal?: AbortSignal,
 ): Promise<ManualLink[]> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('triai-source-links/1', 1)
+    const request = indexedDB.open('triai-source-links/1'+(document.documentElement.dataset.account??''), 1)
     request.onupgradeneeded = () =>
       request.result.createObjectStore('links', { keyPath: ['scope', 'id'] }).createIndex('scope', 'scope')
     request.onerror = () => reject(request.error)

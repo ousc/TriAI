@@ -368,7 +368,16 @@ export async function source(session,op,args){
   if(session.local.get(identity(args))!==entry)fail('FORBIDDEN')
   return result
  }
- if(path===null&&op==='source')return {commit,files:[...entry.tree.blobs.keys()]}
+ if(path===null&&op==='source'){
+  if(args.folder===undefined)return {commit,files:[...entry.tree.blobs.keys()]}
+  const prefix=args.folder?args.folder+'/':''
+  const rows=new Set()
+  for(const path of entry.tree.blobs.keys())if(path.startsWith(prefix)){
+   const i=path.indexOf('/',prefix.length)
+   rows.add(i<0?path:path.slice(0,i+1))
+  }
+  return {commit,lazy:true,files:[...rows]}
+ }
  const oid=entry.tree.blobs.get(path)
  if(!oid)fail('FORBIDDEN')
  const bytes=await previewBytes(session,repo,oid),mime=image(bytes)
@@ -487,7 +496,7 @@ export async function buildIndex(session,request,progress){
  }
  const navigationFiles=paths.size
  let receipt
- if(formal){
+ if(formal&&!process.env.TRIAI_STATE){
   try{receipt=await buildApproved(session,request,progress)}
   catch(error){if(error.message!=='NO_SOURCES')throw error}
  }
@@ -620,7 +629,8 @@ export async function indexJobs(session,request){
  if(request.action){
   if(request.add||typeof request.id!=='string')fail('BAD_FRAME')
   const row=[...jobs.values(),...(session.plans?.values()??[])].find(j=>j.id===request.id)
-  if(!row||!session.local.has(identity(row)))fail('STALE')
+  if(!row||!session.local.has(identity(row))&&!session.planTarget?.(row))fail('STALE')
+  if(request.noSync&&session.plans?.get(jobKey(row,row.branch))===row)fail('PERMISSION')
   if(request.action==='cancel')cancelTask(row)
   else if(request.action==='retry'&&['failed','cancelled'].includes(row.status)){
    if(session.plans?.get(jobKey(row,row.branch))===row){
@@ -698,12 +708,20 @@ export async function restoreGrants(session,key){
    // Reads validate against the granted tree and checksums as usual.
    if(await hasNavigation(entry,commit,version)){
     const stat=await lstat(join(navigationDirectory(entry,commit),'navigation.json')).catch(()=>null)
+    if(session.web){
+     const nav=await readNavigation(entry,navigationDirectory(entry,commit),commit,commit).catch(()=>null)
+     if(nav){
+      session.jobs??=new Map()
+      session.jobs.set(jobKey(item,branch),{name:item.name,url:item.url,branch,commit,includeDirs:item.includeDirs,id:item.name+'@'+commit,...completedJob({files:nav.size,navigationFiles:nav.size,approvedFiles:0})})
+     }
+     continue
+    }
     if(stat?.size>1024*1024)continue
    }
    add.push({name:item.name,url:item.url,branch})
   }
  }
- if(add.length)await indexJobs(session,{add})
+ if(add.length&&!session.web)await indexJobs(session,{add})
 }
 export async function discover(session,source){
  const dir=await realpath(source),name=basename(dir)
@@ -788,8 +806,8 @@ async function authorize(session,items=[],remotes=[]){
     }
     if(new Set(branches).size!==expected.size||branches.some(b=>!expected.has(b)))fail('BAD_FRAME')
    }
-   const hash=current?.hash??createHash('sha256').update(key).digest('hex')
-   const repo=current?.repo??join(await base(),hash)
+   const hash=current?.hash??createHash('sha256').update((session.namespace??'')+key).digest('hex')
+   const repo=current?.repo??join(await (session.cacheRoot?.()??base()),hash)
    const fetched=local
     ?await (await import('./dev-sync.mjs')).fetchBranches(session,current,branches)
     :(await clone(url,repo,branches,session)).branches
@@ -843,6 +861,7 @@ async function published(entry,branch,commit){
 }
 
 async function indexLocation(entry,branch,commit){
+ if(process.env.TRIAI_STATE)return {}
  const app=process.env.TRIAI_DEV_APP||await readFile(join(data,'dev-host/app-path'),'utf8').catch(()=>'/Applications/triAI.app')
  const root=join(app,'Contents'),grammar=join(root,'Resources/staged')
  const digest=createHash('sha256').update(await readFile(join(grammar,'resources.json'))).digest('hex')

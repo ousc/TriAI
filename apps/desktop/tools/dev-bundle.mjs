@@ -191,13 +191,29 @@ async function* formal({approved,pin},sums){
 
 export async function bundle(session,args,res){
  const snapshot=session.local
- const {plans,rows,links}=select(snapshot,args)
+ const selections=new Map(snapshot)
+ const base=session.base?.()??[]
+ const revision=JSON.stringify(base)
+ for(const item of base){
+  const key=identity(item)
+  const live=selections.get(key)
+  if(!live)selections.set(key,{item,published:true})
+  else selections.set(key,{...live,item:{...live.item,branches:[...live.item.branches,...item.branches.filter(b=>!live.item.branches.some(l=>l.name===b.name))]}})
+ }
+ const {plans,rows,links}=select(selections,args)
  const version=await fingerprint()
- for(const [i,plan] of plans.entries())await prepare(plan,i,version)
+ for(const [i,plan] of plans.entries()){
+  const {pin}=plan
+  const row=base.find(b=>b.url===pin.url&&b.branches.some(r=>r.name===pin.branch&&r.commit===pin.commit))
+  if(row){
+   plan.publication=row
+   pin.knowledge='pins/'+i+'/snapshot'
+  }else await prepare(plan,i,version)
+ }
  const pins=plans.map(p=>p.pin)
  ready(pins.some(p=>p.knowledge||p.navigation))
- const incomplete=pins.filter(p=>!p.knowledge||!p.navigation).length
- function current(){valid(session.local===snapshot,'STALE')}
+ const incomplete=plans.filter(p=>!p.publication&&(!p.pin.knowledge||!p.pin.navigation)).length
+ function current(){valid(session.local===snapshot&&JSON.stringify(session.base?.()??[])===revision,'STALE')}
  current()
  async function* archive(){
   const sums=[],seen=new Map()
@@ -206,8 +222,42 @@ export async function bundle(session,args,res){
   yield* member('links.json',json(links),sums)
   for(const plan of plans){
    current()
+   if(plan.publication){
+    const {store,index}=session.publication
+    const {name:repo,commit,knowledge}=plan.pin
+    const dirs=plan.publication.includeDirs??[]
+    const allowed=path=>!dirs.length||dirs.some(d=>path.startsWith(d+'/'))
+    const files=(await index.files(repo)).filter(allowed)
+    const inventory=[]
+    for(const path of files){
+     const bytes=await store.bytes({repo,commit,path})
+     const id=hash(bytes)
+     inventory.push([path,id])
+     if(!seen.has(id)){
+      yield* member('source/'+id,bytes,sums)
+      seen.set(id,true)
+     }
+    }
+    yield* member(knowledge+'/files.json',Buffer.from(JSON.stringify(inventory)),sums)
+    const layer=await index.layer(repo)
+    if(dirs.length){
+     delete layer.hierarchy
+     layer.architecture=layer.architecture?.filter(f=>f.evidence.every(e=>allowed(e.file.path))&&(!f.attrs.members||JSON.parse(f.attrs.members).every(allowed)))
+     for(const k of Object.keys(layer.texts))if(!allowed(k.slice(repo.length+commit.length+2)))delete layer.texts[k]
+    }
+    yield* member(knowledge+'/architecture.json',Buffer.from(JSON.stringify(layer)),sums)
+   }
    if(plan.approved)yield* formal(plan,sums)
    if(plan.dir)yield* navigation(plan,version,seen,sums)
+  }
+  if(plans.some(p=>p.publication)){
+   const granted=(repo,commit,path)=>plans.some(p=>p.publication&&p.pin.name===repo&&p.pin.commit===commit&&
+     (!p.publication.includeDirs?.length||p.publication.includeDirs.some(d=>path.startsWith(d+'/'))))
+   const {index}=session.publication
+   for(let offset=0;offset<index.count;offset+=1024){
+    const edges=(await index.edges(offset,1024)).filter(e=>granted(e.source,e.sourceCommit,e.from)&&granted(e.target,e.targetCommit,e.to))
+    if(edges.length)yield* member('relations/'+offset+'.json',Buffer.from(JSON.stringify(edges)),sums)
+   }
   }
   current()
   yield* member('checksums.sha256',Buffer.from(sums.join('')))

@@ -1,3 +1,4 @@
+import {UserSettings} from '../../web/UserSettings'
 import {DocumentRelations} from './DocumentRelations'
 import {ClausePreference} from '../assistant/ClauseAutomation'
 import {Transfer} from './Transfer'
@@ -73,7 +74,7 @@ function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
     items={groups.map(([title,icon],i)=>({
       title,icon,id:String(i),
       content:section===String(i)?<div className="preferences-content">
-        {i===0?<>{service}<Accounts/></>:i===1?<><Storage/><ClausePreference/>{index}</>:i===2?appearance:i===3?<Model/>:<Transfer/>}
+        {i===0?<>{service}{import.meta.env.MODE==='web'&&<UserSettings/>}<Accounts/></>:i===1?<><Storage/><ClausePreference/>{index}</>:i===2?appearance:i===3?<Model/>:<Transfer/>}
       </div>:undefined,
     }))}/></>
 }

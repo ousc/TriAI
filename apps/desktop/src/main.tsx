@@ -9,7 +9,9 @@ import { diagnose } from './api/diagnostics'
 
 // Vite replaces MODE at build time. The release graph has no fixture imports.
 const entry = workspaceBrowser && !('__TAURI_INTERNALS__' in window)
-  ? import('./browser-dev/Workspace').then(module=>module.BrowserWorkspace)
+  ? import.meta.env.MODE==='web'
+    ? import('./components/ui/sign-in').then(m=>m.SignInPage)
+    : import('./browser-dev/Workspace').then(m=>m.BrowserWorkspace)
   : import.meta.env.MODE === 'web'
   ? import('./web/WebApp').then(module=>module.WebApp)
   : import.meta.env.MODE === 'sample'

@@ -18,13 +18,13 @@ export function mountAtlas(canvas, snapshot, events){
   function make(parent,name,type,n){
     return {name,type,parent,n,weight:1+Math.log2(1+n)**.8,color:parent?.color,repo:parent?.repo,path:'',children:null}
   }
-  const root=make(null,'仓库地图','root',repositories.reduce((s,r)=>s+r.files.length,0))
+  const root=make(null,'仓库地图','root',repositories.reduce((s,r)=>s+(r.fileCount??r.files.length),0))
   root.children=connectivity(organizations(repositories),all).map(({label,names,sections},i)=>{
-    const g=make(root,label,'group',names.reduce((n,r)=>n+pins.get(r).files.length,0))
+    const g=make(root,label,'group',names.reduce((n,r)=>n+(pins.get(r).fileCount??pins.get(r).files.length),0))
     g.color=colors[i%colors.length]
     g.sections=sections
     g.children=names.map(name=>{
-      const r=make(g,name,'repo',pins.get(name).files.length)
+      const r=make(g,name,'repo',pins.get(name).fileCount??pins.get(name).files.length)
       r.repo=name
       byRepo.set(name,r)
       return r
@@ -283,7 +283,7 @@ export function mountAtlas(canvas, snapshot, events){
     if(showEdges)drawEdges()
     for(const draw of labels)draw()
 
-    events.frame({zoom:Math.round(cam.s/base*100),back:history.length>0,
+    events.frame({repo:cam.s/base>1.15?middle?.repo:undefined,zoom:Math.round(cam.s/base*100),back:history.length>0,
       path:selected?.type?title(selected):cam.s/base<1.15||!middle?'':title(middle)})
   }
   function belongs(n,repo,path){
@@ -513,6 +513,14 @@ export function mountAtlas(canvas, snapshot, events){
   observer.observe(canvas);resize()
   return {
     back,dismiss,enter,
+    detail(repo,files,edges){
+      const pin=pins.get(repo),tile=byRepo.get(repo)
+      if(!tile)return
+      pins.set(repo,{...pin,files:files.slice().sort()})
+      tile.children=null;tile.ready=false;tile.lookup=null
+      links=edges
+      refresh()
+    },
     go(repo,path){enter(locate(repo,path))},
     fit(){remember();clearHint();dismiss();goal=center();refresh()},
     scale(f){remember();zoom(f)},

@@ -28,13 +28,14 @@ function directory(paths: readonly string[], search: string) {
   for (const path of paths) {
     if (term && !path.toLowerCase().includes(term)) continue
     let prefix = ''
-    for (;;) {
+    while(prefix.length<path.length) {
       const end = path.indexOf('/', prefix.length)
       const child = end < 0 ? path : path.slice(0, end)
       let items = root.get(prefix)
       if (!items) root.set(prefix, items = [])
       if (end < 0 || !root.has(child + '/')) {
         items.push({name:child.slice(prefix.length), path:child, folder:end >= 0})
+        if(end>=0)root.set(child+'/',[])
       }
       if (end < 0) break
       prefix = child + '/'
@@ -62,11 +63,17 @@ interface Props {
   current: string
   description: string
   pick: (path:string) => void
+  expand?:(folder:string)=>void
   persist?: (opened:string[]) => void
 }
 
-export function SourceTree({paths,search,folders,current,description,pick,persist}:Props) {
+export function SourceTree({paths,search,folders,current,description,pick,persist,expand}:Props) {
   const opened = useSyncExternalStore(folders.subscribe, folders.snapshot)
+  useLayoutEffect(()=>{
+    if(!expand)return
+    if(search)expand('/')
+    else for(const folder of opened)expand(folder)
+  },[opened,search,expand])
   const children = useMemo(() => directory(paths,search),[paths,search])
   const {rows,widest} = useMemo(() => {
     const rows:Row[]=[]

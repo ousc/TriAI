@@ -9,7 +9,7 @@ export type AtlasLink={
   relation?:string;status:'candidate'|'verified';resource:string;count:number
 }
 export type AtlasRepository={
-  repo:string;commit:string;branch?:string;files:string[];web?:string;url?:string;includeDirs?:string[]
+  repo:string;commit:string;branch?:string;files:string[];fileCount?:number;web?:string;url?:string;includeDirs?:string[]
 }
 export type AtlasSnapshot={
   texts?:Record<string,string>
@@ -18,7 +18,7 @@ export type AtlasSnapshot={
   release:string;repositories:AtlasRepository[];links:AtlasLink[];warnings:string[];pending?:boolean
 }
 type Pin={workspace?:string;repository?:string;name:string;branch:string;commit:string;url?:string|null}
-type Options={architecture?:{repo:string;commit:string};service?:Service;workspace?:string;release?:string;signal?:AbortSignal;pins?:readonly Pin[]}
+type Options={mapFocus?:string;architecture?:{repo:string;commit:string};service?:Service;workspace?:string;release?:string;signal?:AbortSignal;pins?:readonly Pin[]}
 type FileOptions=Options & {repo:string;commit:string;path:string;branch?:string;url?:string|null;repository?:string}
 type Endpoint={repo:string;commit:string;path:string;start:number;end:number;excerpt:string}
 type Evidence={from:Endpoint;to:Endpoint;kind:string;stream:'docs'|'code';status:AtlasLink['status'];claim:string}
@@ -61,7 +61,7 @@ async function discover(options:Options,file?:FileOptions):Promise<Reply>{
     signal?.throwIfAborted()
     return data as Reply
   }
-  const args={op:'atlas',...scope,pins:pins?.map(({name,commit,branch,url})=>({name,commit,branch,url})),...point}
+  const args={op:'atlas',mapFocus:options.mapFocus,...scope,pins:pins?.map(({name,commit,branch,url})=>({name,commit,branch,url})),...point}
   const first=await post<BrowserPage>('evidence',args,signal)
   let page=first,offset=0
   const links:AtlasLink[]=[]

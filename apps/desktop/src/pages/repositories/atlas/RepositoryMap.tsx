@@ -36,7 +36,7 @@ export function RepositoryMap({pins,onOpen,release,query=''}:Props){
       set({release:release??'',repositories:[],links:[],warnings:['尚无可查询的仓库版本']})
       return ()=>{window.removeEventListener('triai:build-links',refresh);window.removeEventListener('triai:source-links',refresh)}
     }
-    void loadAtlasData({pins:JSON.parse(binding),service:session?.service,workspace:session?.workspace,
+    void loadAtlasData({mapFocus:import.meta.env.MODE==='web'?'':undefined,pins:JSON.parse(binding),service:session?.service,workspace:session?.workspace,
       release,signal:abort.signal}).then(result=>{
       if(abort.signal.aborted)return
       set(result);fail(false)
@@ -96,12 +96,32 @@ export function MapView({snapshot:source,onOpen,readFile,livePins}:{livePins?:re
   const [unavailable,setUnavailable]=useState(false)
   const [revision,step]=useState(0)
   const links=snapshot.links
+  const focus=selection?.node?.repo??frame.repo
+  const detailPins=JSON.stringify(livePins?.filter(p=>snapshot.repositories.some(r=>r.repo===p.name)))
+  useEffect(()=>{
+    if(import.meta.env.MODE!=='web'||!focus||!detailPins)return
+    const controller=new AbortController()
+    const timer=window.setTimeout(()=>{
+      void loadAtlasData({pins:JSON.parse(detailPins),mapFocus:focus,signal:controller.signal}).then(data=>{
+        const row=data.repositories.find(r=>r.repo===focus)
+        if(!row||controller.signal.aborted)return
+        atlas.current?.detail(focus,row.files,data.links)
+        inspect(old=>{
+          const node=old?.node
+          if(!node||node.repo!==focus)return old
+          const matches=(path:string)=>node.type==='file'?node.path===path:path.startsWith(node.path)
+          return {...old,items:data.links.filter(e=>e.source===focus&&matches(e.from)||e.target===focus&&matches(e.to))}
+        })
+      }).catch(()=>{if(!controller.signal.aborted)setUnavailable(true)})
+    },150)
+    return ()=>{clearTimeout(timer);controller.abort()}
+  },[focus,detailPins,snapshot])
   useLayoutEffect(()=>{
     const element=canvas.current
     if(!element||!element.getContext('2d')){setUnavailable(true);return}
     tooltip(null)
     const map=mountAtlas(element,snapshot,{
-      frame:f=>update(old=>old.zoom===f.zoom&&old.path===f.path&&old.back===f.back?old:f),
+      frame:f=>update(old=>old.repo===f.repo&&old.zoom===f.zoom&&old.path===f.path&&old.back===f.back?old:f),
       hint:tooltip,select:value=>{inspect(value);if(value)step(n=>n+1)},
     })
     atlas.current=map
@@ -130,7 +150,7 @@ export function MapView({snapshot:source,onOpen,readFile,livePins}:{livePins?:re
     const entry=snapshot.repositories.find(r=>r.repo===repo)
     if(!entry)return
     step(n=>n+1)
-    inspect({label:repo,node:{name:repo,repo,type:'repo',path:'',n:entry.files.length},
+    inspect({label:repo,node:{name:repo,repo,type:'repo',path:'',n:entry.fileCount??entry.files.length},
       items:links.filter(e=>e.source===repo||e.target===repo)})
   }
   function scale(factor:number){

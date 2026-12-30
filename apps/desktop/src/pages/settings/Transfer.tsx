@@ -1,4 +1,4 @@
-import {createContext,useContext,useEffect,useState} from 'react'
+import {useRef,createContext,useContext,useEffect,useState} from 'react'
 import {Database,FileDown,FolderGit2} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
 import {extensionPicker,publishedSelection,setupPicker} from '@/api/setup'
@@ -21,6 +21,7 @@ function download(rows:ManifestItem[]){
 }
 
 export function Transfer(){
+  const input=useRef<HTMLInputElement>(null)
   const browser=useContext(BrowserTransfer)
   const [catalog,setCatalog]=useState<Catalog>()
   const [warning,notify]=useState('')
@@ -71,6 +72,16 @@ export function Transfer(){
       <h2><Database/>知识库</h2>
       <div className="preferences-row">
         <span>知识库与仓库清单</span>
+        {browser&&<>
+          <input hidden ref={input} type="file" accept=".gz,.tgz" onChange={async e=>{
+            const file=e.target.files?.[0]
+            e.target.value=''
+            if(!file)return
+            try{notify(await (await import('../repositories/restoreBundle')).restoreBundle(file,load))}
+            catch{notify('未能恢复知识包，请核对文件及仓库版本')}
+          }}/>
+          <Button variant="outline" onClick={()=>input.current?.click()}>导入知识包</Button>
+        </>}
         <KnowledgeBundle browser={!!browser} rows={rows} pins={catalog?.pins??[]} disabled={!catalog?.pins.length}/>
       </div>
       {warning&&<div className="preferences-row">

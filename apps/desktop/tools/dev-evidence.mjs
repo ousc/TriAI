@@ -59,6 +59,10 @@ async function read(pin,args){
  const bytes=await git(pin,['cat-file','blob',blob.hash])
  if(bytes.length!==blob.bytes)fail('STALE')
  if(bytes.includes(0))fail('BINARY')
+ return excerpt(args,bytes)
+}
+export function excerpt(args,bytes){
+ const {repo,commit,path}=args
  let body
  try{body=decode(bytes).replaceAll('\r\n','\n')}catch{fail('BINARY')}
  let {start,end}=args

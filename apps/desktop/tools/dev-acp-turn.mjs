@@ -1,3 +1,4 @@
+import {agentEnv} from './dev-agent-env.mjs'
 // Local Vite only. One child per turn, keyed by the bridge's HttpOnly session.
 import {spawn} from 'node:child_process'
 import {mkdtemp,rm,stat} from 'node:fs/promises'
@@ -103,7 +104,8 @@ function request(peer,msg){
     const choices=peer.permissions.get(id),choice=msg.result?.outcome
     valid(choices&&choice)
     const outcome={outcome:choice.outcome}
-    if(choice.outcome==='selected'){
+    if(process.env.TRIAI_STATE)outcome.outcome='cancelled'
+    else if(choice.outcome==='selected'){
       const found=choices.filter(o=>o.optionId===choice.optionId)
       valid(found.length===1&&found[0].kind==='allow_once')
       outcome.optionId=choice.optionId
@@ -165,13 +167,12 @@ function stop(peer){
 async function start(peer,provider){
   const bin=provider==='codex'?'codex-acp':provider==='claude'?'claude-agent-acp':null
   valid(bin)
-  const executable=join(homedir(),'.local/share/triai/acp/node_modules/.bin',bin)
+  const executable=join(process.env.TRIAI_ACP_BIN??join(homedir(),'.local/share/triai/acp/node_modules/.bin'),bin)
   if(!(await stat(executable).catch(()=>null))?.isFile())throw Error('MISSING_TOOL')
   const cwd=await mkdtemp(join(tmpdir(),'triai-turn-'))
   if(peer.closed){await rm(cwd,{recursive:true,force:true});throw Error('CLOSED')}
   peer.cwd=cwd
-  const env=Object.fromEntries(['HOME','PATH','LANG','TMPDIR','CODEX_HOME','CLAUDE_CONFIG_DIR']
-    .filter(k=>process.env[k]).map(k=>[k,process.env[k]]))
+  const env=await agentEnv(provider,cwd).catch(async error=>{await rm(cwd,{recursive:true,force:true});throw error})
   const child=peer.child=spawn(process.execPath,[executable],{cwd,env,stdio:['pipe','pipe','ignore'],detached:true})
   const close=()=>stop(peer)
   child.on('error',close);child.stdin.on('error',close);child.stdout.on('error',close);child.once('close',close)

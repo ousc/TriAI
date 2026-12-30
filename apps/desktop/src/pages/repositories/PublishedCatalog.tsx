@@ -1,3 +1,4 @@
+import {CatalogRows} from './CatalogRows'
 import {OpenArchitecture} from '../architecture/OpenArchitecture'
 import {RepositoryMap} from './atlas/RepositoryMap'
 import {matchingPin,type Destination} from './atlas/atlasModel'
@@ -216,12 +217,12 @@ export function RepositoryCatalog({items,release,rows,catalog:specified,actions,
       <span/><span>仓库</span><span>跟踪分支</span><span>当前可查询</span><span>索引状态</span>
     </div>}
     {!visible.length&&<p role="status">没有符合条件的仓库</p>}
-    <div data-view={layout} role="list" aria-label="仓库列表">
-      {visible.map(x=>
+    <CatalogRows rows={visible} layout={layout} filter={JSON.stringify([state,needle])}>
+      {x=>
         <div className="catalog-line" key={x.id} role="listitem" data-picked={selectedSet.has(x.id)}>
           {checkbox(x)}{name(x)}{branch(x)}{revision(x)}{status(x)}{open(x,layout==='cards')}
-        </div>)}
-    </div>
+        </div>}
+    </CatalogRows>
     </>}
     {schedule}
   </div>

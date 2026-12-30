@@ -18,6 +18,7 @@ function next(time){
 function target(session,row){
  const entry=session.local.get(identity(row))
  if(entry?.item.branches.some(ref=>ref.name===row.branch))return entry
+ return session.planTarget?.(row)
 }
 export async function fetchBranches(session,entry,branches){
  const {repo,item}=entry
@@ -40,6 +41,7 @@ export async function fetchBranches(session,entry,branches){
 }
 
 function enqueue(session,row){
+ if(session.canSync&&!session.canSync())return
  if(row.status==='running')return
  const key=identity(row),entry=target(session,row)
  if(!entry)fail('FORBIDDEN')
@@ -49,11 +51,12 @@ function enqueue(session,row){
  session.queue=(session.queue??Promise.resolve()).then(async()=>{
   try{
    await execute(async progress=>{
-   const current=target(session,row)
-   if(current?.repo!==entry.repo)fail('STALE')
+   const current=entry.snapshot?await session.activate(row):target(session,row)
+   if(!current||!entry.snapshot&&current.repo!==entry.repo)fail('STALE')
    progress('同步仓库')
    const [ref]=await fetchBranches(session,current,[branch])
-   if(session.local.get(key)!==current)fail('STALE')
+   const validEntry=()=>entry.snapshot?!session.local.has(key)&&session.planTarget(row)?.hash===entry.hash:session.local.get(key)===current
+   if(!validEntry())fail('STALE')
    const update=refs=>refs.map(v=>v.name===branch?ref:v)
    const item={...current.item,branches:update(current.item.branches)}
    const candidate={...current,item,available:current.available&&update(current.available)}
@@ -63,7 +66,7 @@ function enqueue(session,row){
    taskSignal()?.throwIfAborted()
    row.cancellable=false
    if(result.release!==ref.commit||!Number.isSafeInteger(result.files))fail('BUILD')
-   if(session.authorizing||session.local.get(key)!==current)fail('STALE')
+   if(session.authorizing||!validEntry()||session.canSync&&!session.canSync())fail('STALE')
    session.authorizing=true
    try{
     await saveGrants(session,new Map(session.local).set(key,candidate))
@@ -111,7 +114,7 @@ async function handle(session,args){
   const saved=await readFile(file,'utf8').catch(e=>{if(e.code!=='ENOENT')throw e;return '[]'})
   session.plans=new Map()
   for(const row of JSON.parse(saved)){
-   if(valid(row.time)&&target(session,row)?.hash===row.hash)
+   if(valid(row.time)&&(target(session,row)?.hash===row.hash||session.planTarget?.(row)?.hash===row.hash))
     session.plans.set(jobKey(row,row.branch),{...row,next:next(row.time)})
   }
  }

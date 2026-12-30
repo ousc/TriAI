@@ -10,10 +10,12 @@ type Bridge={invoke:<T>(command:string,args:object)=>Promise<T>}
 async function storage(op:Operation,bridge?:Bridge):Promise<Location>{
   if(bridge)return bridge.invoke<Location>('triai_storage',{op})
   if(!workspaceBrowser)throw Error('UNAVAILABLE')
+  const folder=import.meta.env.MODE==='web'&&op==='choose'?window.prompt('服务器缓存目录名称'):undefined
+  if(folder===null)throw Error('CANCELLED')
   const response=await fetch('/__triai/storage',{
     method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',
     headers:{'Content-Type':'application/json','x-triai-dev':'1'},
-    body:JSON.stringify({op}),
+    body:JSON.stringify({op,folder}),
   })
   const {result,error}=await response.json()
   if(typeof error==='string')throw Error(error)
@@ -48,7 +50,9 @@ function LocationSettings({bridge}:{bridge:Bridge|undefined}){
       if(code==='CANCELLED')return
       if(code==='INSIDE_REPOSITORY'||code==='STORE_INSIDE_REPOSITORY')fail('请选择 Git 仓库以外的目录')
       else if(code==='BUSY')fail('目录正在使用，请稍后重试')
-      else fail(op==='status'?'无法读取缓存目录':'无法写入该目录，请检查访问权限')
+      else if(code==='BAD_DIRECTORY')fail('请填写目录名称，可使用文字、数字、空格、下划线和短横线')
+      else if(code==='STORAGE_UNAVAILABLE')fail('无法写入该目录，请检查访问权限')
+      else fail(op==='status'?'无法读取缓存目录':'未能更改缓存目录，请重试')
     }finally{wait(false)}
   }
   return <section className="aux-card" aria-busy={busy}>

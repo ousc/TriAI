@@ -45,7 +45,7 @@ export function DirectoryScope({items,disabled,save,action='确定'}:Props){
         <Button type="button" disabled={!valid||busy} onClick={async()=>{
           wait(true);warn('')
           try{await save(draft.item,dirs);edit(undefined)}
-          catch(e){if(!(e instanceof Error&&e.message==='CANCELLED'))warn(e instanceof Error&&e.message==='STALE'?'仓库已变更，请重新打开':'未能保存索引目录，请重试')}
+          catch(e){if(!(e instanceof Error&&e.message==='CANCELLED'))warn(e instanceof Error&&e.message==='STALE'?'仓库已变更，请重新打开':e instanceof Error&&e.message==='NO_DIRECTORY'?'当前版本中找不到指定目录，请检查路径':'未能保存索引目录，请重试')}
           finally{wait(false)}
         }}>{busy?'正在保存…':action}</Button>
       </DialogFooter>

@@ -1,3 +1,4 @@
+import {agentEnv} from './dev-agent-env.mjs'
 import {spawn} from 'node:child_process'
 import {mkdtemp,rm,stat} from 'node:fs/promises'
 import {homedir,tmpdir} from 'node:os'
@@ -8,13 +9,13 @@ import {createInterface} from 'node:readline'
 export async function inspectAgent(id) {
   const bin=id==='codex'?'codex-acp':id==='claude'?'claude-agent-acp':null
   if(!bin)throw Error('BAD_FRAME')
-  const executable=join(homedir(),'.local/share/triai/acp/node_modules/.bin',bin)
+  const executable=join(process.env.TRIAI_ACP_BIN??join(homedir(),'.local/share/triai/acp/node_modules/.bin'),bin)
   const tool=await stat(executable).catch(e=>{
     throw Error(e.code==='ENOENT'?'MISSING_TOOL':'UNAVAILABLE')
   })
   if(!tool.isFile())throw Error('MISSING_TOOL')
   const cwd=await mkdtemp(join(tmpdir(),'triai-catalog-'))
-  const env=Object.fromEntries(['HOME','PATH','LANG','TMPDIR','CODEX_HOME','CLAUDE_CONFIG_DIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]))
+  const env=await agentEnv(id,cwd).catch(async error=>{await rm(cwd,{recursive:true,force:true});throw error})
   const child=spawn(process.execPath,[executable],{cwd,env,stdio:['pipe','pipe','ignore'],detached:true})
   const reader=createInterface({input:child.stdout})
   let seq=0,pending,closed=false
@@ -61,7 +62,7 @@ export async function inspectAgent(id) {
     if(!session?.sessionId)throw Error('UNAVAILABLE')
     const initial=project(session),states=[]
     const model=initial.configOptions.find(x=>x.category==='model')
-    if(model){
+    if(model&&!process.env.TRIAI_STATE){
       const select=value=>rpc('session/set_config_option',{sessionId:session.sessionId,configId:model.id,value})
       try{
         for(const {value} of model.options)if(value!==model.currentValue)states.push(project(await select(value)))

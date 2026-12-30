@@ -13,7 +13,7 @@ import {Input} from '@/preview/ui/input'
 import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/preview/ui/select'
 import {manifest,ManifestButtons,type ManifestItem} from '../pages/repositories/RepositoryManifest'
 import {validBranch} from '../pages/repositories/sync'
-import {RepositoryPages,pageSize,pageStart} from '../pages/repositories/RepositoryPages'
+import {CatalogRows} from '../pages/repositories/CatalogRows'
 import '../pages/repositories/published-catalog.css'
 import {CatalogDetail} from '../pages/repositories/PublishedCatalog'
 import {trackedRepositories,pins,repositoryKey,type ManagedRepository} from './local'
@@ -62,7 +62,6 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
   const [selection,pick]=useState<Set<ManifestItem>>(new Set())
   const [removing,confirm]=useState<ManifestItem[]>([])
   const [branch,editBranch]=useState<string>()
-  const [offset,page]=useState(0)
   const [notice,notify]=useState('')
   const [location,setLocation]=useState(()=>query?null:readLocation())
   const [jump,setJump]=useState<{path:string;line:number;endLine?:number}>()
@@ -101,7 +100,7 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
     }).catch(()=>{if(active)setOffline(true)}).finally(()=>{if(active)restore(false)})
     return ()=>{active=false}
   },[unique,rows,attempt])
-  function clearSelection(){pick(new Set());page(0)}
+  function clearSelection(){pick(new Set())}
   useEffect(()=>{if(query)open();setFilter(filterOf(view));search(query?.text??'');clearSelection()},[view,query])
   useEffect(()=>{pick(new Set());confirm([]);editBranch(undefined)},[rows])
   function changeFilter(next:string){
@@ -148,7 +147,6 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
   }
   const visible=rows.filter(row=>(filter==='repositories'||state(row)===filter)&&
     (!term||[row.name,row.url,...row.branches].some(part=>part?.toLowerCase().includes(term))))
-  const start=Math.min(offset,pageStart(visible.length-1))
   const selected=new Set(visible.filter(row=>selection.has(row)))
   const all=!!visible.length&&visible.length===selected.size
   const schedule=view==='schedule'
@@ -196,7 +194,7 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
     const id=repositoryKey(row)
     const managed=access.get(id)
     return <DirectoryScope key={id} disabled={!managed}
-      items={[{id,name:row.name,includeDirs:managed?.includeDirs??row.includeDirs}]} action="保存并重建"
+      items={[{id,name:row.name,includeDirs:managed?.includeDirs??row.includeDirs}]} action="保存范围"
       save={async(_,dirs)=>{
         if(route.current.rows!==rows)throw Error('STALE')
         await onScope(row,dirs)
@@ -288,15 +286,15 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
           {layout==='table'&&<div className="catalog-line catalog-labels" aria-hidden="true">
             <span/><span>仓库</span><span>跟踪分支</span><span>索引状态</span>
           </div>}
-          <div data-view={layout} role="list" aria-label="仓库列表">
-            {visible.slice(start,start+pageSize).map((row,i)=>{
+          <CatalogRows rows={visible} layout={layout} filter={JSON.stringify([filter,term])}>
+            {(row,i)=>{
               const matches=refs.get(row)??[]
               const ref=matches.find(item=>jobMap.get(jobKey(item))?.status==='running')
                 ??matches.find(item=>{
                   const job=jobMap.get(jobKey(item))
                   return job?.status!=='done'&&job?.error!=='NO_SOURCES'
                 })??matches.find(item=>jobMap.get(jobKey(item))?.error==='NO_SOURCES')??matches[0]
-              return <div className="catalog-line" role="listitem" key={start+i} data-picked={selected.has(row)}>
+              return <div className="catalog-line" role="listitem" key={repositoryKey(row)+i} data-picked={selected.has(row)}>
               <Checkbox aria-label={'选择 '+row.name} checked={selected.has(row)} onCheckedChange={checked=>{
                 const next=new Set(selected)
                 if(checked)next.add(row)
@@ -313,9 +311,8 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
               <span className="catalog-branch"><GitBranch/><bdi title={row.branches.join('、')}>{row.branches.join('、')}</bdi></span>
               <span className="browser-index">{indexStatus(row,ref)}</span>
               <Button size="icon-sm" variant="ghost" aria-label={'移除 '+row.name} onClick={()=>confirm([row])}><Trash2/></Button>
-            </div>})}
-          </div>
-          <RepositoryPages start={start} total={visible.length} show={page}/>
+            </div>}}
+          </CatalogRows>
         </>}
     {notice&&<p role="status">{notice}</p>}
     <Dialog open={branch!==undefined} onOpenChange={open=>{if(!open)editBranch(undefined)}}>

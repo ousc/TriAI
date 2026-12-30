@@ -1,61 +1,25 @@
 // Read-only public atlas. Cache the validated publication, never a visitor's
 // grants, response or cursor. The host supplies the path and catalog.
 import {createHash} from 'node:crypto'
-import {openAsBlob} from 'node:fs'
-import {stat} from 'node:fs/promises'
-import {decodeKnowledge} from '../src/pages/architecture/knowledge.ts'
 import * as syntax from '../src/pages/documents/sourceTargets.ts'
 
 const fail=code=>{throw Error(code)}
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const positive=n=>Number.isSafeInteger(n)&&n>0
-const key=(repo,path)=>repo+'/'+path
-const files=new WeakMap(),indices=new WeakMap(),current=new WeakMap()
-let publication
-async function decode(file){
- const data=await decodeKnowledge(await openAsBlob(file))
- for(const pin of data.repositories)files.set(pin,new Set(pin.files))
- const byPath=new Map()
- for(const link of data.links){
-  for(const id of new Set([key(link.source,link.from),key(link.target,link.to)])){
-   if(!byPath.has(id))byPath.set(id,[])
-   byPath.get(id).push(link)
-  }
- }
- indices.set(data,byPath)
- const all=new Map(data.repositories.map(r=>[r.repo,{...r,paths:files.get(r)}]))
- current.set(data,data.links.filter(e=>visible(all,e)))
- return data
-}
-export async function load(file){
- const st=await stat(file,{bigint:true})
- const id=[file,st.dev,st.ino,st.size,st.mtimeNs,st.ctimeNs].join('\0')
- if(id!==publication?.id){
-  const data=decode(file)
-  publication={id,data}
-  data.catch(()=>{if(publication?.data===data)publication=undefined})
- }
- return publication.data
-}
-function scope(data,repositories,pins,authorized){
+function scope(index,repositories,pins){
  if(pins!=null&&!Array.isArray(pins))fail('BAD_FRAME')
  const grants=new Map()
  for(const row of repositories){
-  if(row.shared!==true)continue
   const request=pins?.find(p=>p.name===row.name)
   if(pins&&!request)continue
-  if(grants.has(row.name))fail('AMBIGUOUS')
-  const r=data.repositories.find(r=>r.repo===row.name)
-  const branch=row.branches.find(b=>b.commit===r?.commit&&(!request||b.name===request.branch&&b.commit===request.commit))
-  if(!branch||!r||request?.url!=null&&row.url!==request.url)continue
-  const approved=authorized?.(r.repo)
-  if(authorized&&!approved)fail('FORBIDDEN')
-  const paths=approved||row.includeDirs?.length?r.files.filter(p=>
-   (!approved||approved.has(p))&&(!row.includeDirs?.length||row.includeDirs.some(d=>p.startsWith(d+'/')))):r.files
-  grants.set(row.name,{...r,url:row.url,repoId:row.repoId,branch:branch.name,files:paths,
-   paths:paths.length===r.files.length?files.get(r):new Set(paths),scoped:paths.length!==r.files.length})
+  const repo=index.repositories.find(r=>r.repo===row.name)
+  const branch=row.branches.find(b=>b.commit===repo?.commit&&(!request||b.name===request.branch&&b.commit===request.commit))
+  if(!branch||!repo||request?.url!=null&&row.url!==request.url)continue
+  const dirs=row.includeDirs??[]
+  const paths={has:path=>!dirs.length||dirs.some(dir=>path.startsWith(dir+'/'))}
+  grants.set(row.name,{...repo,url:row.url,repoId:row.repoId,branch:branch.name,dirs,paths})
  }
- if(!grants.size||pins&&grants.size!==pins.length)fail('FORBIDDEN')
+ if(!grants.size)fail('FORBIDDEN')
  return grants
 }
 function focus(grants,a){
@@ -73,18 +37,6 @@ function endpoint(grants,e,from){
 function visible(grants,e){
  const a=grants.get(e.source),b=grants.get(e.target)
  return a&&b&&a.commit===e.sourceCommit&&b.commit===e.targetCommit&&a.paths.has(e.from)&&b.paths.has(e.to)
-}
-function project(data,pin){
- if(pin.scoped)return {}
- const {repo,commit}=pin
- const texts=Object.create(null)
- for(const path of pin.files){
-  const id=[repo,commit,path].join('/')
-  if(typeof data.texts[id]==='string')texts[id]=data.texts[id]
- }
- const architecture=data.architecture?.filter(f=>f.repo===repo)
- const hierarchy=data.hierarchy?.filter(h=>h.repo===repo&&h.commit===commit)
- return {architecture,hierarchy:hierarchy?.length?hierarchy:undefined,texts}
 }
 function related(edges,grants,pin){
  const links=[]
@@ -111,35 +63,52 @@ function discover(edges,grants,pin,{path,line,limit=50,offset=0}){
  return {total:matches.length,pending:false,items:matches.slice(offset,offset+limit).map(e=>({
   from:endpoint(grants,e,true),to:endpoint(grants,e,false),kind:e.relation||e.kind,status:e.status,claim:e.resource}))}
 }
-export async function query({file,op,args:a,repositories,read,search,paths}){
- if(!a||!['usages','evidence','related'].includes(op))fail('BAD_FRAME')
- const data=await load(file)
+export async function query({index,op,args:a,repositories,read,search}){
  const atlas=op==='evidence'&&a.op==='atlas'
- const grants=scope(data,repositories,atlas?a.pins:undefined,paths)
+ const grants=scope(index,repositories,atlas?a.pins:undefined)
  const {offset=0,path}=a
  if(!Number.isSafeInteger(offset)||offset<0)fail('BAD_FRAME')
  const pin=!atlas||path!=null?focus(grants,a):undefined
- if(op==='usages')return usages(data,pin,a,read,search)
- if(!atlas&&!path)fail('BAD_FRAME')
- const list=path!=null?indices.get(data).get(key(pin.repo,path))??[]:data.links
- const edges=path==null&&grants.size===data.repositories.length&&[...grants.values()].every(r=>!r.scoped)
-  ?current.get(data):list.filter(e=>visible(grants,e))
- if(op==='related')return related(edges,grants,pin)
- if(a.op==='discover')return discover(edges,grants,pin,a)
- if(!atlas)fail('BAD_FRAME')
- const release=hash([data.release,path,pin?.repo,[...grants.values()].map(r=>[r.repo,r.commit,r.branch,r.scoped?r.files:null])])
- if((offset||a.release!=null)&&a.release!==release)fail('STALE')
- let layer
- if(a.architectureRepo!==undefined||a.architectureCommit!==undefined){
-  if(path!=null)fail('BAD_FRAME')
-  const active=focus(grants,{repo:a.architectureRepo,commit:a.architectureCommit})
-  if(!offset)layer=project(data,active)
+ if(op==='usages'){
+  const layer=await index.layer(pin.repo)
+  pin.paths=new Set((await index.files(pin.repo)).filter(p=>pin.paths.has(p)))
+  return usages({...layer,release:index.release},pin,a,read,search)
  }
- const links=edges.slice(offset,offset+4096)
- return {release,items:[],warnings:[],batches:[],pending:false,total:edges.length,
-  repositories:offset?[]:[...grants.values()].map(({repo,commit,files,url,branch,web})=>({repo,commit,files:path!=null?undefined:files,
-    includeDirs:path!=null?repositories.find(r=>r.name===repo).includeDirs??[]:undefined,url,branch,web})),
-  links,next:offset+links.length<edges.length?offset+links.length:null,...layer}
+ if(!atlas&&!path)fail('BAD_FRAME')
+ const release=hash([index.release,a.mapFocus,path,pin?.repo,[...grants.values()].map(r=>[r.repo,r.commit,r.branch,r.dirs])])
+ if(atlas&&(offset||a.release!=null)&&a.release!==release)fail('STALE')
+ let layer,next=null,rows=[]
+ if(path!=null)rows=await index.at(pin.repo,path)
+ else if(a.architectureRepo!=null){
+  const active=focus(grants,{repo:a.architectureRepo,commit:a.architectureCommit})
+  layer=await index.layer(active.repo)
+  if(active.dirs.length){
+   const ok=path=>active.paths.has(path)
+   layer.architecture=layer.architecture?.filter(f=>f.evidence.every(e=>ok(e.file.path))&&
+    (!f.attrs.members||JSON.parse(f.attrs.members).every(ok)))
+   delete layer.hierarchy
+   const prefix=active.repo+'/'+active.commit+'/'
+   for(const key of Object.keys(layer.texts))if(!ok(key.slice(prefix.length)))delete layer.texts[key]
+  }
+ }else if(a.mapFocus!==undefined){
+  if(typeof a.mapFocus!=='string'||a.mapFocus&&!grants.has(a.mapFocus))fail('BAD_FRAME')
+  rows=await index.map(Object.fromEntries([...grants].map(([k,p])=>[k,p.dirs])),a.mapFocus||null)
+ }else{
+  rows=await index.edges(offset,4096)
+  if(offset+rows.length<index.count)next=offset+rows.length
+ }
+ const links=rows.filter(e=>visible(grants,e))
+ if(op==='related')return related(links,grants,pin)
+ if(a.op==='discover')return discover(links,grants,pin,a)
+ if(!atlas)fail('BAD_FRAME')
+ const result=[]
+ if(!offset)for(const {repo,commit,url,branch,web,paths,dirs} of grants.values()){
+  const compact=a.mapFocus!==undefined&&a.mapFocus!==repo
+  const files=path!=null?undefined:compact?[...new Set(links.flatMap(e=>[...(e.source===repo?[e.from]:[]),...(e.target===repo?[e.to]:[])]))].sort():(await index.files(repo)).filter(p=>paths.has(p))
+  const fileCount=dirs.length?await index.countFiles(repo,dirs):grants.get(repo).count
+  result.push({repo,commit,url,branch,web,files,fileCount,includeDirs:dirs})
+ }
+ return {release,items:[],warnings:[],batches:[],pending:false,repositories:result,links,next,...layer}
 }
 
 // A search occurrence only locates a file. Roles come from the same syntax

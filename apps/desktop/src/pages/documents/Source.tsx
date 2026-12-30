@@ -22,6 +22,7 @@ async function invokeSource(
   path: string | null,
   action: 'source' | 'open-source',
   preview:boolean|'symbols'=false,
+  folder?:string,
 ) {
   if (authorizedHead && (action !== 'source' || !branch)) throw Error('FORBIDDEN')
   if (action === 'open-source' && !path) throw Error('FORBIDDEN')
@@ -38,10 +39,18 @@ async function invokeSource(
   if (bridge)
     return bridge.invoke(action === 'source' ? 'triai_browse_source' : 'triai_open_source_file', args)
   if (!workspaceBrowser) throw Error('UNAVAILABLE')
+  if(action==='open-source'&&import.meta.env.MODE==='web'&&path){
+    const file=await invokeSource({name,commit,url,branch},path,'source',true) as {body:string;image?:string}
+    const a=document.createElement('a')
+    const blob=file.image??URL.createObjectURL(new Blob([file.body],{type:'text/plain'}))
+    a.href=blob;a.download=path.split('/').pop()??'source';a.click()
+    if(!file.image)setTimeout(()=>URL.revokeObjectURL(blob),10000)
+    return true
+  }
   const response = await fetch('/__triai/' + action, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-triai-dev': '1' },
-    body: JSON.stringify({ ...args, url, branch, ...(preview==='symbols'?{symbolsOnly:true}:preview?{preview:true}:{}), ...(authorizedHead?{commit:authorizedHead,compare:commit}:{}) }),
+    body: JSON.stringify({ ...args, url, branch, folder, ...(preview==='symbols'?{symbolsOnly:true}:preview?{preview:true}:{}), ...(authorizedHead?{commit:authorizedHead,compare:commit}:{}) }),
   })
   const data = await response.json()
   if (typeof data?.error === 'string') throw data.error
@@ -49,9 +58,10 @@ async function invokeSource(
   return data.result as unknown
 }
 
-async function request(pin: Pin, path: string | null, preview=false) {
+async function request(pin: Pin, path: string | null, preview=false, folder?:string) {
   const { commit, workspace, repository } = pin
-  const result = (await invokeSource(pin, path, 'source',preview)) as {
+  const result = (await invokeSource(pin, path, 'source',preview,folder)) as {
+    lazy?:boolean
     digest?:string
     deferred?:boolean
     plan?:import('./callPlan').Plan
@@ -113,6 +123,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     pin.workspace ? [pin.workspace, pin.repository, pin.commit] : pin.url ? ['url', pin.url, pin.commit] : [pin.name, pin.commit],
   )
   const [resume,restore]=useState<Reading>()
+  const [lazy,setLazy]=useState(false)
   const [paths, list] = useState<string[]>([])
   const [blobs, cache] = useState<FileEntry[]>([])
   const [current, select] = useState('')
@@ -160,15 +171,34 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     }
     void read(hit.path,undefined,undefined,{hit,symbol,line:hit.line})
   }
+  const pendingFolders=useRef(new Set<string>())
+  const expand=useCallback(async(folder:string)=>{
+    if(!lazy||pendingFolders.current.has(folder))return
+    pendingFolders.current.add(folder)
+    try{
+      const result=await request(pin,null,false,folder==='/'?undefined:folder)
+      if(folder==='/'){
+        list(result.files)
+        setLazy(false)
+        filesCallback.current?.(result.files)
+      }else{
+        list(old=>[...new Set([...old,...result.files])])
+      }
+    }catch{
+      pendingFolders.current.delete(folder)
+      status('无法读取目录，请重试')
+    }
+  },[lazy,pin.name,pin.url,pin.branch,pin.commit])
   const handledJump = useRef<Pin['jump']>(undefined)
   const interacted = useRef(false)
   const description = useId()
   useEffect(() => {
     let live = true
     const start = setTimeout(() => {
-      void request(pin, null)
+      void request(pin, null,false,import.meta.env.MODE==='web'?'':undefined)
         .then((r) => {
           if (!live) return
+          setLazy(!!r.lazy)
           if(!close)toggle(expandedFolders(scope,r.files))
           list(r.files)
           filesCallback.current?.(r.files)
@@ -199,7 +229,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     handledJump.current=pin.jump
     if (fresh && pin.jump) {
       const {path,line,endLine}=pin.jump
-      if (!paths.includes(path)) {
+      if (!lazy && !paths.includes(path)) {
         ++seq.current
         interacted.current=true
         find(undefined)
@@ -225,7 +255,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     if (close || pin.authorizedHead) return
     function visit(event: Event) {
       const detail = (event as CustomEvent).detail
-      if (!detail || !paths.includes(detail.path)) return
+      if (!detail || (!lazy && !paths.includes(detail.path))) return
       const {path, line} = detail
       if (Number.isSafeInteger(line) && line > 0) {
         const explore = typeof detail.symbol==='string' && detail.symbol.length<=256 &&
@@ -246,10 +276,10 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
       window.removeEventListener('triai:atlas-show-outline', showOutline)
     }
   }, [paths, close, blobs, code])
-  useEffect(()=>pin.authorizedHead?undefined:warmNavigation(pin,paths,path=>request(pin,path)),
+  useEffect(()=>pin.authorizedHead||lazy?undefined:warmNavigation(pin,paths,path=>request(pin,path)),
     [paths,pin.name,pin.url,pin.branch,pin.commit,pin.workspace,pin.repository])
   const load = useCallback(async (path: string) => {
-    if (!paths.includes(path)) throw Error('未授权路径')
+    if (!lazy && !paths.includes(path)) throw Error('未授权路径')
     const result = await request(pin, path)
     if (result.image) throw Error('BINARY')
     return entry(path, result.body)
@@ -272,7 +302,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     }
     const loading=setTimeout(()=>{if(seq.current===ticket){begin();status('读取中…')}},150)
     try {
-      if (!paths.includes(path)) throw Error('FORBIDDEN')
+      if (!lazy && !paths.includes(path)) throw Error('FORBIDDEN')
       const result = await request(pin, path,!usage&&!focus)
       if (seq.current !== ticket) return
       if (result.image) {
@@ -389,13 +419,13 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
         current={current}
         tree={(query, picked, displayedPath) => (
           <SourceTree description={description} paths={paths} current={displayedPath} folders={folders}
-            search={query} pick={path => {picked(); void read(path)}}
+            expand={lazy?expand:undefined} search={query} pick={path => {picked(); void read(path)}}
             persist={close ? undefined : expanded => remember(scope, 'expanded', expanded)} />
         )}
         message={message}
         image={image}
         openExternal={pin.authorizedHead?undefined:async (path) => {
-          if (!paths.includes(path)) throw Error('FORBIDDEN')
+          if (!lazy && !paths.includes(path)) throw Error('FORBIDDEN')
           if ((await invokeSource(pin, path, 'open-source')) !== true) throw Error('UNAVAILABLE')
         }}
         code={code}
