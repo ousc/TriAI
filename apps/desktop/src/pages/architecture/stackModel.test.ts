@@ -90,6 +90,7 @@ it('collapses only containers and projects a concrete edge onto visible siblings
   const m=stackModel(readKnowledge(s),repo)
   expect(m.layers.map(row=>row.map(n=>n.name))).toEqual([['client'],['lib']])
   const h=m.hierarchy!
+  expect(m.layers[0][0].dependencySources?.get(m.layers[1][0].id)?.map(s=>s.path)).toEqual(files.slice(0,2))
   expect(h.shared.get('common.h')).toEqual(['scope0','scope1'])
   expect(h.nodes.get('scope1')?.directFiles).toEqual(['lib/b.cj'])
   expect(h.nodes.get(h.roots[1])?.directoryFiles).toEqual(['lib/other.txt'])
@@ -141,4 +142,28 @@ it('expands a qualified package family at its subsystem without flattening the d
   expect(visible.map(n=>n.name)).not.toContain('other')
   expect(visible.every(n=>!n.dependencies.length)).toBe(true)
   expect(m.hierarchy!.nodes.has('p3')).toBe(true)
+})
+
+it('keeps independent roles from extending a proved chain, and preserves the SCC',()=>{
+  const node=(id:string,kind:string,dependencies:string[]=[])=>({
+    id,name:id,kind,role:kind,dependencies,sources:[],files:[],children:[],category:'component' as const,
+    parent:null,path:id,directFiles:[],shared:[],directoryFiles:[]})
+  const nodes=new Map([
+    node('a','组件',['b']),node('b','组件',['a','c']),node('c','组件'),
+    node('tool','可执行目标'),node('support','库'),node('other','目录'),node('extra','辅助材料'),
+  ].map(n=>[n.id,n]))
+  const m=stackLevel({repo,commit,layers:[],tools:[],interfaces:[],hierarchy:{roots:[...nodes.keys()],nodes,shared:new Map()}})
+  expect(m.layers.map(row=>row.map(n=>n.id))).toEqual([['tool','a','b'],['c','support']])
+  expect(m.layers[0][0].levelBasis).toBe('role')
+  expect(m.unplaced?.map(n=>n.id)).toEqual(['other','extra'])
+  expect(m.layers[0][0].dependencies).toEqual([])
+})
+
+it('orders a conditional declaration without inventing a confirmed dependency',()=>{
+  const m=stackModel(readKnowledge({...snapshot(),links:[]}),repo)
+  const [target,source]=m.hierarchy!.roots
+  const level=stackLevel({...m,conditionalLinks:[{source,target,name:'provider',sources:[]}]})
+  expect(level.layers.map(row=>row.map(n=>n.id))).toEqual([[source],[target]])
+  expect(level.layers.flat().every(n=>n.levelBasis==='conditional'&&!n.dependencies.length)).toBe(true)
+  expect(m.hierarchy!.nodes.get(source)?.dependencies).toEqual([])
 })

@@ -18,7 +18,9 @@ for(const {repo,commit} of snapshot.repositories){
   const model=stackModel(snapshot,repo),tree=model.hierarchy
   const raw=snapshot.hierarchy?.find(r=>r.repo===repo)
   if(raw&&(!tree||tree.revision!==raw.revision))throw Error('unbound hierarchy '+repo)
-  const metrics={},levels=[],examples={},roots=[]
+  const metrics={unplaced:model.unplaced?.length??0,conditionalLinks:model.conditionalLinks?.length??0},levels=[],examples={},roots=[]
+  const projected=new Set([...model.layers.flat(),...model.unplaced??[]].map(n=>n.id))
+  if(tree.roots.some(id=>!projected.has(id)))throw Error('root absent from view '+repo)
   const rows=snapshot.architecture?.filter(f=>f.repo===repo&&f.kind==='component')??[]
   for(const f of rows){
     const kind=f.attrs.kind
@@ -26,19 +28,24 @@ for(const {repo,commit} of snapshot.repositories){
     if(f.status==='candidate')tally(metrics,'scopeCandidate')
     if(f.status==='declared'&&(f.attrs.command||f.subject.startsWith('gn:')))tally(metrics,'buildDeclaration')
   }
-  const valid=s=>s&&s.repo===repo&&s.commit===commit&&typeof s.text==='string'&&s.text.trim()&&snapshot.texts[[repo,commit,s.path].join('/')]!==undefined
+  const lines=new Map()
+  function valid(s){
+    if(!s||s.repo!==repo||s.commit!==commit||!Number.isInteger(s.line)||s.line<1||typeof s.text!=='string'||!s.text.trim())return false
+    if(!lines.has(s.path))lines.set(s.path,snapshot.texts[[repo,commit,s.path].join('/')]?.split('\n')??[])
+    return lines.get(s.path)[s.line-1]?.includes(s.text.trim().split('\n')[0].trim())
+  }
   function example(k,s){
     if(!valid(s))return
     tally(metrics,k)
-    examples[k]??={path:s.path,line:s.line,text:s.text}
+    examples[k]??={path:s.path,line:s.line,text:s.text.slice(0,250)}
   }
   example('summary',model.summarySource)
   const entryFiles=new Set(),entryPoints=new Set()
-  for(const item of [...model.tools,...model.interfaces,...model.libraries??[]]){
+  for(const item of [...model.tools,...model.interfaces,...model.libraries??[],...model.samples??[]]){
     const source=item.sources.find(valid)
     example(item.kind,source)
     if(model.interfaces.includes(item))example('interface',source)
-    if(['可执行目标','命令行入口','协议声明','RPC 服务','模块声明','组件接口','接口声明','导出声明'].includes(item.kind)){
+    if(['公开接口声明','可执行目标','命令行入口','协议声明','RPC 服务','模块声明','组件接口','接口声明','导出声明'].includes(item.kind)){
       example('entryDeclaration',source)
       for(const s of item.sources.filter(valid)){
         entryFiles.add(s.path)
