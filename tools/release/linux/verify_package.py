@@ -69,7 +69,33 @@ def licenses(folder, review):
     return {"status": "pending", "scope": "review-materials", "review": digest(review / "review.json")}
 
 
-def stage(prefix, tree, args):
+def distribution_notices(folder, resources, pin, version, grammar_pin):
+    from resources import verify_distribution_resources
+
+    assets = resources / "assets"
+    entries = read(resources / "resources.json")
+    index = verify_distribution_resources(assets, entries, pin, TARGET, version)
+    grammar = folder.parents[2] / GRAMMAR_DIR
+    require(index["grammar_manifest_sha256"] == grammar_pin
+            and digest(assets / "grammar/triai-syntax") == digest(grammar / "probe"),
+            "grammar differs from the distribution inventory")
+    for name, checksum in index["integrations"].items():
+        require(digest(folder.parents[1] / "triai" / name) == checksum, "client integration drift")
+    folder.mkdir(parents=True)
+    notices = {}
+    for name, destination in [("THIRD-PARTY-NOTICES.txt", "copyright"),
+                              ("grammar/THIRD-PARTY-NOTICES.txt", "grammar-notice.txt"),
+                              ("components.json", "components.json")]:
+        source = regular(assets, name)
+        write(folder / destination, source.read_bytes())
+        notices[destination] = digest(source)
+        require(digest(folder / destination) == notices[destination], "notice copy changed")
+    write(folder / "resources.json", (resources / "resources.json").read_bytes())
+    require(digest(folder / "resources.json") == pin, "resource manifest changed")
+    return dict(manifest=pin, files=notices)
+
+
+def stage(prefix, tree, args, *, distribution=None):
     prefix = directory(prefix)
     expected = ELF | {ICON} | {GRAMMAR_DIR / name for name in GRAMMAR}
     expected |= {Path("share/triai") / name for name in AGENT_FILES}
@@ -102,11 +128,14 @@ def stage(prefix, tree, args):
     install_entry(tree, out / ICON)
     version = read(ROOT / "apps/desktop/src-tauri/tauri.conf.json")["version"]
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "invalid version")
-    docs = out / "share/doc" / PACKAGE
-    scope = dict(scope="private-linux-verification", signed=False, redistribute=False,
+    docs = out / "share/doc" / ("triai" if distribution else PACKAGE)
+    notices = (distribution_notices(docs, *distribution, version, args.grammar_sha256)
+               if distribution else licenses(docs, args.review))
+    scope = dict(scope="linux-desktop" if distribution else "private-linux-verification",
+                 signed=False, redistribute=bool(distribution),
                  version=version, commit=args.commit, grammar=args.grammar_sha256,
                  programs={str(name): digest(out / name) for name in sorted(ELF)},
-                 notices=licenses(docs, args.review))
+                 notices=notices)
     write(docs / "scope.json", encode(scope))
     for path in tree.rglob("*"):
         if path.is_dir():
@@ -114,13 +143,15 @@ def stage(prefix, tree, args):
     return scope
 
 
-def deb(tree, target, extracted, version):
+def deb(tree, target, extracted, version, *, distribution=False):
+    name = "triai" if distribution else PACKAGE
+    description = "TriAI desktop" if distribution else "triAI private verification desktop (unsigned)"
     with tempfile.TemporaryDirectory() as work:
         meta = Path(work) / "debian"
         meta.mkdir()
         (meta / "control").write_text(
-            f"Source: {PACKAGE}\nSection: utils\nPriority: optional\nMaintainer: triAI\n\n"
-            f"Package: {PACKAGE}\nArchitecture: amd64\nDescription: triAI private desktop\n")
+            f"Source: {name}\nSection: utils\nPriority: optional\nMaintainer: triAI\n\n"
+            f"Package: {name}\nArchitecture: amd64\nDescription: {description}\n")
         result = subprocess.check_output(
             ["/usr/bin/dpkg-shlibdeps", "-O", *["-e" + str(tree / "usr" / f) for f in sorted(ELF)]],
             cwd=work, env=ENV, text=True, timeout=180).strip()
@@ -131,9 +162,9 @@ def deb(tree, target, extracted, version):
     meta = tree / "DEBIAN"
     meta.mkdir(mode=0o755)
     meta.chmod(0o755)
-    fields = {"Package": PACKAGE, "Version": version, "Architecture": "amd64",
+    fields = {"Package": name, "Version": version, "Architecture": "amd64",
               "Maintainer": "triAI", "Depends": deps + ", git", "Section": "devel",
-              "Description": "triAI private verification desktop (unsigned)"}
+              "Description": description}
     write(meta / "control", "".join(f"{k}: {v}\n" for k, v in fields.items()).encode())
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-z3", "--build", tree, target], check=True)
     for field, expected in fields.items():

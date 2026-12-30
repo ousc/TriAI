@@ -6,7 +6,7 @@ import struct
 
 DESKTOP = """[Desktop Entry]
 Type=Application
-Name=triAI
+Name=TriAI
 Exec=triai-desktop
 Icon=triai
 Terminal=false

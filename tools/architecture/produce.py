@@ -25,7 +25,7 @@ def main():
     if any(x.is_symlink() for x in source.iterdir()):raise ValueError('symlink')
     dest.mkdir(parents=True)
     cache.mkdir(parents=True,exist_ok=True)
-    ids=lambda:{str(x):seal['digest'](x) for x in [binary,source/'catalog.jsonl',source/'inputs.bin']}
+    ids=lambda:{str(x):seal['digest'](x) for x in [binary,source/'catalog.jsonl',source/'inputs.bin',source/'snapshot.json',*source.glob('hook-inputs.json')]}
     before=ids()
     (dest/'freeze.json').write_text(json.dumps(before,indent=2))
     seal['run'](binary,[source,*prior],[dest,cache],[source,dest,cache,*prior],dest/'production')

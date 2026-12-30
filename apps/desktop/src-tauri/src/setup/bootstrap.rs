@@ -2,6 +2,51 @@
 use serde_json::Value;
 use std::path::Path;
 
+// Bound argv bytes, not repository count. The independent picker grant travels
+// before the expected profile on the existing private stdin pipe for large sets.
+fn pipe_grants(roots: &[std::path::PathBuf]) -> bool {
+    roots.iter().map(|p| p.as_os_str().len() + 12).sum::<usize>() > 8192
+}
+
+fn build_input(roots: &[std::path::PathBuf], expected: &[u8]) -> Result<Vec<u8>, &'static str> {
+    use triai_daemon::selection_binding::MAX_PROFILE;
+    if expected.len() > MAX_PROFILE { return Err("BAD_FRAME"); }
+    if !pipe_grants(roots) { return Ok(expected.to_vec()); }
+    let paths = serde_json::to_vec(roots).map_err(|_| "BAD_FRAME")?;
+    if paths.len() > MAX_PROFILE { return Err("BAD_FRAME"); }
+    let mut frame = Vec::with_capacity(8 + paths.len() + expected.len());
+    frame.extend_from_slice(&(paths.len() as u64).to_be_bytes());
+    frame.extend_from_slice(&paths);
+    frame.extend_from_slice(expected);
+    Ok(frame)
+}
+
+// Initial indexing includes grammar replay and publication. Keep cancellation
+// active throughout, even while a large checkout is still making progress.
+const INDEX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+// Only fixed categories can cross the webview boundary. Never pass through
+// process diagnostics, repository paths or the original error string.
+pub(super) fn safe_error(code: &str) -> &'static str {
+    const ERRORS: &[&str] = &[
+        "BAD_FRAME", "STALE", "BUSY", "FORBIDDEN", "ARGUMENTS", "BAD_PROFILE",
+        "NO_GRANT", "OVERLAP", "STORE_INSIDE_REPOSITORY", "GRAMMAR", "BUILD",
+        "INVALID_INVENTORY", "REVOKED", "STORE_PATH", "STORE_MODEL", "STORE_CHANGED",
+        "STORE_EXISTS", "STORE_INIT", "STORE_OBJECTS", "STORE_OPEN", "STORE_PACKAGE",
+        "STORE_PARENT", "STORE_POLICY", "STORE_PUBLISH", "STORE_STAGE", "STORE_SYNC",
+        "STORE_TARGET", "STORE_WRITE", "BOOTSTRAP_TIMEOUT", "BOOTSTRAP_LAUNCH",
+        "BOOTSTRAP_EXIT", "NO_SOURCES", "INVALID_SOURCES", "OFFLINE",
+    ];
+    ERRORS.iter().copied().find(|&key| key == code).unwrap_or("UNAVAILABLE")
+}
+
+#[cfg(any(
+    test,
+    installed_bootstrap,
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", feature = "custom-protocol", not(feature = "offline-smoke")),
+))]
+mod resources;
 #[cfg(installed_bootstrap)]
 mod query_mode;
 #[cfg(any(installed_bootstrap, all(target_os = "linux", target_arch = "x86_64")))]
@@ -33,11 +78,11 @@ pub(super) fn verify_published_selection(expected: &Value) -> Result<(), &'stati
 }
 
 #[cfg(any(installed_bootstrap, all(windows, target_arch = "x86_64")))]
-fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'static str> {
+pub(super) fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'static str> {
     use sha2::{Digest, Sha256};
     const DENY: &str = "FORBIDDEN";
     let rows = expected["repositories"].as_array().ok_or(DENY)?;
-    if !(1..=2).contains(&rows.len()) { return Err(DENY); }
+    if rows.is_empty() { return Err(DENY); }
     let mut identity = Sha256::new();
     if let Some(digest) = api_digest {
         if rows.len() != 2 || digest.len() != 64 || !digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) { return Err(DENY); }
@@ -47,7 +92,14 @@ fn workspace(expected: &Value, api_digest: Option<&str>) -> Result<String, &'sta
     } else {
         identity.update(b"triai/installed/1\0");
     }
+    let scoped=rows.iter().any(|r| r.get("includeDirs").is_some());
+    if scoped { identity.update(b"directory-scope/1\0"); }
     for row in rows {
+        if scoped {
+            let dirs = serde_json::to_vec(&row["includeDirs"]).map_err(|_|DENY)?;
+            identity.update((dirs.len() as u64).to_be_bytes());
+            identity.update(dirs);
+        }
         for field in ["path", "device", "inode", "name", "branch", "commit"] {
             let value = row[field].as_str().filter(|s| !s.is_empty()).ok_or(DENY)?;
             identity.update((value.len() as u64).to_be_bytes());
@@ -208,4 +260,26 @@ pub(super) fn run(
         let _ = (dir, expected, roots);
         Err("UNAVAILABLE")
     }
+}
+
+// Build into a new root without modifying the process's live read grant.
+#[cfg(installed_bootstrap)]
+pub(super) fn extend(data: &Path, expected: &Value, roots: &[std::path::PathBuf], active: impl Fn()->bool) -> Result<Value,&'static str> {
+    if !active() { return Err("STALE"); }
+    #[cfg(unix)]
+    { unix::extend(data, expected, roots, active) }
+    #[cfg(windows)]
+    { windows::extend(data, expected, roots, active) }
+}
+
+// The successor profile is staged in a different directory. Keep using
+// the host's active authorization, never the candidate repository's data.
+fn clause_dir() -> Option<&'static Path> {
+    #[cfg(installed_bootstrap)]
+    { super::extension::active().map(|a| a.selection.as_path()) }
+    #[cfg(not(installed_bootstrap))]
+    { None }
+}
+fn clause_host(command: &mut std::process::Command) {
+    if let Some(dir) = clause_dir() { command.env("TRIAI_CLAUSE_HOST", dir); }
 }

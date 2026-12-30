@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {ServiceError} from '../../api/contracts'
 import {useId,useLayoutEffect,useRef,useState} from 'react'
 import {available,type CallBinding,type CallSource,type Fragment} from '../../api/callSource'
@@ -80,7 +81,7 @@ function Excerpt({binding,source,inCell}:{binding:CallBinding;source:CallSource;
     {current&&<div id={id}>
       {current.value===false?<>
         <Notice id={id+'-error'} tone="error">调用原文读取失败{current.archiveError&&' · 归档异常'}</Notice>
-        <button type="button" ref={retry} aria-describedby={id+'-error'} onClick={()=>void open()}>重试</button>
+        <UiButton type="button" ref={retry} aria-describedby={id+'-error'} onClick={()=>void open()}>重试</UiButton>
       </>:
         !current.value?<Notice>正在读取原文…</Notice>:<>
           <p><HoneyPulse/>{'字节偏移 · '+current.value.offset}</p>

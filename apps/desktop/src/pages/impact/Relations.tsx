@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useLayoutEffect,useRef,useState} from 'react'
 import {ServiceError,type Release,type Service,type ErrorCode} from '../../api/contracts'
 import {Feedback} from '../../ui/feedback/Feedback'
@@ -27,9 +28,9 @@ export function useRows({service,scope}:Scope,relation:Relation,filter:string|(s
 }
 
 export function More({page,label}:{page:Pick<ReturnType<typeof useWindow>,'busy'|'cancel'|'failure'|'more'|'cursor'>;label:string}){
-  if(page.busy)return <button onClick={page.cancel}>取消读取{label}</button>
+  if(page.busy)return <UiButton onClick={page.cancel}>取消读取{label}</UiButton>
   if(page.failure)return <div>{label}<Feedback code={page.failure} retry={page.more}/></div>
-  return page.cursor?<button onClick={page.more}>更多{label}</button>:null
+  return page.cursor?<UiButton onClick={page.more}>更多{label}</UiButton>:null
 }
 
 export function Evidence({service,scope,relation,args,label='查看蜜'}:Scope&{relation:Relation;args:string[];label?:string}){
@@ -59,5 +60,5 @@ export function Evidence({service,scope,relation,args,label='查看蜜'}:Scope&{
     }
   }
   return failed?<Feedback code={failed} retry={open}/>:
-    <button {...focus(JSON.stringify([relation,args]))} disabled={busy} onClick={open}>{busy?'核对中…':label}</button>
+    <UiButton {...focus(JSON.stringify([relation,args]))} disabled={busy} onClick={open}>{busy?'核对中…':label}</UiButton>
 }

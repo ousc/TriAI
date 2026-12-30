@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import {ArrowRight, History, RefreshCw} from 'lucide-react'
 import type { LocalInput, LocalOutput } from '../../api/local.generated'
@@ -6,6 +8,20 @@ import { createRequests } from '../../api/requests'
 import { navigate, type Route } from '../../navigation/routes'
 import { Notice } from '../../ui/Controls'
 import { Feedback } from '../../ui/feedback/Feedback'
+
+import {RepositoryPages,pageSize,pageStart} from '../repositories/RepositoryPages'
+
+function Dependencies({items}:{items:readonly string[]}) {
+  const [page,showPage]=useState(0)
+  const start=Math.min(page,pageStart(items.length-1))
+  const label='依赖 · '+items.length+' 项'
+  const rows=items.slice(start,start+pageSize).map(value=><p key={value}>{value}</p>)
+  if(items.length<=pageSize)return <><p>{label}</p>{rows}</>
+  return <Disclosure label={label}>
+    {rows}
+    <RepositoryPages start={start} total={items.length} show={showPage}/>
+  </Disclosure>
+}
 
 export type Details = {commit:string; profile:string; dependencies:readonly string[];repository?:string;overlay?:boolean} | {unavailable:true}
 export interface HistoryHost {
@@ -72,32 +88,31 @@ export function ReleasePicker({host,route,lazy=false,unavailable=false}: {
     {(missing||unavailable)&&<Notice>当前发布不可用，请从发布历史重新选择。</Notice>}
     {head && head !== release && head!==dismissed && <div className="workspace-line">
       <Notice>新发布 · {head}</Notice>
-      <button onClick={()=>dismiss(head)}>保留当前发布</button>
-      <button onClick={() => choose(head)}>切换至新发布</button>
+      <UiButton onClick={()=>dismiss(head)}>保留当前发布</UiButton>
+      <UiButton onClick={() => choose(head)}>切换至新发布</UiButton>
     </div>}
-    <details onToggle={event=>{if(event.currentTarget.open)request(true)}}>
-      <summary><History aria-hidden/>发布历史 · {release}</summary>
-      {lazy&&requested&&!failure&&<button type="button" disabled={busy} onClick={restart}>
+    <Disclosure onOpenChange={expanded=>{if(expanded)request(true)}} label={<><History aria-hidden/>发布历史 · {release}</>}>
+      {lazy&&requested&&!failure&&<UiButton type="button" disabled={busy} onClick={restart}>
         <RefreshCw aria-hidden/>刷新历史
-      </button>}
+      </UiButton>}
       <ul className="repository-list">{failure!=='BAD_CURSOR'&&rows.map(([id,item]) =>
         <li key={id} aria-current={id === release ? 'true' : undefined} className="repository-row workspace-line">
           <div style={{minWidth:0,overflowWrap:'anywhere'}}><strong>{id}</strong>
             {'unavailable' in item?<small>提交与配置未核验</small>:item.repository?<>
               <p>{item.repository} · <code>{item.commit}</code>{item.overlay&&' · 含未提交变更'}</p>
               <small>配置 SHA-256 · <code>{item.profile}</code></small>
-              <p>依赖 · {item.dependencies.length} 项</p>
-              {item.dependencies.map(value=><p key={value}>{value}</p>)}
+              <Dependencies items={item.dependencies}/>
             </>:<> · <code>{item.commit}</code>
-            <small>配置 {item.profile} · {item.dependencies.length ? '依赖 ' + item.dependencies.join('、') : '无依赖'}</small></>}</div>
-          <button aria-label={id === release ? '当前发布 ' + id : undefined}
+            {item.dependencies.length>pageSize ? <><small>配置 {item.profile}</small><Dependencies items={item.dependencies}/></> :
+              <small>配置 {item.profile} · {item.dependencies.length ? '依赖 ' + item.dependencies.join('、') : '无依赖'}</small>}</>}</div>
+          <UiButton aria-label={id === release ? '当前发布 ' + id : undefined}
             disabled={id === release} onClick={() => choose(id)}>{id === release ? '当前' : '切换到 ' + id}
-            {id!==release&&<ArrowRight aria-hidden/>}</button>
+            {id!==release&&<ArrowRight aria-hidden/>}</UiButton>
         </li>)}</ul>
       {!busy&&!failure&&cursor===null&&!rows.length&&<Notice>暂无发布记录</Notice>}
       {busy && <Notice>加载中…</Notice>}
       {failure ? <Feedback code={failure} retry={lazy?restart:()=>void query.more()}/> :
-        cursor && <button aria-label="加载更多发布" disabled={busy} onClick={()=>void query.more()}>加载更多</button>}
-    </details>
+        cursor && <UiButton aria-label="加载更多发布" disabled={busy} onClick={()=>void query.more()}>加载更多</UiButton>}
+    </Disclosure>
   </div>
 }

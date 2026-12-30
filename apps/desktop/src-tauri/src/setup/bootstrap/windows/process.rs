@@ -38,7 +38,7 @@ use windows_sys::Win32::{
 type Reply<T> = Result<T, &'static str>;
 const IO: &str = "UNAVAILABLE";
 const INVALID: &str = "BAD_FRAME";
-const MAX_INPUT: usize = 32768;
+const MAX_INPUT: usize = 8 + 2 * triai_daemon::selection_binding::MAX_PROFILE;
 const MAX_OUTPUT: usize = 4096;
 const POLL: Duration = Duration::from_millis(10);
 
@@ -131,7 +131,10 @@ impl Child {
                     0 => Ok(true),
                     triai_daemon::selection_binding::SELECTION_CHANGED => Err("STALE"),
                     triai_daemon::selection_binding::SELECTION_DENIED => Err("FORBIDDEN"),
-                    _ => Err(IO),
+                    triai_daemon::selection_binding::NO_SOURCES => Err("NO_SOURCES"),
+                    triai_daemon::selection_binding::INVALID_SOURCES => Err("INVALID_SOURCES"),
+                    triai_daemon::selection_binding::OFFLINE => Err("OFFLINE"),
+                    _ => Err("BOOTSTRAP_EXIT"),
                 }
             }
             _ => Err(IO),
@@ -168,8 +171,18 @@ fn create(exe: &Path, args: &[OsString], input: OwnedHandle, output: OwnedHandle
     let mut line = command(args)?;
     let directory = system_path(false)?;
     let root = system_path(true)?;
+    let mut host = Vec::new();
+    if let Some(dir) = super::super::clause_dir() {
+        host.extend("TRIAI_CLAUSE_HOST=".encode_utf16());
+        host.extend(dir.as_os_str().encode_wide());
+        host.push(0);
+    }
+    if std::env::var("TRIAI_STRUCTURE").as_deref()==Ok("1") {
+        host.extend("TRIAI_STRUCTURE=1".encode_utf16());
+        host.push(0);
+    }
     let environment: Vec<u16> = "SystemRoot=".encode_utf16().chain(root.iter().copied())
-        .chain("windir=".encode_utf16()).chain(root.iter().copied()).chain([0]).collect();
+        .chain(host).chain("windir=".encode_utf16()).chain(root.iter().copied()).chain([0]).collect();
     if environment.len() > 32767 { return Err(IO); }
 
     // SAFETY: unnamed job, no inheritable job handle, no breakaway flags.
@@ -274,10 +287,10 @@ pub(super) fn run(
     active: impl Fn() -> bool,
 ) -> Reply<Vec<u8>> {
     if input.is_empty() || input.len() > MAX_INPUT { return Err(INVALID); }
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + super::super::INDEX_TIMEOUT;
     let check = || {
         if !active() { return Err("STALE"); }
-        if Instant::now() >= deadline { return Err(IO); }
+        if Instant::now() >= deadline { return Err("BOOTSTRAP_TIMEOUT"); }
         Ok(())
     };
     check()?;

@@ -53,12 +53,12 @@ function AtlasReferences({list,jump,translated}){
     source&&K.jsxs('span',{className:'doc-evidence',children:[
       K.jsx('button',{'aria-label':'关闭来源',onClick:()=>setOpen(false),children:'×'}),
       K.jsx('strong',{children:source.title}),
-      K.jsx('small',{children:'历史证据 · '+source.here.repo+' @ '+source.here.commit.slice(0,8)+' · L'+source.here.line}),
+      K.jsx('small',{children:'来源版本 · '+source.here.repo+' @ '+source.here.commit.slice(0,8)+' · L'+source.here.line}),
       translated&&K.jsx('span',{children:source.here.text}),
       K.jsx('small',{title:dest.commit,children:dest.repo+' / '+dest.file+' @ '+dest.commit.slice(0,8)+' · L'+dest.line+(dest.end===dest.line?'':'–'+dest.end)}),
       K.jsx('span',{className:'doc-evidence-text',children:dest.text}),
       anchor&&K.jsx('button',{className:'doc-jump',onClick:go,children:'在文档中定位'}),
-      K.jsx('a',{href:dest.url,target:'_blank',rel:'noopener noreferrer',children:'打开固定版本 ↗'})
+      K.jsx('a',{href:dest.url,target:'_blank',rel:'noopener noreferrer',children:'查看原文 ↗'})
     ]})
   ]})
 }
@@ -113,7 +113,7 @@ def pack(links, inventory):
             raise ValueError('unbound citation')
         return dict(repo=repo,file=path,commit=commit,line=line,end=last,text=text,
                     url=f'{base}/blob/{commit}/{path}#L{line}')
-    return [dict(a=endpoint(r,True),b=endpoint(r,False),claim=r['resource'])
+    return [dict(a=endpoint(r,True),b=endpoint(r,False),claim=r['resource'].replace('条款实现 · ', '对应实现 · ', 1))
             for r in links if r['status']=='verified' and r['kind'] in ('doccode','docs')]
 
 def update(client, records):

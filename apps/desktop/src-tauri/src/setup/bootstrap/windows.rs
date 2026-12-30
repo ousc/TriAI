@@ -58,6 +58,18 @@ pub(super) fn run(
     dir: &Path, expected: &Value, roots: &[PathBuf], api_slot: bool, active: impl Fn() -> bool,
 ) -> Result<Value, &'static str> {
     let (resources, data) = ROOTS.get().ok_or(DENY)?;
+    run_at(resources, data, dir, expected, roots, api_slot, active)
+}
+
+#[cfg(installed_bootstrap)]
+pub(super) fn extend(data:&Path, expected:&Value, roots:&[PathBuf], active:impl Fn()->bool) -> Result<Value,&'static str> {
+    let (resources, _) = ROOTS.get().ok_or(DENY)?;
+    run_at(resources, data, &data.join("selection"), expected, roots, false, active)
+}
+
+fn run_at(resources:&Path,data:&Path,dir:&Path,expected:&Value,roots:&[PathBuf],api_slot:bool,active:impl Fn()->bool)
+    -> Result<Value,&'static str>
+{
     let rows = expected["repositories"].as_array().ok_or(DENY)?;
     if rows.len() != roots.len() || !active() || roots.iter().zip(rows).any(|(root, row)| {
         !root.is_absolute() || root.to_str().is_none() || root.to_str() != row["path"].as_str()
@@ -76,7 +88,7 @@ pub(super) fn run(
     let workspace = super::workspace(expected, api_slot.then_some(digest.as_str()))?;
     let profile = dir.join("profile.json");
     let (bytes, stamp, _guard) = private_guard(&profile).map_err(|_| DENY)?;
-    if bytes.len() > 32768 || serde_json::from_slice::<Value>(&bytes).as_ref().ok() != Some(expected) {
+    if bytes.len() > triai_daemon::selection_binding::MAX_PROFILE || serde_json::from_slice::<Value>(&bytes).as_ref().ok() != Some(expected) {
         return Err("STALE");
     }
     if !active() { return Err("STALE"); }
@@ -89,11 +101,16 @@ pub(super) fn run(
         "--sha256".into(), digest.as_str().into(),
     ];
     if api_slot { args.push("--api-slot".into()); }
-    for root in roots {
-        args.push("--allow".into());
-        args.push(root.as_os_str().into());
+    if super::pipe_grants(roots) {
+        args.push("--grants-stdin".into());
+    } else {
+        for root in roots {
+            args.push("--allow".into());
+            args.push(root.as_os_str().into());
+        }
     }
-    let output = process::run(&exe, &args, &bytes, &active)?;
+    let input = super::build_input(roots, &bytes)?;
+    let output = process::run(&exe, &args, &input, &active)?;
     if !active() || private_stamped(&profile).map_err(|_| DENY)? != (bytes, stamp) {
         return Err("STALE");
     }

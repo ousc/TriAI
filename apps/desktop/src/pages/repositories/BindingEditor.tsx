@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import {Button as UiButton} from '../../components/ui/Button'
+import { Select } from '@/components/ui/Select'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ServiceError } from '../../api/contracts'
 import type { LocalInput } from '../../api/local.generated'
 import { Field, Notice } from '../../ui/Controls'
+
+import {RepositoryPages,pageSize,pageStart} from './RepositoryPages'
 
 export type Binding = {slot:string; repository:string; branch:string; commit:string}
 export type Configuration = {
@@ -20,11 +24,23 @@ export interface BindingHost {
   }, signal:AbortSignal):Promise<Configuration>
 }
 
+function grouped<T extends {repository:string}>(items:readonly T[]) {
+  const byRepo=new Map<string,T[]>()
+  for (const item of items) {
+    const group=byRepo.get(item.repository)
+    if (group) group.push(item)
+    else byRepo.set(item.repository,[item])
+  }
+  return byRepo
+}
+
 function differences(before:Configuration,after:Configuration) {
   const lines:string[]=[]
+  const previousSlots=new Set(before.mounts.map(m=>m.slot))
+  const currentSlots=new Map(after.mounts.map(m=>[m.slot,m]))
   if (after.profile!==before.profile) lines.push('构建配置 · '+before.profile+' → '+after.profile)
   for (const old of before.mounts) {
-    const current=after.mounts.find(item=>item.slot===old.slot)
+    const current=currentSlots.get(old.slot)
     if (!current) lines.push(old.slot+' · 已移除')
     else if (current.repository!==old.repository || current.branch!==old.branch || current.commit!==old.commit) {
       const from=old.repository===current.repository?'':old.repository+' '
@@ -33,7 +49,7 @@ function differences(before:Configuration,after:Configuration) {
     }
   }
   for (const current of after.mounts) {
-    if (!before.mounts.some(item=>item.slot===current.slot))
+    if (!previousSlots.has(current.slot))
       lines.push(current.slot+' · 已添加 '+current.repository+' '+current.branch+' '+current.commit)
   }
   return lines
@@ -41,6 +57,9 @@ function differences(before:Configuration,after:Configuration) {
 
 export function BindingEditor({host,workspace,onSave}: {host:BindingHost;workspace:string;onSave?:()=>void}) {
   const [base,setBase] = useState<Configuration>()
+  const [page,showPage]=useState(0)
+  const refs=useMemo(()=>grouped(base?.refs ?? []),[base])
+  const mounts=useMemo(()=>grouped(base?.mounts ?? []),[base])
   const [edits,setEdits] = useState(new Map<string,Binding>())
   const [profile,setProfile] = useState<string>()
   const [message,setMessage] = useState('')
@@ -69,8 +88,9 @@ export function BindingEditor({host,workspace,onSave}: {host:BindingHost;workspa
       if (operation === 'refresh') {
         // Re-resolve only the user's own choices. Never overwrite fresh,
         // unrelated host edits with a stale snapshot.
+        const fresh=grouped(result.refs)
         setEdits(current => new Map([...current].map(([slot,edit]):[string,Binding] => {
-          const ref = result.refs.find(r => r.repository === edit.repository && r.branch === edit.branch)
+          const ref = fresh.get(edit.repository)?.find(r => r.branch === edit.branch)
           return [slot,ref ? {...ref,slot} : edit]
         })))
         setMessage('修订已刷新，请核对草稿')
@@ -104,11 +124,12 @@ export function BindingEditor({host,workspace,onSave}: {host:BindingHost;workspa
   },[host,workspace])
 
   if (!base) return busy ? <Notice>正在读取绑定…</Notice> : <>
-    <Notice tone="error">{message}</Notice><button aria-label="重试读取绑定" onClick={() => perform('read')}>重试</button>
+    <Notice tone="error">{message}</Notice><UiButton aria-label="重试读取绑定" onClick={() => perform('read')}>重试</UiButton>
   </>
+  const start=Math.min(page,pageStart(base.mounts.length-1))
   const staleSlots = [...edits.values()].filter(edit =>
-    !base.mounts.some(m => m.slot === edit.slot && m.repository === edit.repository)
-    || !base.refs.some(r => r.repository === edit.repository && r.branch === edit.branch && r.commit === edit.commit))
+    !mounts.get(edit.repository)?.some(m => m.slot === edit.slot)
+    || !refs.get(edit.repository)?.some(r => r.branch === edit.branch && r.commit === edit.commit))
   const diffs = base.mounts.filter(old => {
     const next = edits.get(old.slot)
     return next && (next.branch !== old.branch || next.commit !== old.commit)
@@ -117,29 +138,28 @@ export function BindingEditor({host,workspace,onSave}: {host:BindingHost;workspa
   const invalidProfile = !base.profiles.includes(profile ?? base.profile)
   const invalid = staleSlots.length > 0 || invalidProfile
   const locked = busy || confirm || conflict
-  const shared=[...new Set(base.mounts.map(m=>m.repository))].filter(repo=>
-    base.mounts.filter(m=>m.repository===repo).length>1)
+  const shared=[...mounts].filter(([,group])=>group.length>1)
   return <div className="workspace-content" aria-label="分支绑定">
     <div className="workspace-line"><h2>分支与依赖</h2><small>修订 {base.revision}</small></div>
-    <Field label="构建配置" value={profile ?? base.profile} disabled={locked} onChange={e => {
-      setProfile(e.target.value===base.profile?undefined:e.target.value)
+    <Field label="构建配置" value={profile ?? base.profile} disabled={locked} onValueChange={nextValue=> {
+      setProfile(nextValue===base.profile?undefined:nextValue)
       setChanges([])
       setMessage('')
     }}>
-      {invalidProfile && <option disabled>{profile ?? base.profile}</option>}
-      {base.profiles.map(name => <option key={name}>{name}</option>)}
+      {invalidProfile && <Field.Option disabled>{profile ?? base.profile}</Field.Option>}
+      {base.profiles.map(name => <Field.Option key={name}>{name}</Field.Option>)}
     </Field>
     <div className="workspace-table"><table>
       <thead><tr><th>挂载槽</th><th>仓库</th><th>分支</th><th>提交</th></tr></thead>
-      <tbody>{base.mounts.map(old => {
+      <tbody>{base.mounts.slice(start,start+pageSize).map(old => {
         const draft=edits.get(old.slot)
         const current = draft?.repository===old.repository ? draft : old
-        const choices = base.refs.filter(ref => ref.repository === old.repository)
+        const choices = refs.get(old.repository) ?? []
         return <tr key={old.slot}>
           <th scope="row">{old.slot}</th><td>{old.repository}</td>
-          <td><select className="field" aria-label={old.slot + ' 分支'} disabled={locked} value={current.branch}
-            onChange={event => {
-              const ref = choices.find(r => r.branch === event.target.value)
+          <td><Select aria-label={old.slot + ' 分支'} disabled={locked} value={current.branch}
+            onValueChange={nextValue=> {
+              const ref = choices.find(r => r.branch === nextValue)
               if (!ref) return
               const next = new Map(edits)
               if (ref.branch === old.branch && ref.commit === old.commit) next.delete(old.slot)
@@ -148,14 +168,15 @@ export function BindingEditor({host,workspace,onSave}: {host:BindingHost;workspa
               setChanges([])
               setMessage('')
             }}>
-            {!choices.some(r=>r.branch===current.branch) && <option disabled>{current.branch}</option>}
-            {choices.map(ref => <option key={ref.branch}>{ref.branch}</option>)}
-          </select></td>
+            {!choices.some(r=>r.branch===current.branch) && <Select.Option disabled>{current.branch}</Select.Option>}
+            {choices.map(ref => <Select.Option key={ref.branch}>{ref.branch}</Select.Option>)}
+          </Select></td>
           <td><code>{current.commit}</code></td>
         </tr>
       })}</tbody>
     </table></div>
-    {shared.map(repo=><p key={repo}>{repo} · {base.mounts.filter(m=>m.repository===repo).map(m=>{
+    <RepositoryPages start={start} total={base.mounts.length} show={showPage}/>
+    {shared.map(([repo,group])=><p key={repo}>{repo} · {group.map(m=>{
       const draft=edits.get(m.slot)
       const current=draft?.repository===repo?draft:m
       return current.slot+' @ '+current.commit.slice(0,12)
@@ -175,16 +196,16 @@ export function BindingEditor({host,workspace,onSave}: {host:BindingHost;workspa
     {staleSlots.length > 0 && <Notice tone="error">挂载已失效 · {staleSlots.map(m => m.slot+' '+m.repository+' '+m.branch+' '+m.commit).join('、')}</Notice>}
     <div className="workspace-line">
       {conflict ? <>
-        <button aria-label="刷新并保留草稿" disabled={busy} onClick={() => perform('refresh')}>刷新</button>
-        <button disabled={busy} onClick={()=>perform('read')}>放弃草稿</button>
+        <UiButton aria-label="刷新并保留草稿" disabled={busy} onClick={() => perform('refresh')}>刷新</UiButton>
+        <UiButton disabled={busy} onClick={()=>perform('read')}>放弃草稿</UiButton>
       </>
         : confirm ? <>
-          <button disabled={busy} onClick={() => setConfirm(false)}>返回编辑</button>
-          <button className="primary" disabled={busy} onClick={() => perform('save')}>确认保存</button>
+          <UiButton disabled={busy} onClick={() => setConfirm(false)}>返回编辑</UiButton>
+          <UiButton className="primary" disabled={busy} onClick={() => perform('save')}>确认保存</UiButton>
         </> : <>
-          <button disabled={busy} onClick={() => perform('read')}>放弃草稿</button>
-          <button className="primary" disabled={busy || invalid || (!changedProfile && !diffs.length)}
-            onClick={() => setConfirm(true)}>核对变更</button>
+          <UiButton disabled={busy} onClick={() => perform('read')}>放弃草稿</UiButton>
+          <UiButton className="primary" disabled={busy || invalid || (!changedProfile && !diffs.length)}
+            onClick={() => setConfirm(true)}>核对变更</UiButton>
         </>}
     </div>
   </div>

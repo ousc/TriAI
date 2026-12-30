@@ -1,3 +1,6 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
+import { Input } from '../../components/ui/Fields'
 import { useCallback, useId, useMemo, useState } from 'react'
 import AISources, { SourceToggle, type Source } from '../../components/kokonutui/ai-sources'
 import { useRevoked } from './grant'
@@ -30,13 +33,14 @@ export type HoneyHost = {
   explain:(request:Inputs['explain'],signal:AbortSignal)=>Promise<Explanation>
   summaryOnly?:boolean
   native?:boolean
+  remote?:boolean
   reading?:Context
   source?:CallSource
   archive?:Archive; actions?:ReplayHost
 }
 type Props = {context:Release; host:HoneyHost; subject?:Subject}
 function Reasons({group,host,data}:{group:'support'|'against';host:HoneyHost;data:Explanation}) {
-  const {archive}=host
+  const archive=host.remote?undefined:host.archive
   const revoked=useRevoked(archive?.grant)
   const prefix=useId()
   const [opened,setOpened]=useState<{id:string;archive:Archive;grant:AbortSignal}>()
@@ -75,14 +79,14 @@ function Reader({context,host,subject}:{context:Release;host:HoneyHost;subject:S
     return reply
   },[host,identity])
   const {data,reload,failure} = usePinned(context,read)
-  const actions=useMemo(()=>data&&host.native?nativeReplay(data):undefined,[data,host])
+  const actions=useMemo(()=>data&&host.native&&!host.remote?nativeReplay(data):undefined,[data,host])
   if (failure==='BAD_QUERY' && 'honey_id' in subject && (host.summaryOnly||host.native))
     return <Notice tone="error">当前连接无法解析这份蜜，请从来源页重开</Notice>
   if (failure) return <>
     <Feedback code={failure} retry={reload}/>
-    {host.native&&host.source&&failure==='BAD_FRAME'&&<section aria-label="原文权限"><Notice>仅限关系摘要</Notice></section>}
+    {host.native&&!host.remote&&host.source&&failure==='BAD_FRAME'&&<section aria-label="原文权限"><Notice>仅限关系摘要</Notice></section>}
   </>
-  if (data===false) return <><Notice tone="error">蜜读取失败</Notice><button onClick={reload}><RefreshCw aria-hidden/>重试</button></>
+  if (data===false) return <><Notice tone="error">蜜读取失败</Notice><UiButton onClick={reload}><RefreshCw aria-hidden/>重试</UiButton></>
   if (!data) return <Notice>读取蜜…</Notice>
   const {workspace,release,honey_id,rule_version,member,relation,args} = data
   return <div className="aux">
@@ -90,11 +94,11 @@ function Reader({context,host,subject}:{context:Release;host:HoneyHost;subject:S
     <h2>{member?'关系成立':'关系不成立'}</h2>
     <p id={title}>{relation+'('+args.join(', ')+')'}</p>
     <p>适用范围 · {data.scope}</p>
-    {host.native&&<ArchiveExcerpt binding={{workspace,release,honey_id,relation,args,member,rule_version}}/>}
-    {host.native&&data.detail&&member&&relation==='R04'&&args.length===2&&/^[a-f0-9]{64}$/.test(honey_id)&&
+    {host.native&&!host.remote&&<ArchiveExcerpt binding={{workspace,release,honey_id,relation,args,member,rule_version}}/>}
+    {host.native&&!host.remote&&data.detail&&member&&relation==='R04'&&args.length===2&&/^[a-f0-9]{64}$/.test(honey_id)&&
       <PositionExcerpt key={JSON.stringify([workspace,release,honey_id,args])} context={context}
         service={data.detail.service} subject={{file:args[0],entity:args[1],honey_id}} description={title}/>}
-    {(host.summaryOnly||host.native&&(relation==='R18'||host.source&&relation==='R11'))&&
+    {!host.remote&&(host.summaryOnly||host.native&&(relation==='R18'||host.source&&relation==='R11'))&&
       <section aria-label="原文权限"><CallExcerpt binding={data} source={host.source}/></section>}
     {host.native&&host.reading&&<HoneyLinks context={host.reading} binding={data}/>}
     {!host.summaryOnly&&<>
@@ -107,9 +111,8 @@ function Reader({context,host,subject}:{context:Release;host:HoneyHost;subject:S
     </>}
     {data.detail&&<Related context={context} detail={data.detail}/>}
     <h2 className="aux-line"><BookOpen aria-hidden/>规则前提</h2>
-    {data.premises.map(({rule,description},i)=><details className="aux-card" key={i}>
-      <summary>{rule}</summary><p className="reader-honey-id">{description}</p></details>)}
-    {data.detail&&!actions?<section className="aux-card">
+    {data.premises.map(({rule,description},i)=><Disclosure className="aux-card" key={i} label={<>{rule}</>}><p className="reader-honey-id">{description}</p></Disclosure>)}
+    {host.remote||data.detail&&!actions?<section className="aux-card">
       <h2 className="aux-line"><Database aria-hidden/>规则读取范围</h2>
       <p>{rule_version} · 读取表 {data.tables.join('、')||'无'}</p>
     </section>:<ReplayPanel binding={{workspace,release,honey_id,rule_version,member,relation,args}} tables={data.tables}
@@ -142,20 +145,20 @@ function Lookup({context,host}:Props){
       const args=fields.map(label=>values[label]??'')
       if(args.every(x=>/^(0|[1-9]\d*)$/.test(x)))show({relation,args})
     }}>
-      <Field label="关系" value={relation} onChange={event=>{
-        choose(event.target.value as keyof typeof checks);show(undefined);fill({})
+      <Field label="关系" value={relation} onValueChange={nextValue=>{
+        choose(nextValue as keyof typeof checks);show(undefined);fill({})
       }}>
-        {Object.entries(checks).map(([id,[label]])=><option key={id} value={id}>{id} · {label}</option>)}
+        {Object.entries(checks).map(([id,[label]])=><Field.Option key={id} value={id}>{id} · {label}</Field.Option>)}
       </Field>
       {fields.map(label=>label==='状态'||label==='极性'?
-        <Field key={label} label={label} required value={values[label]??''} onChange={event=>edit(label,event.target.value)}>
-          <option value="">请选择</option>
+        <Field key={label} label={label} required value={values[label]??''} onValueChange={nextValue=>edit(label,nextValue)}>
+          <Field.Option value="">请选择</Field.Option>
           {(label==='状态'?['空缺','支持','反证','冲突']:['反向','正向']).map((name,i)=>
-            <option key={name} value={i}>{name}</option>)}
+            <Field.Option key={name} value={i}>{name}</Field.Option>)}
         </Field>:
-        <label key={label}>{label}<input className="field" required inputMode="numeric" pattern="0|[1-9][0-9]*"
+        <label key={label}>{label}<Input className="field" required inputMode="numeric" pattern="0|[1-9][0-9]*"
           value={values[label]??''} onChange={event=>edit(label,event.target.value)}/></label>)}
-      <button type="submit"><Droplet aria-hidden/>查看蜜</button>
+      <UiButton type="submit"><Droplet aria-hidden/>查看蜜</UiButton>
     </form>
     {subject&&<Reader key={JSON.stringify(subject)} context={context} host={host} subject={subject}/>}
   </div>

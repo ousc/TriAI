@@ -1,0 +1,8 @@
+.workspace-overlay { position:fixed; inset:0; z-index:1000; background:rgb(4 10 22 / 78%) }
+.workspace-dialog {
+  position:fixed; z-index:1001; inset:50% auto auto 50%; transform:translate(-50%,-50%);
+  max-height:92vh; overflow:auto; overscroll-behavior:contain;
+  background:transparent; color:var(--ink); border:0; padding:0; width:min(440px,94vw);
+}
+.workspace-dialog .setup { margin:0 }
+.workspace-dialog.ask-window { width:min(680px,94vw);background:#f7f8fb;color:#202124;border-radius:12px;padding:16px;z-index:1200 }

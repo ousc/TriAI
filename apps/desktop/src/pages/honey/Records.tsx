@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useState} from 'react'
 import {ChevronDown,ChevronUp,FileSearch} from 'lucide-react'
 import {ServiceError,type Release,type Service} from '../../api/contracts'
@@ -25,16 +26,16 @@ function Results({workspace,release,service,rule,args,label}:Selection){
       {rule}({args.map(arg=>arg??id).join(', ')})
     </li>)}</ul>}
     {page.busy?<Notice>读取中…</Notice>:page.cursor?
-      <button onClick={page.more}><ChevronDown aria-hidden/>更多记录</button>:
+      <UiButton onClick={page.more}><ChevronDown aria-hidden/>更多记录</UiButton>:
       !page.rows.length&&<Notice>未返回记录</Notice>}
   </>
 }
 function Records(props:Selection){
   const [open,set]=useState(false)
   return <div className="aux-card">
-    <button type="button" aria-expanded={open} onClick={()=>set(!open)}>
+    <UiButton type="button" aria-expanded={open} onClick={()=>set(!open)}>
       <FileSearch aria-hidden/>{props.label}{open?<ChevronUp aria-hidden/>:<ChevronDown aria-hidden/>}
-    </button>
+    </UiButton>
     {open&&<Results {...props}/>}
   </div>
 }

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use triai_core::workspace::{Mount, Selection};
 
 pub(super) const NAME: &str = "profile.json";
-pub(super) const LIMIT: u64 = 32 * 1024;
+pub(super) const LIMIT: u64 = triai_daemon::selection_binding::MAX_PROFILE as u64;
 pub(super) const INVALID: &str = "BAD_REPOSITORY";
 pub(super) const IO: &str = "UNAVAILABLE";
 
@@ -45,6 +45,8 @@ struct Entry {
     name: String,
     branch: String,
     commit: String,
+    #[serde(default, rename="includeDirs", skip_serializing_if="Option::is_none")]
+    include_dirs: Option<Vec<String>>,
 }
 
 fn printable(s: &str) -> bool {
@@ -65,12 +67,15 @@ pub(super) fn decode(bytes: &[u8]) -> Reply<Value> {
     // Deserialize the original bytes first so duplicate fields cannot
     // collapse into a valid object through serde_json::Value.
     let record: Record = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    if record.schema != "triai-selection/1" || !(1..=2).contains(&record.repositories.len()) {
+    if record.schema != "triai-selection/1" || record.repositories.is_empty() {
         return Err(INVALID);
     }
     let mut paths = BTreeSet::new();
     let mut identities = BTreeSet::new();
     for entry in &record.repositories {
+        if entry.include_dirs.as_ref().is_some_and(|d| !triai_core::workspace::directories::valid(d)) {
+            return Err(INVALID);
+        }
         let id: (u64, FileNumber) = (number(&entry.device)?, number(&entry.inode)?);
         if id.1 == 0 || !identities.insert(id) || !paths.insert(path_key(&entry.path, &entry.name)?)
             || entry.path.len() > 4096 || !printable(&entry.path)

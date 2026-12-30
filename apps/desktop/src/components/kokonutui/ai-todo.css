@@ -1,0 +1,54 @@
+.tri-todo {
+  min-inline-size: 0;
+  padding: 6px;
+  color: var(--ink);
+  background: linear-gradient(145deg, #a9ceff0f, #09112755 64%), #0c192d6b;
+  border: 1px solid #bbd7fc25;
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 #fbfdff14, 0 6px 22px #0002;
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: blur(22px) saturate(135%);
+}
+.tri-todo-title,.tri-todo-line { display: flex; align-items: center; gap: 8px }
+.tri-todo-title {
+  padding: 8px 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.tri-todo-title>span[aria-hidden] {
+  display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto;
+  font-variant-numeric: tabular-nums; font-size: 12px; color: var(--gold);
+}
+.tri-todo ul[aria-label] { margin: 0; padding: 0; list-style: none }
+.tri-todo-row { margin-top: 5px; border-radius: 13px; overflow-wrap: anywhere }
+.tri-todo-row[data-state=in_progress] {
+  background: linear-gradient(105deg, #ebbd6014, #f4c87903);
+  box-shadow: inset 0 0 0 1px #eed08d29;
+}
+.tri-todo-line>.tri-todo-target {
+  flex: 1; padding: 10px; text-align: start; color: var(--ink);
+  font-size: 13px; line-height: 1.5; min-width: 0; border-radius: 12px;
+}
+.tri-todo-line>.tri-todo-target>svg:last-child { margin-inline-start: auto }
+.tri-todo-target[aria-expanded=true]>svg:last-child,.tri-todo-done[aria-expanded=true]>svg { transform: rotate(90deg) }
+.tri-todo-line>button+button { font-size: 12px; flex: none; color: var(--gold) }
+.tri-todo-row[data-state=in_progress] .tri-todo-text { color: var(--gold) }
+.tri-todo-row[data-state=failed] .tri-todo-target { color: var(--danger) }
+.tri-todo-row:is([data-state=completed],[data-state=cancelled]) .tri-todo-target { color: var(--dim) }
+.tri-todo-check svg { width: 16px; height: 16px }
+.tri-todo-check>span svg { width: 11px; height: 11px }
+.tri-todo-row>p,.tri-todo-detail { font-size: 12px; color: var(--dim); padding: 0 10px 10px }
+.tri-todo-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tri-todo .tri-todo-done { margin-top: 6px; font-size: 12px; color: var(--dim) }
+.tri-todo .tri-todo-done svg { width: 14px; height: 14px }
+.tri-todo button:focus-visible { outline: var(--focus); outline-offset: -2px }
+@media (prefers-reduced-motion: no-preference){
+  :root:not([data-reduce-motion]) .tri-todo-row[data-fresh] { animation: tri-todo-fresh 1s ease-out }
+  :root:not([data-reduce-motion]) .tri-todo-target>svg:last-child,
+  :root:not([data-reduce-motion]) .tri-todo-done>svg { transition: transform .2s ease-out }
+}
+@keyframes tri-todo-fresh { from { background-color: #fac56625 } to { background-color: transparent } }
+:root[data-reduce-motion] .tri-todo :is(svg, span, circle) { transition: none }
+@media (prefers-reduced-motion: reduce) {
+  .tri-todo :is(svg, span, circle) { transition: none }
+}

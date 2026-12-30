@@ -1,5 +1,5 @@
 import {StrictMode} from 'react'
-import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {DesktopApp} from './App'
 import type {NativeBridge,NativeEvent} from './api/native'
@@ -22,12 +22,19 @@ function reader(){
 }
 
 async function launch(){
+  vi.stubGlobal('ResizeObserver',class{observe(){} unobserve(){} disconnect(){}})
+  vi.stubGlobal('IntersectionObserver',class{observe(){} unobserve(){} disconnect(){}})
+  vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}}))
   let finish!:()=>void
   const build=vi.fn(()=>new Promise(resolve=>{finish=()=>resolve({files:2,spans:2})}))
   const saved=vi.fn(async()=>({repositories:[{name:'atlas',branch:'main',commit:'a'.repeat(40)}]}))
-  vi.stubGlobal('triAISetup',{pick:vi.fn(),clear:vi.fn(),save:vi.fn(),saved,build})
+  const pick=vi.fn()
+  vi.stubGlobal('triAISetup',{pick,clear:vi.fn(),save:vi.fn(),saved,build,managedBuild:true})
   const view=render(<StrictMode><DesktopApp/></StrictMode>)
-  fireEvent.click(await screen.findByRole('button',{name:'构建索引'}))
+  fireEvent.click(await screen.findByRole('button',{name:'仓库'}))
+  const progress=await screen.findByRole('progressbar',{name:'索引更新'})
+  expect(progress.getAttribute('aria-valuetext')).toBe('atlas · 构建索引')
+  expect(pick).not.toHaveBeenCalled()
   expect(build.mock.calls).toEqual([[]])
   return {view,saved,finish:()=>act(async()=>{finish()})}
 }
@@ -45,21 +52,28 @@ test.each(['before','after'])('same-window reader arrives %s the build receipt a
   expect(listeners.size).toBe(0)
   if(order==='after'){
     await finish()
-    expect(screen.getByText('索引已生成')).toBeTruthy()
+    expect(screen.queryByRole('progressbar',{name:'索引更新'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:/^通知/}))
+    expect(await screen.findByText('索引已就绪')).toBeTruthy()
   }
   vi.stubGlobal('triAI',bridge)
   ready()
-  await screen.findByText('搜索代码')
+  await screen.findByText('工作区 w · 规则 triai/1')
   if(order==='before')await finish()
   expect(parseRoute(location.hash)).toEqual({page:'overview',context:pin})
+  fireEvent.click(screen.getByRole('button',{name:'使用统计'}))
+  fireEvent.click(await screen.findByRole('button',{name:'当前版本'}))
   expect(screen.getByText('工作区 w · 规则 triai/1')).toBeTruthy()
+  expect(screen.getByText('当前可查发布 · a')).toBeTruthy()
   expect(screen.queryByText('atlas')).toBeNull()
-  expect(screen.queryByText('索引已生成')).toBeNull()
+  expect(screen.queryByText('索引已就绪')).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(listeners.size).toBe(1)
-  expect(send.mock.calls.at(-1)?.[0]).toMatchObject({op:'context',args:pin})
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls[0][0]).toMatchObject({op:'context',args:{workspace:pin.workspace}})
 
-  fireEvent.click(screen.getByText('搜索代码'))
+  // The local reader supports pinned search links. The overview's search button is remote-only.
+  act(()=>navigate({page:'search',context:pin}))
   const input=await screen.findByLabelText('检索内容')
   fireEvent.change(input,{target:{value:'lookup'}})
   const count=send.mock.calls.length
@@ -91,8 +105,9 @@ test.each(['pagehide','unmount'])('a retired setup ignores promotion and a late 
   await finish()
   expect(listeners.size).toBe(0)
   expect(send).not.toHaveBeenCalled()
-  expect(screen.queryByText('索引已生成')).toBeNull()
-  expect(screen.queryByText('搜索代码')).toBeNull()
+  expect(screen.queryByText('索引已就绪')).toBeNull()
+  expect(screen.queryByText('工作区 w · 规则 triai/1')).toBeNull()
+  expect(screen.queryByText('当前可查发布 · a')).toBeNull()
 })
 
 test('revocation while opening the context discards both pending replies',async()=>{
@@ -103,12 +118,13 @@ test('revocation while opening the context discards both pending replies',async(
   send.mockImplementation(async({id})=>{await pending;return {id,result:context}})
   vi.stubGlobal('triAI',bridge)
   ready()
-  expect(send).toHaveBeenCalled()
+  await waitFor(()=>expect(send).toHaveBeenCalled())
   act(()=>listeners.forEach(listener=>listener('revoked')))
   await act(async()=>{resolve()})
   await finish()
   expect(screen.getByRole('alert').textContent).toContain('工作区授权已撤销')
-  expect(screen.queryByText('搜索代码')).toBeNull()
-  expect(screen.queryByText('索引已生成')).toBeNull()
+  expect(screen.queryByText('工作区 w · 规则 triai/1')).toBeNull()
+  expect(screen.queryByText('当前可查发布 · a')).toBeNull()
+  expect(screen.queryByText('索引已就绪')).toBeNull()
   expect(location.hash).not.toContain('release=')
 })

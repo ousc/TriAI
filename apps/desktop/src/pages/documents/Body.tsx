@@ -1,5 +1,7 @@
+import {InlineCitations,type Jump} from './InlineCitations'
+import {attachInlineSources,type Citation} from './inlineSources'
 import {renderDocument} from './renderClient'
-import { useEffect, useState, useLayoutEffect, useRef } from 'react'
+import { useEffect, useState, useLayoutEffect, useMemo, useRef } from 'react'
 import {cleanCode} from './Code'
 import parseHtml, { Element, Text, type DOMNode } from 'html-react-parser'
 import { DocumentCitation } from '../../components/kokonutui/ai-citations'
@@ -65,6 +67,7 @@ export function resolve(href: string, label: string, doc: Doc, all: Doc[]) {
   )
 }
 export function Body({
+  sources, navigation, line,
   paths, onOpenDocument,
   restore,
   onReferences,
@@ -74,6 +77,9 @@ export function Body({
   jump,
   section,
 }: {
+  sources?: ReadonlyMap<number,Citation[]>
+  navigation?: Jump
+  line?: number
   paths?: readonly string[]
   onOpenDocument?: (path:string,hash:string)=>void
   restore?: () => boolean
@@ -87,12 +93,26 @@ export function Body({
   const root = useRef<HTMLDivElement>(null)
   const [result, set] = useState<{ body: string; html?: string }>()
   useEffect(() => renderDocument(body,html=>set({body,html})),[body])
+  const html=result?.body===body ? result.html : undefined
+  const {safe,anchors}=useMemo(()=>{
+    if(html===undefined)return {safe:'',anchors:undefined}
+    const container = document.createElement('div')
+    container.append(cleanCode(html))
+    // Only internally inserted markers survive: the sanitizer rejects custom elements.
+    const anchors=sources?.size?attachInlineSources(container,doc.projected,sources,doc.translations):undefined
+    return {safe:container.innerHTML,anchors}
+  },[html,doc,sources])
+  const located=line!==undefined&&anchors?.has(line)
   // Keep a single MarkIt document so references, notes and tables retain
   // their surrounding context even after following an inline citation.
   useLayoutEffect(() => {
     if (!section || !root.current || result?.body !== body) return
     const part = doc.parts.find((p) => p.id === section)
     if (!part || restore?.()) return
+    if(line){
+      const target=root.current.querySelector<HTMLElement>('[data-evidence-line="'+line+'"]')
+      if(target){target.scrollIntoView({block:'center'});return}
+    }
     if (part === doc.parts[0]) {
       root.current.closest('.pages')?.scrollTo(0, 0)
       return
@@ -113,7 +133,7 @@ export function Body({
           ? headings[index]
           : undefined
     target?.scrollIntoView({ block: 'start' })
-  }, [section, result, body, doc.name])
+  }, [section, result, body, doc.name, line, located])
   // Share only the unambiguous links resolved by this very MarkIt render.
   const references = new Map<string, Fragment>()
   useEffect(() => {
@@ -122,14 +142,19 @@ export function Body({
   },[onReferences,result,body,doc,all])
   if (result?.body !== body) return <div role="status">排版中…</div>
   if (result.html === undefined) return <div role="alert">无法预览这份文档，请切换到原文</div>
-  const container = document.createElement('div')
-  container.append(cleanCode(result.html))
-  const safe = container.innerHTML
   return (
     <div className="markdown" ref={root}>
       {parseHtml(safe, {
         replace(n) {
           if (!(n instanceof Element)) return
+          if(n.name==='triai-source'){
+            const line=Number(n.attribs.line)
+            const items=anchors?.get(line)
+            return items&&navigation?<span data-evidence-line={line}>
+              {doc.translations.has(line)&&<small>另一语言的来源</small>}
+              <InlineCitations items={items} jump={navigation}/>
+            </span>:<></>
+          }
           const cls = n.attribs.class
           if (!cls?.startsWith('codehl-')) delete n.attribs.class
           if (cls === 'link-error') return <></>

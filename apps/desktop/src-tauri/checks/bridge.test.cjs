@@ -6,12 +6,13 @@ const source = fs.readFileSync(__dirname + '/../src/bridge.js', 'utf8')
 const setupSource = fs.readFileSync(__dirname + '/../src/setup-bridge.js', 'utf8')
 const grant = {packaged:true, protocol:1, workspace:'workspace', generation:'generation'}
 const frame = {id:'1', op:'context', args:{workspace:'workspace'}}
-function setupWindow(invoke, href='tauri://localhost/', child=false, extra={}, build=false, open=false) {
+function setupWindow(invoke, href='tauri://localhost/', child=false, extra={}, build=false, open=false, managed=false) {
   const window=Object.assign(new EventTarget(),{location:{href},__TAURI_INTERNALS__:{invoke},
     navigator:{userActivation:{isActive:true}}},extra)
   window.top=child?{}:window
   const script = setupSource.replace('false/*BUILD_ENABLED*/',String(build))
     .replace('false/*OPEN_ENABLED*/',String(open))
+    .replace('false/*FRESH_SELECTION*/',String(managed))
   vm.runInNewContext(script,{URL,window,TextEncoder})
   return window
 }
@@ -27,11 +28,22 @@ test('setup is exclusive to the top-level packaged entry without a reader or man
   for(const url of ['tauri://localhost','http://tauri.localhost/','https://tauri.localhost/index.html#/setup']){
     const window=setupWindow(null,url)
     assert.ok(Object.isFrozen(window.triAISetup))
-    assert.deepEqual(Object.keys(window.triAISetup).sort(),['clear','pick','save','saved'])
+    assert.deepEqual(Object.keys(window.triAISetup).sort(),['clear','importGit','pick','pickMany','save','saved','scan'])
     assert.equal(window.triAI,undefined)
     assert.equal(window.triAIRepositories,undefined)
   }
   assert.equal(management(null).triAISetup,undefined)
+})
+
+test('scanning selects one native parent without accepting a path from the page', async()=>{
+  const calls=[]
+  const window=setupWindow((command,args)=>{
+    calls.push([command,{...args}])
+    throw 'NO_REPOSITORIES'
+  })
+  await assert.rejects(window.triAISetup.scan('/tmp'),{message:'BAD_FRAME'})
+  await assert.rejects(window.triAISetup.scan(),{message:'NO_REPOSITORIES'})
+  assert.deepEqual(calls,[['triai_setup_pick',{scan:true}]])
 })
 
 function buildWindow(invoke) {
@@ -53,7 +65,7 @@ test('only the enabled primary setup entry exposes a parameterless build',async(
   const window=buildWindow(invoke)
   const api=window.triAISetup
   assert.ok(Object.isFrozen(api))
-  assert.deepEqual(Object.keys(api).sort(),['build','clear','pick','save','saved'])
+  assert.deepEqual(Object.keys(api).sort(),['build','clear','importGit','pick','pickMany','save','saved','scan'])
   for(const arg of [undefined,{},'/private/path',{program:'/bin/sh'},['main']]){
     await assert.rejects(api.build(arg),{message:'BAD_FRAME'})
   }
@@ -115,7 +127,7 @@ test('a host may grant open or build, never both; setup cannot choose a store',a
   assert.equal('open' in forged.triAISetup,false)
   assert.equal('open' in buildWindow(invoke).triAISetup,false)
   const conflict=setupWindow(invoke,undefined,false,{},true,true)
-  assert.deepEqual(Object.keys(conflict.triAISetup).sort(),['clear','pick','save','saved'])
+  assert.deepEqual(Object.keys(conflict.triAISetup).sort(),['clear','importGit','pick','pickMany','save','saved','scan'])
   for(const [url,child,extra] of [['https://external.invalid/',false,{}],[undefined,true,{}],
     [undefined,false,{triAI:{}}],[undefined,false,{triAIRepositories:{}}]]){
     assert.equal(setupWindow(invoke,url,child,extra,false,true).triAISetup,undefined)
@@ -123,7 +135,7 @@ test('a host may grant open or build, never both; setup cannot choose a store',a
   const window=reopenWindow(invoke)
   const api=window.triAISetup
   assert.ok(Object.isFrozen(api))
-  assert.deepEqual(Object.keys(api).sort(),['clear','open','pick','save','saved'])
+  assert.deepEqual(Object.keys(api).sort(),['clear','importGit','open','pick','pickMany','save','saved','scan'])
   for(const arg of [undefined,{},'/private/store',{daemon:'/bin/sh'},{selections:pins}]){
     await assert.rejects(api.open(arg),{message:'BAD_FRAME'})
   }
@@ -262,10 +274,18 @@ test('setup saves only the ordered pins, restores summaries without activation, 
     ['triai_setup_saved',{}],['triai_setup_clear',{}],['triai_setup_saved',{}]])
 })
 
+test('setup accepts a thousand ordered repository selections in one profile',async()=>{
+  const repositories=Array.from({length:1000},(_,i)=>({...pins[0],name:'repo-'+i}))
+  const api=setupWindow(()=>({repositories})).triAISetup
+  const result=await api.save(repositories.map(()=>pins[0]))
+  assert.equal(result.repositories.length,1000)
+  assert.equal(result.repositories[999].name,'repo-999')
+})
+
 test('setup rejects paths, stray arguments, invalid refs and malformed or reordered receipts',async()=>{
   let calls=0
   const api=setupWindow(()=>{calls++}).triAISetup
-  for(const bad of [undefined,null,[],[...pins,pins[0]],Array(1),
+  for(const bad of [undefined,null,[],Array(1),
     ...[{path:'/private'},{name:'root'},{branch:'../x'},{branch:'a//b'},{branch:'x\u202e'},
         {branch:'文'.repeat(86)},{commit:'0'.repeat(40)},{commit:'ABC'}].map(patch=>[{...pins[0],...patch}])]){
     await assert.rejects(api.save(bad),{message:'BAD_FRAME'})
@@ -913,5 +933,30 @@ test('R18 scoped refusal preserves ordinary reads; parent revocation and pagehid
     await assert.rejects(pending,{message:'FORBIDDEN'})
     await assert.rejects(host.callSource(callSubject),{message:'FORBIDDEN'})
     assert.deepEqual(events,['revoked'])
+  }
+})
+
+test('restoring an existing profile permits only its next open without a new click',async()=>{
+  const window=setupWindow(cmd=>cmd==='triai_setup_saved'?receipt:true,undefined,false,{},false,true)
+  window.navigator.userActivation.isActive=false
+  const api=window.triAISetup
+  await api.saved()
+  assert.equal(await api.open(),true)
+  await assert.rejects(api.open(),{message:'FORBIDDEN'})
+})
+
+test('only a managed startup can resume one pending build after reading the selection',async()=>{
+  for(const managed of [true,false]){
+    const calls=[]
+    const window=setupWindow(cmd=>{
+      calls.push(cmd)
+      return cmd==='triai_setup_saved'?receipt:{files:2,spans:1}
+    },undefined,false,{},true,false,managed)
+    window.navigator.userActivation.isActive=false
+    const api=window.triAISetup
+    await api.saved()
+    if(managed)assert.deepEqual({...await api.build()},{files:2,spans:1})
+    await assert.rejects(api.build(),{message:'FORBIDDEN'})
+    assert.deepEqual(calls,managed?['triai_setup_saved','triai_setup_build']:['triai_setup_saved'])
   }
 })

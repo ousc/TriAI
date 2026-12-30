@@ -1,0 +1,47 @@
+.honey-origin, .honey-output, .honey-quote { user-select:text; -webkit-user-select:text }
+.honey-origin .rawdoc small { user-select:none; -webkit-user-select:none }
+.honey-origin ::selection { background:#f9df9c99 }
+.honey-bubble {
+  display:flex; align-items:center; flex-wrap:wrap; gap:2px;
+  z-index:1300; max-width:min(calc(100vw - 32px),var(--radix-popover-content-available-width, 100vw)); white-space:nowrap;
+  background:#fff; color:#354054; border-radius:16px; padding:3px;
+  box-shadow:0 5px 25px #23355221,0 0 0 1px #33415510; font-size:13px;
+}
+.honey-bubble > span { display:block; padding:7px 10px; white-space:normal }
+.honey-bubble button, .honey-candidates button, .honey-analysis button:not([class*="rounded-full"]) {
+  color:#354054; background:transparent; border-radius:14px; align-items:center; gap:6px; font-size:13px;
+}
+.honey-bubble button { display:inline-flex; padding:7px 10px }
+.honey-bubble button:hover:not(:disabled), .honey-candidates button:hover:not(:disabled), .honey-analysis button:not([class*="rounded-full"]):hover:not(:disabled) {
+  background:#edf2f9; color:#182a45;
+}
+.honey-bubble svg, .honey-candidates svg, .honey-title > svg { color:#ad7314 }
+.honey-candidates:not(:empty) { display:flex; flex-direction:column; gap:4px; margin-block:12px }
+.honey-candidates button { display:flex; min-width:0; white-space:nowrap }
+.honey-candidates button span, .honey-title > span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.workspace-dialog.honey-analysis {
+  width:min(560px,94vw); color:#263247; background:#fff; border-radius:21px;
+  padding:14px; box-shadow:0 25px 85px #13244020;
+}
+.honey-analysis button[class*="rounded-full"], .honey-analysis button[class*="rounded-full"]:hover:not(:disabled) {
+  all:revert-layer; cursor:pointer; font-family:inherit; border:0;
+}
+.honey-analysis button:is(.size-7) { padding:0 }
+.honey-analysis button.text-zinc-600 { background-color:transparent }
+.honey-analysis .flex { gap:revert-layer; align-items:revert-layer }
+.honey-analysis .tri-input { min-width:0; border:none; outline:none; font-size:14px; color:#263247 }
+.honey-analysis form { background:#f2f5f9; border-radius:14px }
+.honey-analysis [role=alert] { color:#ac392c; font-size:13px; margin-block:6px }
+.honey-title, .honey-stage { display:flex; gap:8px; align-items:center; font-size:13px; overflow-wrap:anywhere }
+.honey-title button, .honey-stage button { margin-left:auto }
+.honey-title b { white-space:nowrap }
+.honey-quote {
+  margin-block:10px; padding:12px; border-radius:14px; color:#3c4659;
+  background:#fff8e8; max-height:19vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.honey-meta { color:#62748d; font-size:12px; margin:10px 5px }
+.honey-output { overflow:auto; max-height:40vh; overflow-wrap:anywhere; padding:5px; font-size:14px }
+.honey-output .markdown { font-size:14px; line-height:1.8 }
+.honey-output .markdown :is(h1,h2,h3,h4):first-child { font-size:17px }
+.honey-output code { font-size:11px; color:#5e7086 }
+.honey-output > p { font-weight:600; margin-bottom:10px }

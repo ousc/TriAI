@@ -1,3 +1,6 @@
+import {Button as UiButton} from './components/ui/Button'
+import { Checkbox, Input } from './components/ui/Fields'
+import {Modal} from './components/ui/Modal'
 import { Field } from './ui/Controls'
 import { App, useRevoked } from './App'
 import { createFixture } from './api/fixture'
@@ -28,19 +31,19 @@ function Setup({ current, onChange, cancel }: {
     if (target.dependency !== binding) return setError(true)
     onChange(target)
   }}>
-    <div className="flex"><h2>{current ? '工作区设置' : '添加样本仓库'}</h2>
-      <button type="button" aria-label="关闭设置" onClick={cancel}><X /></button></div>
+    <div className="sample-flex"><h2>{current ? '工作区设置' : '添加样本仓库'}</h2>
+      <UiButton type="button" aria-label="关闭设置" onClick={cancel}><X /></UiButton></div>
     <p>仅使用内置样本，不读取本地文件。</p>
-    <Field label="仓库"><option>messenger</option></Field>
-    <Field label="分支" value={branch} onChange={e => { setBranch(e.target.value); setError(false) }}>
-      {versions.map(v => <option value={v.branch} key={v.commit}>{v.branch} · {v.commit}</option>)}
+    <Field label="仓库"><Field.Option>messenger</Field.Option></Field>
+    <Field label="分支" value={branch} onValueChange={nextValue=> { setBranch(nextValue); setError(false) }}>
+      {versions.map(v => <Field.Option value={v.branch} key={v.commit}>{v.branch} · {v.commit}</Field.Option>)}
     </Field>
-    <Field label="依赖绑定" error={error ? `此分支仅收录了 ${target.dependency} 的样本，请调整绑定后重试。` : undefined} value={binding} onChange={e => setBinding(e.target.value)}>
-      {versions.map(v => <option value={v.dependency} key={v.bus}>{v.dependency} · {v.bus}</option>)}
+    <Field label="依赖绑定" error={error ? `此分支仅收录了 ${target.dependency} 的样本，请调整绑定后重试。` : undefined} value={binding} onValueChange={nextValue=> setBinding(nextValue)}>
+      {versions.map(v => <Field.Option value={v.dependency} key={v.bus}>{v.dependency} · {v.bus}</Field.Option>)}
     </Field>
-    <div className="flex">
-      <button className="primary">{error ? '重试' : '打开工作区'}<ArrowRight /></button>
-      {current && <button type="button" onClick={() => onChange(null)}>移除样本</button>}
+    <div className="sample-flex">
+      <UiButton className="primary">{error ? '重试' : '打开工作区'}<ArrowRight /></UiButton>
+      {current && <UiButton type="button" onClick={() => onChange(null)}>移除样本</UiButton>}
     </div>
   </form>
 }
@@ -53,12 +56,12 @@ function Honey({ row, version, timeline }: { row: Row, version: Version, timelin
     <h2><Braces />{row.name}</h2>
     <p>{row.note}</p>
     <div className="source"><strong>{bus ? 'event-bus' : 'messenger'}</strong><code>{bus ? version.bus : version.commit}</code></div>
-    <button className="location" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    <UiButton className="location" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       <CodeXml />{row.file}:{row.line}<ChevronsUpDown />
-    </button>
+    </UiButton>
     <pre>{row.excerpt.map((line, i) => expanded || i === 1 ?
       <span key={i} className={i === 1 ? 'highlight' : ''}><i>{row.line + i - 1}</i>{line}</span> : null)}</pre>
-    <button className="context" onClick={() => setExpanded(!expanded)}>{expanded ? '收起上下文' : '展开上下文'}</button>
+    <UiButton className="context" onClick={() => setExpanded(!expanded)}>{expanded ? '收起上下文' : '展开上下文'}</UiButton>
     <div className="record"><Activity />运行蜜 · EVENT
       <dl>
         <dt>消息标识</dt><dd>msg-{version.commit.slice(0,4)}</dd>
@@ -98,10 +101,10 @@ function Reader({ version, view, input, initial }: { version: Version, view: num
     }}>
       {view === 0 && <>
         <div className="tools">
-          <div className="search"><Search /><input ref={input} placeholder="搜索函数、文件或调用类型" aria-label="搜索调用" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (!composing(e.nativeEvent) && e.key === shortcuts.cancel) setQuery('') }} />
-            {query ? <button aria-label="清除搜索" onClick={() => setQuery('')}><X /></button> : <kbd>{shortcuts.search}</kbd>}
+          <div className="search"><Search /><Input ref={input} placeholder="搜索函数、文件或调用类型" aria-label="搜索调用" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (!composing(e.nativeEvent) && e.key === shortcuts.cancel) setQuery('') }} />
+            {query ? <UiButton aria-label="清除搜索" onClick={() => setQuery('')}><X /></UiButton> : <kbd>{shortcuts.search}</kbd>}
           </div>
-          <button disabled={!!query.trim()} onClick={() => setCollapsed(collapsed.size ? new Set() : new Set(data.map(r => r.name)))}>{collapsed.size ? '全部展开' : '全部折叠'}</button>
+          <UiButton disabled={!!query.trim()} onClick={() => setCollapsed(collapsed.size ? new Set() : new Set(data.map(r => r.name)))}>{collapsed.size ? '全部展开' : '全部折叠'}</UiButton>
         </div>
         <div className="columns"><span>符号 · {shown.length}</span><span>调用类型</span></div>
         {shown.map(row => {
@@ -109,10 +112,10 @@ function Reader({ version, view, input, initial }: { version: Version, view: num
           const closed = collapsed.has(row.name)
           return <div key={row.name} className={'call ' + (chosen === row ? 'active' : '')}
             style={{paddingLeft: 12 + (query.trim() ? 0 : row.depth * 18)}}>
-            {hasChildren ? <button aria-label={(closed ? '展开 ' : '折叠 ') + row.name} aria-expanded={!closed} onClick={() => toggle(row.name)}>
+            {hasChildren ? <UiButton aria-label={(closed ? '展开 ' : '折叠 ') + row.name} aria-expanded={!closed} onClick={() => toggle(row.name)}>
               {closed ? <ChevronRight/> : <ChevronDown/>}
-            </button> : <span className="stub"/>}
-            <button className="item" aria-pressed={chosen === row} onClick={() => select({ row, version })}
+            </UiButton> : <span className="stub"/>}
+            <UiButton className="item" aria-pressed={chosen === row} onClick={() => select({ row, version })}
               onKeyDown={e => {
                 if (!composing(e.nativeEvent) && hasChildren &&
                   (e.key === shortcuts.expand && closed || e.key === shortcuts.collapse && !closed)) {
@@ -122,16 +125,16 @@ function Reader({ version, view, input, initial }: { version: Version, view: num
               }}>
               <Braces/><span><strong>{row.name}</strong><small>{row.file}:{row.line}</small></span>
               <span className={row.kind === 'IPC' ? 'kind ipc' : 'kind'}>{row.kind}</span>
-            </button>
+            </UiButton>
           </div>
         })}
-        {!shown.length && <p className="empty">没有匹配的调用。<button onClick={() => setQuery('')}>清除筛选</button></p>}
+        {!shown.length && <p className="empty">没有匹配的调用。<UiButton onClick={() => setQuery('')}>清除筛选</UiButton></p>}
       </>}
       {view === 1 && <>
         <div className="tools">调用目标 · release → main
-          <label><input type="checkbox" checked={changesOnly} onChange={e => {
-            setChangesOnly(e.target.checked)
-            if (e.target.checked && !matrix.some(([name,a,b]) => name === chosen.name && a !== b)) {
+          <label><Checkbox checked={changesOnly} onCheckedChange={checked => {
+            setChangesOnly(checked)
+            if (checked && !matrix.some(([name,a,b]) => name === chosen.name && a !== b)) {
               select({ row: data.find(r => r.name === 'send')!, version })
             }
           }} />仅看变更</label>
@@ -142,8 +145,8 @@ function Reader({ version, view, input, initial }: { version: Version, view: num
               const value = i === 0 ? old : now
               const row = forVersion(v).find(r => r.name === name)
               return <td key={v.branch} className={old === now ? '' : old ? 'changed' : 'added'}>
-                {row ? <button className="item" aria-label={v.branch + ' ' + name} aria-pressed={chosen === row && v === selection.version}
-                  onClick={() => select({ row, version: v })}>{value}</button> : '—'}
+                {row ? <UiButton className="item" aria-label={v.branch + ' ' + name} aria-pressed={chosen === row && v === selection.version}
+                  onClick={() => select({ row, version: v })}>{value}</UiButton> : '—'}
               </td>
             })}
           </tr>)}</tbody>
@@ -153,11 +156,11 @@ function Reader({ version, view, input, initial }: { version: Version, view: num
       {view === 2 && <>
         <div className="tools">EVENT · msg-{version.commit.slice(0,4)} <span>相对时间 / ms</span></div>
         <div className="axis">{[0,3,6,9,12].map(n => <span key={n}>{n}</span>)}</div>
-        {data.map(row => <button key={row.name} className="item event" aria-pressed={chosen === row} onClick={() => select({row, version})}>
+        {data.map(row => <UiButton key={row.name} className="item event" aria-pressed={chosen === row} onClick={() => select({row, version})}>
           <span>{row.event}<small>{row.name}</small></span>
           <span className="track"><i style={{left: row.time/12*100 + '%', width: row.duration/12*100 + '%'}} /></span>
           <code>{row.duration.toFixed(1)}</code>
-        </button>)}
+        </UiButton>)}
       </>}
     </div>
     {chosen && <Honey key={selection.version.commit + chosen.name} row={chosen} version={selection.version} timeline={view === 2} />}
@@ -183,7 +186,7 @@ export function SampleApp() {
   if (useRevoked(workspace.grant)) return <App service={service} workspaceHost={workspace}/>
   if (location.hash && (route?.page !== 'calls' || route.context)) return <>
     <div className="workspace-line">
-      <button onClick={() => navigate({page:'calls'})}>返回调用样本</button>
+      <UiButton onClick={() => navigate({page:'calls'})}>返回调用样本</UiButton>
       <span className="label">{scenario==='sync'?'内置样本 · 同步操作仅在内存中演示，不会访问远端或发布':'内置样本 · 模拟目录选择'}</span>
     </div>
     <App resolve={resolve} workspaceHost={workspace} />
@@ -209,36 +212,35 @@ function SampleReader({version, setVersion,initial}: {version:Version | null; se
   })
   return <div className="shell">
     <nav aria-label="工作区导航">
-      <div className="brand"><Hexagon/><Droplet/>triAI</div>
-      <button className="workspace" ref={focus.fallback} aria-haspopup="dialog" onClick={openSetup}>
+      <div className="brand"><Hexagon/><Droplet/>TriAI</div>
+      <UiButton className="workspace" ref={focus.fallback} aria-haspopup="dialog" onClick={openSetup}>
         <FolderGit2/>{version ? 'messenger' : '添加样本'}<ChevronsUpDown/>
-      </button>
+      </UiButton>
       <small>知识库</small>
-      <button onClick={() => navigate({page:'overview',context:version ? {workspace:'fixture',release:version.commit} : undefined})}>
+      <UiButton onClick={() => navigate({page:'overview',context:version ? {workspace:'fixture',release:version.commit} : undefined})}>
         <FolderGit2/>工作区概览
-      </button>
+      </UiButton>
       {views.map(({ icon: Icon, name }, i) =>
-        <button key={name} disabled={!version} onClick={() => { setView(i); setSetup(false) }}
+        <UiButton key={name} disabled={!version} onClick={() => { setView(i); setSetup(false) }}
           aria-current={!setup && version && i === view ? 'page' : undefined}>
           <Icon/>{name}<kbd>{shortcuts.view(i)}</kbd>
-        </button>)}
-      <button className="settings" aria-haspopup="dialog" onClick={openSetup}><Settings2/>工作区设置</button>
+        </UiButton>)}
+      <UiButton className="settings" aria-haspopup="dialog" onClick={openSetup}><Settings2/>工作区设置</UiButton>
     </nav>
     <main>
       <header><FolderGit2/>工作区 {version && <><ChevronRight/>messenger</>}<span className="label"><Hexagon/>内置样本</span></header>
-      {setup && <dialog className="workspace-dialog" ref={focus.dialog} aria-label="工作区设置"
-        onCancel={event => { event.preventDefault(); setSetup(false) }}>
+      {setup && <Modal title="工作区设置" close={()=>setSetup(false)}>
         <Setup current={version} onChange={value => { setVersion(value); setSetup(false); setView(0) }} cancel={() => setSetup(false)} />
-      </dialog>}
+      </Modal>}
       {version ? <section>
           <div className="title"><h1>{views[view].name}</h1>
-            <button aria-haspopup="dialog" onClick={openSetup}><GitBranch/>{version.branch}<code>{version.commit}</code><ChevronDown/></button>
+            <UiButton aria-haspopup="dialog" onClick={openSetup}><GitBranch/>{version.branch}<code>{version.commit}</code><ChevronDown/></UiButton>
           </div>
           <div className="meta"><Check/>样本已载入 <span>·</span> 依赖 {version.dependency} <code>{version.bus}</code></div>
           <Reader input={input} key={view + version.commit} view={view} version={version} initial={view === 0 ? initial : undefined}/>
         </section> : <div className="empty">
           <FolderGit2/><h2>工作区为空</h2><p>选择内置仓库、分支及依赖，浏览样本快照。</p>
-          <button className="primary" aria-haspopup="dialog" onClick={openSetup}><Plus/>添加样本仓库</button>
+          <UiButton className="primary" aria-haspopup="dialog" onClick={openSetup}><Plus/>添加样本仓库</UiButton>
         </div>}
     </main>
   </div>

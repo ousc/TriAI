@@ -1,0 +1,4 @@
+.delphi{position:relative;align-self:stretch;min-width:0;min-height:280px;overflow:hidden;background:#081124 url('./prophets.webp') 95% center/cover}
+.delphi:after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 62% 54%,#ffca5944,transparent 18%);animation:delphiLight 4s ease-in-out infinite alternate}
+@keyframes delphiLight{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.delphi:after{animation:none}}

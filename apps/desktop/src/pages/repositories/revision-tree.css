@@ -22,9 +22,7 @@
 }
 .revision-detail dt {color:var(--dim)}
 .revision-detail dd {margin:0}
-.revision-detail button {color:var(--gold)}
 .directory-browser {margin-bottom:var(--space-sm);min-width:0}
-.directory-browser > button {color:var(--gold)}
 .directory-version {margin-inline-start:var(--space-sm);color:var(--dim);overflow-wrap:anywhere}
 .directory-browser > div,.directory-browser output {
   display:block;padding:var(--space-sm);overflow-wrap:anywhere;
@@ -44,8 +42,46 @@
   font:var(--text-body)/1.4 var(--mono);
 }
 .directory-locate button {min-height:40px}
-.directory-locate button[type=submit]:enabled {color:var(--gold)}
 .directory-browser .revision-line > svg {flex:none}
 .directory-browser .revision-line {scroll-margin-block:var(--space-sm)}
 .directory-browser .revision-tree {margin-block:var(--space-sm)}
 .directory-browser .revision-tree bdi,.directory-browser output {white-space:pre-wrap}
+
+.repository-modes,.catalog-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.repository-modes{flex:none;padding:3px;border:1px solid var(--line);border-radius:12px}
+.repository-modes [aria-pressed=true]{background:var(--hover);color:var(--gold)}
+.repository-modes svg{width:16px;height:16px}
+.catalog-list[data-view=cards]{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+.catalog-list[data-view=cards]>.repository-row[data-detail=true]{grid-column:1/-1}
+.catalog-list .repository-row>.workspace-line:not(.confirm),.catalog-head{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:center;
+}
+.catalog-list .repository-row h2{font-size:var(--text-body);margin:0;overflow-wrap:anywhere}
+.catalog-list .repository-row code{min-width:0;overflow-wrap:anywhere}
+.catalog-list[data-view=table]{gap:4px}
+.catalog-list[data-view=table]>.repository-row{padding:8px 14px}
+.catalog-list[data-view=table] .repository-row>.workspace-line:not(.confirm),.catalog-head{
+  grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) 212px;
+}
+.catalog-head{padding:6px 14px;color:var(--dim);font-size:var(--text-small)}
+.repository-cards,.repository-table{grid-column:1/-1;min-width:0}
+.repository-cards[hidden]{display:none}
+.repository-cards .revision-tree{display:grid;align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,248px),1fr));gap:10px}
+.repository-cards .revision-tree>[role=treeitem]{
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px;
+}
+.repository-cards .revision-tree>[aria-current=true]{border-color:var(--gold)}
+.repository-cards .revision-tree [role=group]{max-height:12rem;overflow:auto}
+.repository-table{max-height:20rem;overflow:auto;overscroll-behavior:contain}
+.repository-table table{width:100%;border-collapse:collapse;text-align:start}
+.repository-table :is(td,th){padding:8px;overflow-wrap:anywhere;vertical-align:middle;text-align:start;border-bottom:1px solid var(--line)}
+.repository-table th{color:var(--dim);font-size:var(--text-small);font-weight:500}
+.repository-table td button{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:start}
+.repository-table [data-selected=true]{background:var(--hover)}
+.repository-table [aria-pressed=true]{color:var(--gold)}
+@media(max-width:940px){
+  .catalog-list[data-view=table] .repository-row>.workspace-line:not(.confirm){grid-template-columns:minmax(0,1fr) auto}
+  .catalog-list[data-view=table] code{grid-column:1}
+  .catalog-list[data-view=table] .catalog-actions{grid-column:2;grid-row:1/3;flex-direction:column}
+  .catalog-head{display:none}
+}

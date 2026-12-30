@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {act,cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,expect,test} from 'vitest'
 import {createService,type Context,type Frame,type Outputs} from '../api/contracts'
@@ -34,7 +35,7 @@ function expectScene(container:HTMLElement,page:Page,state:'initial'|'empty'){
 }
 
 function lexicalSearch(){
-  fireEvent.change(screen.getByLabelText('检索方式'),{target:{value:'text'}})
+  selectChoice(screen.getByLabelText('检索方式'),'text')
   fireEvent.change(screen.getByLabelText('检索内容'),{target:{value:' lookup '}})
   fireEvent.click(screen.getByRole('button',{name:'词法搜索'}))
 }

@@ -1,0 +1,128 @@
+.git-source .source-usages {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  min-width:0;
+  gap:12px;
+  font-size:12px;
+}
+.git-source .usage-title {display:flex;align-items:center;gap:6px;font-size:13px}
+.git-source .usage-title svg {flex:none}
+.git-source .source-usages .usage-list {overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.git-source .usage-list h4 {margin:8px 0 4px;font-size:12px;font-weight:500;opacity:.7}
+.git-source .usage-list section + section {margin-top:16px}
+.git-source .source-usages .usage-list button {
+  width:100%;
+  display:flex;
+  justify-content:space-between;
+  gap:6px;
+  padding:5px 6px;
+  text-align:left;
+  font-size:inherit;
+}
+.git-source .usage-list button:is(:hover,[aria-current]) {background:color-mix(in srgb,currentColor 7%,transparent)}
+.git-source .usage-list small {flex:none;font-variant-numeric:tabular-nums;opacity:.65}
+.git-source .usage-title strong,.git-source .usage-list button span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+
+.git-source .rawdoc [data-identifier],
+.git-source .rawdoc [data-identifier] span {
+  cursor:pointer;
+  -webkit-user-select:text;
+  user-select:text;
+}
+.git-source .rawdoc [data-identifier]:is(:hover,:focus-visible) {
+  text-decoration:underline;
+  text-underline-offset:3px;
+  text-decoration-skip-ink:none;
+}
+
+.git-source .source-usages {gap:8px}
+.git-source .source-usages .usage-list {min-height:0;scrollbar-color:#bcc4cf transparent}
+.git-source .source-usages .outline-back {align-self:flex-start;height:26px;padding-inline:4px 8px}
+.git-source .source-outline .usage-title small {margin-left:auto;font-variant-numeric:tabular-nums;color:#707a88}
+.git-source .source-outline .outline-filter {display:flex;position:relative;align-items:center}
+.git-source .source-outline .outline-filter svg {position:absolute;left:8px;pointer-events:none;color:#737e90}
+.git-source .source-outline .outline-filter input {height:30px;min-width:0;padding-left:28px;font-size:12px}
+.git-source .source-outline .usage-list button {height:28px;padding:0 4px;gap:6px}
+.git-source .source-outline .usage-list button svg {width:14px;height:14px;color:#647a9e;flex:none}
+.git-source .source-outline .usage-list button span {flex:1;min-width:0;text-align:left}
+.git-source .source-outline [role=status] {color:#657184;padding:6px 4px}
+.repo-atlas .source-usages > * {flex-shrink:0}
+.repo-atlas .source-usages:not(.source-outline) .usage-list {overflow:visible}
+.repo-atlas .source-usages .usage-list button small {color:#4770a8;opacity:1}
+
+.git-source .source-usages :is(.usage-heading,.usage-count) {
+  display:flex;align-items:center;gap:4px;min-width:0
+}
+.git-source .usage-heading .usage-close,.git-source .related-only .usage-close {margin-left:auto}
+.git-source .usage-details .usage-title {padding:0 5px 3px}
+.git-source .usage-details .usage-title strong {font:600 13px ui-monospace,monospace}
+.git-source .usage-details .usage-count {
+  background:color-mix(in srgb,currentColor 4%,transparent);
+  min-height:30px;padding:3px 4px 3px 8px;border-radius:6px;font-variant-numeric:tabular-nums
+}
+.git-source .usage-count strong {font-weight:550}
+.git-source .usage-count span {font-size:11px;color:var(--atlas-muted,#677385)}
+.git-source .usage-count button:first-of-type {margin-left:auto}
+.git-source .usage-details .usage-list {min-width:0}
+.git-source .usage-details .usage-list [role=status]:empty {display:none}
+.git-source .usage-details .usage-list [role=status]:not(:empty) {display:block;color:var(--atlas-muted,#677385);padding:5px}
+.git-source .usage-list .usage-file > button[aria-expanded] {
+  justify-content:start;background:transparent;min-width:0;color:#586679;padding-inline:4px;
+  height:26px;font-weight:500
+}
+.git-source .usage-file > button[aria-expanded=false] svg {transform:rotate(-90deg)}
+.git-source .usage-list .usage-file > button[aria-expanded] span {
+  flex:1;min-width:0;direction:rtl;text-align:left;unicode-bidi:isolate
+}
+.git-source .usage-list .usage-file > button[aria-expanded] small {margin-left:auto}
+.git-source .usage-list .usage-file .usage-match {
+  display:grid;grid-template-columns:3.5ch minmax(0,1fr) auto;align-items:center;
+  justify-content:normal;gap:6px;min-width:0;height:28px;padding:3px 4px;
+  font:12px ui-monospace,monospace;border-radius:5px
+}
+.git-source .usage-list .usage-file .usage-match:is([aria-current],:hover,:focus-visible) {background:#eaf2ff;color:#173965}
+.git-source .usage-list .usage-file .usage-match small {
+  text-align:right;color:#717b8a;font-size:11px;opacity:1
+}
+.git-source .usage-match code {
+  font:inherit;min-width:0;overflow:hidden;white-space:pre;text-overflow:ellipsis;
+  color:inherit;background:transparent;text-align:left;padding:0
+}
+.git-source :is(.usage-match,.usage-sources) mark {color:#125db5;background:#fff1bb;border-radius:2px}
+.git-source .usage-match .usage-kind {
+  color:#617189;font:11px system-ui,sans-serif;max-width:6em;text-align:right
+}
+.git-source .usage-details .usage-list section+section {margin-top:8px}
+.git-source .usage-details .usage-list h4 {margin-left:5px}
+.git-source .usage-details .usage-list section button {padding-block:3px;height:25px}
+.git-source .usage-details .usage-sources h2 {margin:0}
+.git-source .usage-sources li .document-chip {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:block;text-align:right;padding-inline:2px;font-size:11px}
+.git-source .usage-sources li .document-chip svg {display:none}
+.git-source .usage-sources ol li p {margin:0}
+.git-source .usage-details {container:usage-details / inline-size}
+@container usage-details (max-width:245px) {
+  .git-source .usage-match .usage-kind,.git-source .usage-count span {display:none}
+}
+.git-source .usage-details .usage-heading {
+  position:sticky;top:0;z-index:1;
+  background:var(--background,Canvas)
+}
+.git-source .usage-count button {flex:none}
+
+.git-source .usage-scroll {max-height:clamp(160px,42vh,520px);overflow:auto;scrollbar-width:thin}
+.git-source .usage-scroll:focus-visible {outline:1px solid #98b6e0;outline-offset:-1px}
+main.workspace-shell[data-glass] .usage-sources ol li.aux-card {
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:21px 17px;
+  gap:3px 6px;padding:4px 6px;border-radius:5px
+}
+main.workspace-shell[data-glass] .usage-sources ol li.aux-card:is([aria-current],:hover,:focus-within) {
+  background:#eaf2ff;color:#173965
+}
+.git-source .usage-sources li.aux-card>code {
+  grid-column:1/-1;line-height:17px;background:none;padding:0;min-width:0;
+  color:inherit;font-family:ui-monospace,monospace
+}
+.git-source .usage-sources li.aux-card>div>span {width:18px;height:18px;font-size:10px}
+.git-source .usage-sources li.aux-card>div>small {display:none}
+.git-source .usage-sources li.aux-card .document-chip {width:100%;min-width:0}

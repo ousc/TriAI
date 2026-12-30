@@ -18,6 +18,21 @@ use triai_core::{
 };
 
 impl Initial {
+    /// Recheck an archived Agent build under a host-supplied provider pin.
+    /// No model invocation, mutable checkout or network access during replay.
+    pub fn verify_clause_agent(
+        &self, tool: Arc<Tool>, model: [u8;32], cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), Failure> {
+        check(self, tool, super::Profile::Clauses(model), cancelled)
+    }
+
+    /// Host-selected structural input policy. None keeps Markdown disabled.
+    pub fn verify_structure(
+        &self, tool: Arc<Tool>, model: Option<[u8;32]>, cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), Failure> {
+        check(self, tool, super::Profile::Structure(model), cancelled)
+    }
+
     /// Keep the signed candidate archive separate from the original capture.
     /// The latter remains the reference for the syntax and Markdown grants.
     pub fn with_reviews<V: triai_core::package::EvidenceVerifier>(
@@ -101,10 +116,22 @@ fn bound(initial: &Initial, tool: &Tool, profile: super::Profile) -> Option<()> 
     let raw = &p.objects.iter().find(|(id, _)| id == manifest)?.1;
     let snapshot = Snapshot::restore(raw, publication).ok()?;
     let inputs = snapshot.inputs();
-    if inputs.configuration != profile.configuration(tool) || inputs.coverage != COVERAGE
+    let mut repositories = BTreeSet::from([&inputs.root.repository]);
+    use super::Profile;
+    let structural=matches!(profile,Profile::Structure(_));
+    if structural {
+        if inputs.coverage != super::capture::structural_coverage(&initial.files) {return None}
+    } else if inputs.coverage != COVERAGE || initial.files.iter().any(|f|super::capture::structural_path(&f.path)){
+        return None;
+    }
+    if !matches!(profile,Profile::Clauses(_)|Profile::Structure(Some(_)))
+        && initial.files.iter().any(|f|f.path.ends_with(b".md")) {return None}
+    if inputs.configuration != profile.configuration(tool)
         || inputs.producer != PRODUCER || !matches!(&inputs.root.selection, Selection::Commit(_))
-        || inputs.dependencies.iter().any(|(slot, mount)| {
-            slot != "api" || mount.repository == inputs.root.repository
+        || (profile == super::Profile::ApiSlot && inputs.dependencies.len() != 1)
+        || (0..inputs.dependencies.len()).any(|i| !inputs.dependencies.contains_key(&super::slot(i)))
+        || inputs.dependencies.values().any(|mount| {
+            !repositories.insert(&mount.repository)
                 || !matches!(&mount.selection, Selection::Commit(_))
         })
     {
@@ -122,6 +149,23 @@ fn bound(initial: &Initial, tool: &Tool, profile: super::Profile) -> Option<()> 
             return None;
         }
         expected.insert(ObjectId::Number(blob.clone()));
+    }
+    if matches!(profile,Profile::Clauses(_)|Profile::Structure(_))
+        || p.objects.iter().any(|(id,_)|crate::production::source_inventory::indexed(id)) {
+        use crate::production::source_inventory::clauses::{Agent,Local};
+        let model=match profile{
+            Profile::Clauses(id)|Profile::Structure(Some(id))=>id,
+            _=>Local.identity(),
+        };
+        use crate::production::source_inventory;
+        // Recompute the complete index from the same immutable blobs, then
+        // verify the provider pin for every frozen decision, even abstentions.
+        source_inventory::read(p).ok()?;
+        for (id, bytes) in p.objects.iter().filter(|(id,_)|source_inventory::indexed(id)) {
+            let (receipts,joint)=source_inventory::joint::receipts(id,bytes).ok()?;
+            if receipts.iter().chain(&joint).any(|receipt|receipt.model!=model) { return None; }
+            expected.insert(id.clone());
+        }
     }
     if files.len() != initial.files.len() || paths.len() != files.len()
         || expected.len() != p.objects.len()

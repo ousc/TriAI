@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import { RefreshCw } from 'lucide-react'
 import type { Release } from '../../api/contracts'
 
@@ -34,17 +36,16 @@ export function ChannelStatus({channels,onlyExact,retry,busy}:{
     {!onlyExact && <>
       {(['text','vector'] as const).map(key => {
         const index = channels[key]
-        return index ? <details key={key}>
-          <summary title={index.generation}>{labels[key]} · {index.generation.length>20?index.generation.slice(0,12)+'…':index.generation}</summary>
+        return index ? <Disclosure key={key} title={index.generation} label={<>{labels[key]} · {index.generation.length>20?index.generation.slice(0,12)+'…':index.generation}</>}>
           {index.generation.length>20&&<div>索引版本 <code>{index.generation}</code></div>}
           分词 {index.tokenizer} · 分段 {index.chunker}
           {key === 'vector' && channels.vector && <div>
             模型 {channels.vector.model} · {channels.vector.dimensions} 维 · {channels.vector.distance}
           </div>}
-        </details> : <span key={key} className="lookup-warning">{labels[key]} · 未就绪</span>
+        </Disclosure> : <span key={key} className="lookup-warning">{labels[key]} · 未就绪</span>
       })}
       {(!channels.text || !channels.vector) &&
-        <button disabled={busy} onClick={retry}><RefreshCw aria-hidden="true"/>重试索引</button>}
+        <UiButton disabled={busy} onClick={retry}><RefreshCw aria-hidden="true"/>重试索引</UiButton>}
     </>}
   </div>
 }

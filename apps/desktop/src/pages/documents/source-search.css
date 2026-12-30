@@ -1,0 +1,18 @@
+.git-source .source-search {position:relative;flex:none;min-width:0}
+.git-source .source-search:has(button) input {padding-right:31px}
+.git-source .source-search button {
+  position:absolute;right:3px;top:50%;transform:translateY(-50%);width:26px;min-height:24px;
+  height:24px;padding:0;display:grid;place-items:center
+}
+.git-source .source-matches {
+  flex:none;max-height:48%;min-width:0;overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;font-size:12px
+}
+.git-source .source-matches button {
+  display:flex;align-items:flex-start;flex-direction:column;gap:1px;width:100%;height:auto;
+  text-align:left;padding:5px 8px;font:inherit
+}
+.git-source .source-matches button span {
+  width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.git-source .source-matches small,.git-source .source-matches [role=status] {opacity:.72}

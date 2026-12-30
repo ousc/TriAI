@@ -18,17 +18,21 @@ TARGET = "x86_64-pc-windows-msvc"
 OUTPUT = "triAI-windows-x64.exe"
 
 
-def check_resources(stage, pin, version):
+def check_resources(stage, pin, version, *, distribution=False):
     manifest = stage / "resources.json"
     entries = load(manifest)
     assets = stage / "assets"
-    require(digest(manifest) == pin and entries and all(
-        row["redistribute"] is False and row["kind"] != "model" for row in entries),
-        "only non-distributable verification resources are allowed")
-    verify_validation_resources(assets, entries, pin)
-    index = integration_index(assets, entries)
-    require(index["target"] == TARGET and index["version"] == version,
-            "wrong component inventory")
+    if distribution:
+        from resources import verify_distribution_resources
+        index = verify_distribution_resources(assets, entries, pin, TARGET, version)
+    else:
+        require(digest(manifest) == pin and entries and all(
+            row["redistribute"] is False and row["kind"] != "model" for row in entries),
+            "only non-distributable verification resources are allowed")
+        verify_validation_resources(assets, entries, pin)
+        index = integration_index(assets, entries)
+        require(index["target"] == TARGET and index["version"] == version,
+                "wrong component inventory")
     static_ssl.check_libraries(TARGET, Path(os.environ["OPENSSL_DIR"]).resolve(strict=True),
                                index["static_openssl"])
     files = {"resources.json": pin}
@@ -49,13 +53,14 @@ def check_tree(folder, expected):
     require(before == _stage_snapshot(folder, set(expected)), "changed directory")
 
 
-def assemble(work, stage, version):
+def assemble(work, stage, version, *, distribution=False):
     bins = preflight(TARGET, {"version": version}, package_only=False)
-    pin = os.environ["VERIFICATION_RESOURCE_PIN"]
-    assets = check_resources(stage, pin, version)
+    pin = os.environ["DISTRIBUTION_PIN" if distribution else "VERIFICATION_RESOURCE_PIN"]
+    assets = check_resources(stage, pin, version, distribution=distribution)
     reader = _windows_reader(work, TARGET)
-    env = dict(os.environ, TRIAI_INSTALLED_READER_SHA256=reader,
-               TRIAI_VALIDATION_RESOURCES_SHA256=pin)
+    env = dict(os.environ, TRIAI_INSTALLED_READER_SHA256=reader)
+    if not distribution:
+        env["TRIAI_VALIDATION_RESOURCES_SHA256"] = pin
     payload = work / "payload"
     payload.mkdir()
     shutil.copytree(stage, payload / "staged", symlinks=True)
@@ -88,26 +93,29 @@ def assemble(work, stage, version):
                     "--bin", "triai-desktop"], cwd=HOST, env=env, check=True)
     include("triai-desktop", work / "desktop" / TARGET / "release/triai-desktop.exe")
     check_tree(payload, expected)
-    require(check_resources(payload / "staged", pin, version) == assets,
+    require(check_resources(payload / "staged", pin, version, distribution=distribution) == assets,
             "resource inputs changed during compilation")
     return expected
 
 
-SCRIPT = r'''
+VERIFY_HEADER = r'''
 Unicode true
 RequestExecutionLevel user
-Name "triAI · 个人验证版"
+Name "TriAI · 个人验证版"
 OutFile "triAI-windows-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\triAI Verification"
-SetCompressor /SOLID lzma
+'''
+INSTALLER = r'''SetCompressor /SOLID lzma
 CRCCheck force
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define MUI_ICON "icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "sidebar.bmp"
-!define MUI_WELCOMEPAGE_TITLE "安装 triAI 个人验证版"
+'''
+VERIFY_TITLE = r'''!define MUI_WELCOMEPAGE_TITLE "安装 TriAI 个人验证版"
 !define MUI_WELCOMEPAGE_TEXT "此版本仅供本人验证，未经签名，不可分发。$\r$\n$\r$\n安装前需要 WebView2 和 Visual C++ x64 运行库。请选择新的安装目录。"
-!insertmacro MUI_PAGE_WELCOME
+'''
+INSTALL_SECTION = r'''!insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -134,14 +142,18 @@ Section
   SetOverwrite off
   !include "payload.nsh"
   SetOutPath "$INSTDIR"
-  IfSilent done
-  CreateShortcut "$SMPROGRAMS\triAI 个人验证版.lnk" "$INSTDIR\triai-desktop.exe"
+'''
+VERIFY_END = r'''  IfSilent done
+  CreateShortcut "$SMPROGRAMS\TriAI 个人验证版.lnk" "$INSTDIR\triai-desktop.exe"
 done:
 SectionEnd
 '''
 
 
-def package(work, expected, commit, version):
+SCRIPT = VERIFY_HEADER + INSTALLER + VERIFY_TITLE + INSTALL_SECTION + VERIFY_END
+
+
+def package(work, expected, commit, version, *, distribution=False):
     artwork.sidebar(work / "sidebar.bmp")
     shutil.copyfile(HOST / "generated/icon.ico", work / "icon.ico")
     # Emit literal install paths. No wildcard copying or dynamic NSIS variables
@@ -161,7 +173,11 @@ def package(work, expected, commit, version):
         start = hooks.index("Function " + name + "\n")
         functions.append(hooks[start:hooks.index("\nFunctionEnd", start)] + "\nFunctionEnd\n")
     (work / "webview.nsh").write_text("\n".join(functions), encoding="utf-8-sig")
-    (work / "setup.nsi").write_text(SCRIPT, encoding="utf-8-sig")
+    script = SCRIPT
+    if distribution:
+        from windows.installer import public_setup
+        script = public_setup(INSTALLER, INSTALL_SECTION, expected, version)
+    (work / "setup.nsi").write_text(script, encoding="utf-8-sig")
     nsis = Path(os.environ["ProgramFiles(x86)"]) / "NSIS/makensis.exe"
     seven = Path(os.environ["ProgramFiles"]) / "7-Zip/7z.exe"
     subprocess.run([nsis, "/NOCONFIG", "/V3", "setup.nsi"], cwd=work, check=True)
@@ -173,6 +189,13 @@ def package(work, expected, commit, version):
     extracted = work / "解包"
     subprocess.run([seven, "x", "-tNSIS", "-y", "-o" + str(extracted),
                     "-x!$PLUGINSDIR", installer], cwd=work, check=True)
+    if distribution:
+        # NSIS synthesizes the uninstaller from the compiled setup script.
+        # 7-Zip versions differ in whether they reconstruct that extra file.
+        uninstaller = extracted / "Uninstall.exe"
+        if uninstaller.is_file():
+            snapshot(uninstaller)
+            expected = {**expected, uninstaller.name: digest(uninstaller)}
     check_tree(extracted, expected)
     system = Path(os.environ["SystemRoot"])
     env = {"SystemRoot": str(system), "PATH": str(system / "System32")}

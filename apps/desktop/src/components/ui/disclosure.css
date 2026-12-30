@@ -1,0 +1,9 @@
+[data-disclosure] > .disclosure-trigger {
+  display:flex; align-items:center; gap:var(--space-xs,4px);
+  min-width:0; max-width:100%; padding-inline:0; text-align:start;
+  white-space:normal; overflow-wrap:anywhere; cursor:pointer;
+  border:0; background:transparent; font:inherit;
+}
+.disclosure-trigger > svg { flex-shrink:0 }
+.disclosure-trigger[aria-expanded="true"] > .disclosure-marker { transform:rotate(90deg) }
+.disclosure-content[hidden] { display:none }

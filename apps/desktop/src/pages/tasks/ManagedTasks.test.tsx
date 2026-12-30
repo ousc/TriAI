@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {DesktopApp} from '../../App'
@@ -78,7 +79,7 @@ test('before first publication, changing repository and revocation suppress late
   render(<DesktopApp/>)
   const selector=await screen.findByLabelText('任务仓库')
   await waitFor(()=>expect(done).toBeTypeOf('function'))
-  fireEvent.change(selector,{target:{value:'beta'}})
+  selectChoice(selector,'beta')
   const empty=await screen.findByText('暂无任务')
   expect(empty.parentElement?.querySelector('.tri-scene-sync')?.getAttribute('data-motion')).toBe('static')
   await act(async()=>done({job_ids:[one]}))
@@ -113,4 +114,18 @@ test('out of order, wrong revision, handle reuse and post-terminal events fail c
   expect(()=>advance(two,first,state('2','capturing'))).toThrow('BAD_FRAME')
   expect(()=>advance(one,cancelled,state('3','analyzing'))).toThrow('BAD_FRAME')
   expect(()=>advance(one,cancelled,state('4','completed',true))).toThrow('BAD_FRAME')
+})
+
+test('index activity opens from the footer without a task tab',async()=>{
+  setup(({op,args})=>op==='jobs'?{job_ids:args.repository==='alpha'?[one]:[]}:state('1','queued'))
+  navigate({page:'overview',context})
+  render(<DesktopApp/>)
+  const status=await screen.findByRole('button',{name:/alpha · 排队中/})
+  expect(screen.queryByRole('button',{name:'任务'})).toBeNull()
+  expect(screen.getByRole('progressbar',{name:'索引更新'})).toBeTruthy()
+  fireEvent.click(status)
+  await screen.findByRole('dialog',{name:'索引活动'})
+  await screen.findByRole('button',{name:'取消任务'})
+  fireEvent.click(screen.getByRole('button',{name:'关闭'}))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

@@ -29,7 +29,7 @@ main .workspace-table, main .call-scroll, main .panel { overflow:auto; overscrol
   display:flex; color:var(--ink); height:36px; margin:0 var(--space-lg) 0 0;
   font-size:21px; letter-spacing:-.04em;
 }
-.workspace-shell > header > button {
+.workspace-shell > header > button:not(.top-add) {
   width:36px; height:36px; padding:0; justify-content:center;
 }
 .workspace-shell .command-slot { margin-inline-start:auto; min-width:0 }
@@ -85,7 +85,7 @@ main .workspace-table, main .call-scroll, main .panel { overflow:auto; overscrol
 }
 main .repo-row, main .repository-row { min-width:0 }
 main .workspace-line > div { min-width:0 }
-main summary { cursor:pointer }
+main .disclosure-trigger { cursor:pointer }
 main .clock-group { min-width:0 }
 main .time-ruler { gap:var(--space-sm); flex-wrap:wrap }
 @media (max-width:850px) {

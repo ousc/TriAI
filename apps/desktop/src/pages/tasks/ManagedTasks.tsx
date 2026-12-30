@@ -1,3 +1,10 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import AITodo, {type TodoStatus} from '@/components/kokonutui/ai-todo'
+import AppleActivityCard from '@/components/kokonutui/apple-activity-card'
+import IndexPlan from '@/components/kokonutui/ai-plan'
+import {AnalysisRun} from '@/components/kokonutui/ai-code-run'
+import {Disclosure} from '@/components/ui/Disclosure'
+import { Select } from '@/components/ui/Select'
 import {useCallback,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {ServiceError,type Service} from '../../api/contracts'
 import type {JobPort,Management} from '../../api/repositoryManagement'
@@ -7,8 +14,35 @@ import {Announcement} from '../../ui/accessibility/Reading'
 import {PublishedRelease} from './PublishedRelease'
 import {allowed,identity,phases,readJobs,terminal,type Job,type JobAction} from './jobs'
 
+function todoStatus(phase:Job['phase']):TodoStatus{
+  switch(phase){
+    case 'queued':return 'pending'
+    case 'failed':case 'cancelled':case 'completed':return phase
+    default:return 'in_progress'
+  }
+}
+
 type Pending={id:string;action:JobAction;successor?:string}
 type Listing={jobs:Job[];total:number}
+function TaskBreakdown({jobs,total}:Listing){
+  const target=jobs.length
+  if(!target)return null
+  let completed=0,queued=0,running=0,interrupted=0
+  for(const {phase} of jobs){
+    if(phase==='completed')completed++
+    else if(phase==='queued')queued++
+    else if(phase==='failed'||phase==='cancelled')interrupted++
+    else running++
+  }
+  return <AppleActivityCard titleAs="h3"
+    title={target<total?'已加载 '+target+' / '+total+' 项':'任务状态 · '+target+' 项'}
+    activities={[
+      {label:'已完成',color:'#74dfc4',colorEnd:'#2e9e99',size:132,current:completed,target,unit:'项'},
+      {label:'执行中',color:'#ffd88c',colorEnd:'#da923d',size:104,current:running,target,unit:'项'},
+      {label:'排队中',color:'#9ec6ff',colorEnd:'#678bdd',size:76,current:queued,target,unit:'项'},
+      {label:'失败或取消',color:'#ffab98',colorEnd:'#d26a71',size:48,current:interrupted,target,unit:'项'},
+    ]}/>
+}
 type Command={job:Job;action:JobAction}|'refresh'|'more'
 type Cursor={jobs:Job[];pending?:Pending;sent?:Pending;links:Map<string,string>}
 // BoundPage unmounts on a transport interruption. Keep the watermarks with
@@ -29,6 +63,7 @@ function Live({workspace,repository,port,grant,session,service,release}:Scope&{
   repository:string;port:JobPort;grant:AbortSignal;session:Session
 }){
   const [listing,show]=useState<Listing>()
+  const [selected,select]=useState<string|null>()
   const [offline,disconnect]=useState(false)
   const [busy,setBusy]=useState(false)
   const [waiting,setWaiting]=useState<Pending>()
@@ -147,6 +182,7 @@ function Live({workspace,repository,port,grant,session,service,release}:Scope&{
       current?.abort()
       const request=new AbortController()
       current=request
+      if(action==='retry')select(undefined)
       cursor.sent={id:job.id,action}
       wait(cursor.sent)
       report('')
@@ -180,32 +216,50 @@ function Live({workspace,repository,port,grant,session,service,release}:Scope&{
     return ()=>{grant.removeEventListener('abort',stop);stop()}
   },[workspace,repository,port,grant,session])
   const newest=listing?.jobs[0]
+  const focused=selected===null?undefined:
+    listing?.jobs.find(job=>job.id===selected)??listing?.jobs.find(job=>!terminal(job.phase))??newest
   if(denied)return <Notice tone="error">任务管理授权已撤销</Notice>
   return <div className="aux">
     {service&&<PublishedRelease workspace={workspace} release={release} service={service} grant={grant}
       checkpoint={newest&&terminal(newest.phase)?newest.id:undefined}/>}
     <Announcement text={newest?'最新任务 · 修订 '+newest.revision+' · '+phases[newest.phase]:''}/>
     {offline?<div className="aux-line"><Notice tone="error">实时任务暂不可用</Notice>
-      <button onClick={()=>operate.current('refresh')}>重新连接</button></div>:
+      <UiButton onClick={()=>operate.current('refresh')}>重新连接</UiButton></div>:
       busy?<Notice>服务忙，自动重试中…</Notice>:
       !listing?<Notice>加载中…</Notice>:!listing.total&&<EmptyTasks/>}
     {issue&&<Notice tone="error">{issue}</Notice>}
-    {listing?.jobs.map(job=>{
-      const action=job===newest?allowed(job.phase):undefined
-      const submitted=retired?.id===job.id&&retired.action===action
-      return <article className="aux-card" key={job.id}>
-        <h3>目标修订 · {job.revision} · {phases[job.phase]}</h3>
-        <p>任务标识 · <code>{job.id}</code></p>
-        <p>事件序号 · {job.sequence}{job.reset?' · 已同步最新状态':''}</p>
-        {links.current.has(job.id)&&<p>前序任务 · {links.current.get(job.id)}</p>}
-        {waiting?.id===job.id&&<p role="status">{waiting.action==='cancel'?'等待取消确认':'等待重试确认'}</p>}
-        {action&&!submitted&&<button disabled={!!waiting||offline||busy} onClick={()=>operate.current({job,action})}>
-          {action==='cancel'?'取消任务':'重试任务'}
-        </button>}
-      </article>
-    })}
-    {listing&&listing.total>listing.jobs.length&&<button disabled={!!waiting||offline||busy}
-      onClick={()=>operate.current('more')}>加载更早任务</button>}
+    {listing&&!offline&&<TaskBreakdown {...listing}/>}
+    {listing&&listing.jobs.length>0&&<AITodo
+      hasMore={listing.total>listing.jobs.length}
+      title={listing.total>listing.jobs.length?'已加载的索引任务':'索引队列'}
+      selected={focused?.id} onSelect={id=>select(id===focused?.id?null:id)}
+      todos={listing.jobs.map(job=>{
+        const action=job===newest?allowed(job.phase):undefined
+        const submitted=retired?.id===job.id&&retired.action===action
+        return {
+          id:job.id,
+          status:todoStatus(job.phase),
+          content:'目标修订 · '+job.revision+' · '+phases[job.phase],
+          action:action&&!submitted&&<UiButton type="button"
+            disabled={!!waiting||offline||busy} onClick={()=>operate.current({job,action})}>
+            {action==='cancel'?'取消任务':'重试任务'}
+          </UiButton>,
+          feedback:<>
+            {waiting?.id===job.id&&<p role="status">{waiting.action==='cancel'?'等待取消确认':'等待重试确认'}</p>}
+            {links.current.has(job.id)&&<p className="tri-todo-link" title={links.current.get(job.id)}>前序任务 · {links.current.get(job.id)}</p>}
+          </>,
+          details:<>
+            <IndexPlan key={job.id} phase={job.phase}/>
+            {job.phase==='analyzing'&&<AnalysisRun key={'analysis-'+job.id} repository={repository} revision={job.revision}/>}
+            <Disclosure label="任务详情" lazy>
+              <p>任务标识 · <code>{job.id}</code></p>
+              <p>事件序号 · {job.sequence}{job.reset?' · 已同步最新状态':''}</p>
+            </Disclosure>
+          </>,
+        }
+      })}/>}
+    {listing&&listing.total>listing.jobs.length&&<UiButton disabled={!!waiting||offline||busy}
+      onClick={()=>operate.current('more')}>加载更早任务</UiButton>}
   </div>
 }
 
@@ -233,12 +287,12 @@ function Picker({management,workspace,session,port,service,release}:Scope&{
   const repository=management.repositories.includes(chosen)?chosen:management.repositories[0]
   return <div className="workspace-content">
     <div className="workspace-line"><h2>实时任务</h2>
-      <label>任务仓库<select className="field" value={repository} onChange={e=>{
-        session.selected=e.target.value
-        choose(e.target.value)
+      <label>任务仓库<Select aria-label="任务仓库" value={repository} onValueChange={nextValue=>{
+        session.selected=nextValue
+        choose(nextValue)
       }}>
-        {management.repositories.map(id=><option key={id}>{id}</option>)}
-      </select></label>
+        {management.repositories.map(id=><Select.Option key={id}>{id}</Select.Option>)}
+      </Select></label>
     </div>
     <Live key={JSON.stringify([workspace,repository,release])} workspace={workspace} repository={repository}
       service={service} release={release} port={port} grant={management.grant} session={session}/>

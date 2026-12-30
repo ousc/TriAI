@@ -1,4 +1,6 @@
-import {useRef,useState,type ReactNode} from 'react'
+import {Button as UiButton} from '../../components/ui/Button'
+import {useRef} from 'react'
+import {Disclosure} from '../../components/ui/Disclosure'
 import type { Release } from '../../api/contracts'
 import { navigate } from '../../navigation/routes'
 import {Notice} from '../../ui/Controls'
@@ -8,14 +10,7 @@ type Source = {release:string; honey:string; label:string}
 
 type Comparison=Scope&{pair:string[];usage:string}
 
-// Closing a disclosure unmounts its readers and cancels their exact cursors.
-function Disclosure({label,children}:{label:string;children:ReactNode}){
-  const [open,setOpen]=useState(false)
-  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>{label}</summary>
-    {open&&children}
-  </details>
-}
+
 
 function Clauses({snapshot,subject,title,...props}:Scope&{snapshot:string;subject:string;title:string}){
   // R60 is snapshot-specific. R37 alone also returns clauses that may not
@@ -60,7 +55,7 @@ function Contracts({pair,usage,before,after,...props}:Comparison&{before:string;
     {examples.rows.map(args=><div className="workspace-line" key={args[2]}>
       <span>反例输入编号 <code>{args[2]}</code></span>
       <Evidence {...props} relation="R72" args={args} label="反例依据"/>
-      <button onClick={()=>original.current?.focus()}>核对原条款</button>
+      <UiButton onClick={()=>original.current?.focus()}>核对原条款</UiButton>
     </div>)}
     {examples.cursor===null&&!examples.rows.length&&<Notice>未登记反例输入</Notice>}
     <More label="反例输入" page={examples}/>
@@ -108,7 +103,7 @@ function Alternatives({before,...props}:Comparison&{before:string}){
     <More label="映射" page={mappings}/><More label="逐点建议" page={advice}/>
     <More label="冲突" page={conflicts}/><More label="缺失记录" page={missing}/>
     {[...targets].map(([target,rows])=>rows.some(row=>row[3]==='1')&&
-      <Disclosure key={target} label={'契约对照 · '+before+' → '+target}>
+      <Disclosure lazy key={target} label={'契约对照 · '+before+' → '+target}>
         <Contracts {...props} before={before} after={target}/>
       </Disclosure>)}
   </>
@@ -129,7 +124,7 @@ function Binding(props:Comparison){
 }
 
 export function PublishedMigration(props:Comparison){
-  return <Disclosure label="契约与迁移"><Binding {...props}/></Disclosure>
+  return <Disclosure lazy label="契约与迁移"><Binding {...props}/></Disclosure>
 }
 export type Migration = {
   before:Source; after:Source
@@ -143,9 +138,9 @@ export type Migration = {
 
 export function MigrationTable({context,migration}: {context:Release; migration:Migration}) {
   function link(source:Source) {
-    return <button onClick={() => navigate({page:'honey',context:{...context,release:source.release},selection:source.honey})}>
+    return <UiButton onClick={() => navigate({page:'honey',context:{...context,release:source.release},selection:source.honey})}>
       {source.label} · {source.release}
-    </button>
+    </UiButton>
   }
   return <div>
     <h3>契约与迁移</h3>

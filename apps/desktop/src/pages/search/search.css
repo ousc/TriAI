@@ -10,7 +10,7 @@
   gap:var(--space-lg); border-block:1px solid var(--line); min-height:48px;
   margin-bottom:var(--space-md); padding-block:var(--space-sm);
 }
-.lookup-status summary { cursor:pointer; color:var(--ink) }
+.lookup-status .disclosure-trigger { cursor:pointer; color:var(--ink) }
 .lookup-warning { color:var(--gold) }
 .lookup-group { margin:var(--space-xl) 0 }
 .lookup-group h2,.lookup-group strong { color:var(--ink) }

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 300 300">
+  <defs>
+    <radialGradient id="wax" cx=".38" cy=".29" r=".72">
+      <stop stop-color="#e0923b"/><stop offset=".65" stop-color="#8d3b16"/><stop offset=".78" stop-color="#c26e25"/><stop offset=".88" stop-color="#8f3e18"/><stop offset="1" stop-color="#401e13"/>
+    </radialGradient>
+    <filter id="mottle" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".27" seed="41" numOctaves="4" result="noise"/>
+      <feComposite in="noise" in2="SourceGraphic" operator="in"/>
+    </filter>
+    <path id="rim" d="M151 15C171 15 193 7 207 22L240 47Q266 53 270 87L282 115Q299 148 281 166C263 184 287 203 257 225Q249 244 222 255Q212 283 182 275Q160 289 142 281Q124 291 110 277C82 276 79 265 70 250Q42 250 42 226Q18 207 19 177Q8 160 15 135Q8 104 33 89Q30 60 61 52Q72 24 101 25Q122 4 151 15Z"/>
+    <g id="wing" fill="none" stroke-width="3.6">
+      <path d="M165 140C183 106 239 92 230 120Q222 144 165 140ZM166 144Q226 135 219 159T166 144ZM175 134L194 127L218 110M195 126L219 133M183 145L210 159M166 154L192 177L198 194M163 133L176 114L177 105"/>
+    </g>
+    <g id="intaglio" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <circle cx="150" cy="149" r="113" stroke-width="5"/>
+      <circle cx="150" cy="149" r="102" stroke-width="2.7"/>
+      <circle cx="150" cy="149" r="96" stroke-width="3" stroke-dasharray="1 8"/>
+      <path stroke-width="4" d="M150 210Q120 174 138 153C126 133 140 117 150 117Q179 127 162 153Q180 174 150 210ZM138 153H162M133 165Q150 172 167 165M135 179Q150 185 165 179M139 193Q150 197 161 193M146 117Q119 84 123 111M154 117Q181 84 177 111"/>
+      <use xlink:href="#wing"/><use xlink:href="#wing" transform="translate(300 0) scale(-1 1)"/>
+      <path stroke-width="3" d="M150 62L155 77L169 81L155 85L150 99L145 85L131 81L145 77ZM121 91L109 87L113 75L116 85ZM179 91L191 87L187 75L184 85ZM90 195Q150 261 210 195M110 212L111 193L117 214ZM190 212L189 193L183 214ZM128 225L127 206L135 226ZM172 225L173 206L165 226Z"/>
+    </g>
+  </defs>
+  <use xlink:href="#rim" transform="translate(0 5)" fill="#42190b"/>
+  <use xlink:href="#rim" fill="url(#wax)" stroke="#bc762e" stroke-width="2"/>
+  <use xlink:href="#intaglio" transform="translate(0 2)" stroke="#421b0f"/>
+  <use xlink:href="#intaglio" transform="translate(0 -1)" stroke="#edb35b"/>
+  <use xlink:href="#rim" filter="url(#mottle)" opacity=".19"/>
+  <path fill="none" stroke="#40180c" stroke-width="2" d="M43 224L68 205L64 198L84 186L98 161M67 201L53 193L44 176M205 22L195 46L202 57L192 73L192 87M200 55L223 61L229 76M257 225L230 219L231 203L209 190"/>
+</svg>

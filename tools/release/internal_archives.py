@@ -1,6 +1,8 @@
 """Bind every separately downloaded unsigned archive to its own build record."""
 import argparse
+import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -13,6 +15,22 @@ from verify_artifacts import digest, snapshot, validate_rows
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def package_event(env):
+    """Permit unsigned builds on protected branches or newly created stable tags."""
+    if env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_REF_PROTECTED") != "true":
+        return False
+    event = env.get("GITHUB_EVENT_NAME")
+    if env.get("GITHUB_REF_TYPE") == "branch":
+        return event in {"workflow_dispatch", "schedule"}
+    if (event != "push" or env.get("GITHUB_REF_TYPE") != "tag"
+            or not re.fullmatch(r"refs/tags/v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}",
+                                env.get("GITHUB_REF", ""))):
+        return False
+    payload = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    return (payload.get("created") is True and payload.get("deleted") is False
+            and payload.get("ref") == env["GITHUB_REF"])
 
 
 def directory(root, names):

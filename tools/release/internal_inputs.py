@@ -81,7 +81,8 @@ def approval(target, info, key, located):
     if not located:
         require(target == WINDOWS and os.environ["GITHUB_EVENT_NAME"] in {"workflow_dispatch", "schedule"}
                 and isinstance(item, dict) and isinstance(item.get("archive_commit"), str)
-                and re.fullmatch("[0-9a-f]{40}", item["archive_commit"])
+                and len(item["archive_commit"]) == len(info["commit"])
+                and re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", item["archive_commit"])
                 and item["archive_commit"].strip("0") and item["archive_commit"] != info["commit"],
                 "expected an independently approved Windows data commit")
         expected.update(archive_commit=item["archive_commit"], redistributable=True, non_sensitive=True)
@@ -119,7 +120,7 @@ def stage_data(item, build):
 
     require(read("rev-parse", "--verify", "HEAD").strip() == commit.encode(), "wrong data commit")
     blob = read("hash-object", "--no-filters", "--", DATA_FILE).strip()
-    require(re.fullmatch(b"[0-9a-f]{40}", blob)
+    require(len(blob) == len(commit) and re.fullmatch(b"[0-9a-f]{40}(?:[0-9a-f]{24})?", blob)
             and read("ls-tree", "-z", commit, "--", DATA_FILE)
             == b"100644 blob " + blob + b"\t" + DATA_FILE.encode() + b"\0"
             and digest(source) == item["sha256"] and snapshot(source) == before,

@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from internal_archives import collect, plan
+from internal_archives import collect, package_event, plan
 from verify_artifacts import EXPECTED, digest
 
 
@@ -16,6 +16,25 @@ def container(suffix):
     if suffix == ".deb":
         return b"!<arch>\ndebian-binary"+bytes(64)
     return b"xkoly"+bytes(508)
+
+
+class PackageEvent(unittest.TestCase):
+    def test_requires_protected_creation_or_branch_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            env = dict(GITHUB_ACTIONS="true", GITHUB_REF_PROTECTED="true", GITHUB_REF_TYPE="tag",
+                       GITHUB_REF="refs/tags/v1.2.3", GITHUB_EVENT_NAME="push", GITHUB_EVENT_PATH=str(path))
+            payload = dict(ref=env["GITHUB_REF"], created=True, deleted=False)
+            path.write_text(json.dumps(payload))
+            self.assertTrue(package_event(env))
+            for change in (dict(GITHUB_EVENT_NAME="workflow_dispatch"), dict(GITHUB_REF_PROTECTED="false"),
+                           dict(GITHUB_REF_TYPE="branch"), dict(GITHUB_REF="refs/tags/v0.2.4-alpha")):
+                self.assertFalse(package_event(env | change))
+            for change in (dict(ref="refs/tags/v1.2.4"), dict(created=False), dict(deleted=True)):
+                path.write_text(json.dumps(payload | change))
+                self.assertFalse(package_event(env))
+            for event in ("workflow_dispatch", "schedule"):
+                self.assertTrue(package_event(dict(env, GITHUB_REF_TYPE="branch", GITHUB_EVENT_NAME=event)))
 
 
 class Archives(unittest.TestCase):

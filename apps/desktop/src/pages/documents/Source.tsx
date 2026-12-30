@@ -15,7 +15,7 @@ import { entry, type FileEntry } from './library'
 import {warmNavigation,enrichFile} from './navigationIndex'
 import '../repositories/revision-tree.css'
 
-type Pin = { authorizedHead?:string; jump?:{path:string;line:number;endLine?:number}; name: string; url?: string; commit: string; branch?: string; repository?: string; workspace?: string }
+type Pin = { onAtlasOpen?:import('./inlineSources').OpenSource; authorizedHead?:string; jump?:{path:string;line:number;endLine?:number}; name: string; url?: string; commit: string; branch?: string; repository?: string; workspace?: string }
 async function invokeSource(
   { name, commit, repository, workspace, url, branch, authorizedHead }: Pin,
   path: string | null,
@@ -295,13 +295,15 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
         const span = line.trim() || end>usage.line ? await anchor(source, usage.line, end) : undefined
         if (seq.current !== ticket) return
         point(span && {...span,navigation:!!(usage.symbol || usage.explore)})
+      }
+      if (focus && (source.digest !== focus.digest || path !== focus.path)) throw Error('STALE')
+      if (usage || focus) {
         toggle(previous => {
           const next = new Set(previous)
           for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) next.add(path.slice(0, i))
           return next
         })
       }
-      if (focus && (source.digest !== focus.digest || path !== focus.path)) throw Error('STALE')
       if (seq.current !== ticket) return
       if (!md(path)) {
         if (usage?.hit && usage.symbol) {
@@ -374,6 +376,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
   const content = (
       <Documents inline={!close}
         usagePin={pin.authorizedHead?undefined:pin}
+        onAtlasOpen={pin.onAtlasOpen}
         site={site}
         onSelectOutline={selectOutline}
         onShowOutline={showOutline}

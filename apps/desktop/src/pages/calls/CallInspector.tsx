@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import type { Release } from '../../api/contracts'
 import { navigate } from '../../navigation/routes'
 import { EventTimeline, type TimedEvent } from './EventTimeline'
@@ -24,7 +25,7 @@ export function CallInspector({context,hop,honey}: {context:Release; hop:Hop; ho
       <p>{hop.protocol.condition}</p>
     </>}
     {!hop.events.length && <p>暂无运行事件</p>}
-    <button onClick={() => navigate({page:'honey',context,selection:honey})}>查看调用蜜</button>
+    <UiButton onClick={() => navigate({page:'honey',context,selection:honey})}>查看调用蜜</UiButton>
     <EventTimeline events={hop.events} context={context}/>
   </aside>
 }

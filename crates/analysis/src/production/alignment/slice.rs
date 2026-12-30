@@ -908,10 +908,7 @@ pub fn trace_with_edges<'e>(
         walk.local(&mut out, n, operand, body, &formal);
     }
     summary::construction(&walk, &mut out, point, body);
-    if point.outcome.starts_with("diagnostic") || point.outcome.contains("call") {
-        static_archive::incoming(file, text, point, &mut out, lookup(file));
-    }
-    summary::typed_context(&walk, point, &mut out);
+
     // A boolean helper's call encloses its operands. It is not a child of
     // any individual argument and must remain scoped to the whole guard.
     if current(text, &point.effect)
@@ -962,11 +959,16 @@ pub fn trace_with_edges<'e>(
         if !unmatched.is_empty() {
             Walk {
                 calls: &unmatched,
+                t: walk.t.clone(),
+                stack: walk.stack.clone(),
                 ..walk
             }
             .follow(&mut out, point.operands.len(), &point.guard, 0, None)
         }
     }
+    static_archive::incoming(file, text, point, &mut out, lookup(file), load);
+    summary::typed_context(&walk, point, &mut out);
+    static_archive::bind_local(file, text, point, &mut out);
     out
 }
 

@@ -41,14 +41,14 @@ pub fn install(
     }
     let Some(icon) = app.default_window_icon() else { return Ok(()) };
     let menu = tauri::menu::MenuBuilder::new(app)
-        .text("restore", "打开 triAI")
+        .text("restore", "打开 TriAI")
         .separator()
         .text("stop", "退出并停止服务")
         .build()?;
     TrayIconBuilder::with_id("local-service")
         .menu(&menu)
         .icon(icon.clone())
-        .tooltip("triAI")
+        .tooltip("TriAI")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "restore" => show(app),
             "stop" => app.exit(0),

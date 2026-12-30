@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,expect,test} from 'vitest'
 import {createService,type Context,type Outputs} from '../api/contracts'
@@ -23,7 +24,7 @@ async function search(items:Hit[],mode:'text'|'exact'|'hybrid'='text'){
     return {id,result:{...pin,coverage:'complete',next_cursor:null,items}}
   }})
   render(<ServiceReader context={context} service={service} route={{page:'search',context:pin}}/>)
-  fireEvent.change(screen.getByLabelText('检索方式'),{target:{value:mode}})
+  selectChoice(screen.getByLabelText('检索方式'),mode)
   fireEvent.change(screen.getByLabelText('检索内容'),{target:{value:'resolve'}})
   fireEvent.submit(screen.getByRole('search',{name:'代码检索'}))
   return within(await screen.findByRole('list',{name:'检索候选'})).getAllByRole('listitem')

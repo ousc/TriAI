@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { useRef, useState } from 'react'
 import { ServiceError, type Inputs, type Outputs, type Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
@@ -53,9 +54,9 @@ function Branch({context,host,direction,ancestors,select,selected,jump}:Props) {
       }
       return <li key={path} data-read-row={position} aria-posinset={position+1} aria-setsize={page.cursor===null?page.rows.length:-1}>
         <div className="call-line">
-          {ancestor ? <button onClick={() => jump(ancestor.path)}>递归至 {ancestor.name}</button> :
-            <button aria-expanded={open} aria-label={(open?'折叠 ':'展开 ')+name} onClick={toggle}>{open?'−':'+'}</button>}
-          <button data-call-path={path} aria-pressed={selected === path}
+          {ancestor ? <UiButton onClick={() => jump(ancestor.path)}>递归至 {ancestor.name}</UiButton> :
+            <UiButton aria-expanded={open} aria-label={(open?'折叠 ':'展开 ')+name} onClick={toggle}>{open?'−':'+'}</UiButton>}
+          <UiButton data-call-path={path} aria-pressed={selected === path}
             data-read-index={position} aria-expanded={ancestor?undefined:open}
             onKeyDown={event=>{
               if (composing(event.nativeEvent) || event.altKey || event.metaKey || event.ctrlKey) return
@@ -70,7 +71,7 @@ function Branch({context,host,direction,ancestors,select,selected,jump}:Props) {
               } else return
               event.preventDefault()
             }}
-            onClick={() => select({path,edge})}>{name}<small>{edge.site ?? '位置未知'} · {target}</small></button>
+            onClick={() => select({path,edge})}>{name}<small>{edge.site ?? '位置未知'} · {target}</small></UiButton>
         </div>
         {open && !ancestor && <Branch host={host} context={context} direction={direction}
           ancestors={[...ancestors,{path,name,target,symbol}]} select={select} selected={selected} jump={jump}/>}
@@ -78,8 +79,8 @@ function Branch({context,host,direction,ancestors,select,selected,jump}:Props) {
     })}
     {page.partial && <li><Notice>调用覆盖不足</Notice></li>}
     {page.error && <li><Notice tone="error">{page.error}</Notice></li>}
-    {page.busy ? <li>正在读取…<button onClick={page.cancel}>取消读取</button></li> : page.cursor !== null ?
-      (!page.failure || page.action) && <li><button onClick={page.more}>{page.action ?? '更多调用'}</button></li> :
+    {page.busy ? <li>正在读取…<UiButton onClick={page.cancel}>取消读取</UiButton></li> : page.cursor !== null ?
+      (!page.failure || page.action) && <li><UiButton onClick={page.more}>{page.action ?? '更多调用'}</UiButton></li> :
       !page.rows.length && !page.partial && !page.failure && <li>{incoming?'无调用方':'无被调用方'}</li>}
   </ul></div>
 }
@@ -94,12 +95,12 @@ function Tree({context,host,root,direction}:{context:Release;host:CallHost;root:
   }
   return <div className="explorer-grid" ref={container}>
     <div className="call-scroll">
-      <button data-call-path="root" onKeyDown={e=>{
+      <UiButton data-call-path="root" onKeyDown={e=>{
         if (e.key==='ArrowRight' && !composing(e.nativeEvent)) {
           e.preventDefault()
           container.current?.querySelector<HTMLButtonElement>('ul [data-call-path]')?.focus()
         }
-      }} onClick={() => select(undefined)}>{root.name} · {root.target}</button>
+      }} onClick={() => select(undefined)}>{root.name} · {root.target}</UiButton>
       <Branch context={context} host={host} direction={direction} ancestors={[{...root,path:'root'}]}
         select={select} selected={selected?.path} jump={jump}/>
     </div>
@@ -114,13 +115,13 @@ export function CallHierarchy({context,host,selection}:{context:Release;host:Cal
   const root = roots.find(row=>id(row) === start)
   return <div className="workspace-content">
     <div className="workspace-line">
-      <Field label="起点" value={start} onChange={event=>setStart(event.target.value)}>
-        {!root && <option value={start}>选择声明</option>}
-        {roots.map(row=><option key={id(row)} value={id(row)}>{row.name} · {row.target}</option>)}
+      <Field label="起点" value={start} onValueChange={nextValue=>setStart(nextValue)}>
+        {!root && <Field.Option value={start}>选择声明</Field.Option>}
+        {roots.map(row=><Field.Option key={id(row)} value={id(row)}>{row.name} · {row.target}</Field.Option>)}
       </Field>
       <div className="call-line">
-        <button aria-pressed={direction==='incoming'} onClick={()=>setDirection('incoming')}>调用方</button>
-        <button aria-pressed={direction==='outgoing'} onClick={()=>setDirection('outgoing')}>被调用方</button>
+        <UiButton aria-pressed={direction==='incoming'} onClick={()=>setDirection('incoming')}>调用方</UiButton>
+        <UiButton aria-pressed={direction==='outgoing'} onClick={()=>setDirection('outgoing')}>被调用方</UiButton>
       </div>
     </div>
     {root ? <Tree key={JSON.stringify([context,start,direction])} context={context} host={host} root={root} direction={direction}/>

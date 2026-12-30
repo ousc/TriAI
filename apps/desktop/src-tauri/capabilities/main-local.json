@@ -1,7 +1,7 @@
 {
   "identifier": "main-local",
-  "description": "Local main WebView only. Forward pinned reads and cancel in-flight requests.",
+  "description": "Local main WebView only. Present the startup window, forward pinned reads and cancel in-flight requests.",
   "local": true,
   "webviews": ["main"],
-  "permissions": ["allow-triai-read", "allow-triai-cancel"]
+  "permissions": ["allow-triai-acp", "allow-triai-clauses", "allow-triai-model", "allow-triai-remote", "allow-triai-pulls", "allow-triai-browse-source", "allow-triai-atlas", "allow-triai-usages", "allow-triai-changes", "allow-triai-open-source-file", "allow-triai-manifest", "allow-triai-bundle", "allow-triai-read", "allow-triai-cancel", "allow-triai-intro-frame", "allow-triai-window", "allow-triai-query-approval", "core:event:allow-listen", "core:event:allow-unlisten"]
 }

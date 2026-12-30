@@ -1,0 +1,154 @@
+.cs-host {
+  container-type:inline-size;
+  --cs-paper:#f5efe8;
+  --cs-ink:#383837;
+  --cs-mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  background:var(--cs-paper);color:var(--cs-ink);
+  min-width:0;overflow:auto;flex:1;
+}
+.cs-sheet {margin:auto;width:100%;max-width:1330px;padding:28px 3.3% 40px;box-sizing:border-box;}
+.cs-sheet * {box-sizing:border-box}
+.cs-sheet header {display:flex;flex-direction:column;gap:5px;align-items:start;margin:0 0 20px;background:none;border:0;height:auto;padding:0}
+.cs-sheet h2 {font:550 clamp(23px,2.5cqw,34px)/1.15 var(--cs-mono);overflow-wrap:anywhere;margin:0}
+.cs-sheet header div {display:flex;align-items:center;gap:7px;color:#55534f;font-size:14px}
+.cs-sheet header svg {width:17px;height:17px}
+.cs-sheet code {font-family:var(--cs-mono)}
+.cs-scene {position:relative;width:100%;margin:0 0 30px}
+.cs-sheet button[data-slot=button] {display:flex;justify-content:flex-start;align-items:center;min-height:0;gap:6px;border:0;border-radius:2px;color:inherit;background:transparent;font:inherit;line-height:1.22;padding:5px 6px;width:100%;height:auto;cursor:pointer}
+.cs-sheet button[data-slot=button]:is(:hover,:focus-visible) {background:#0001;box-shadow:none}
+.cs-sheet button[data-slot=button]:focus-visible {outline:2px solid #31708d}
+.cs-sheet button[data-slot] svg,.cs-sheet h4 svg,.cs-find svg {flex:none;width:15px;height:15px}
+.cs-sheet button[data-slot] span,.cs-sheet b,.cs-sheet h4 span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;text-align:left}
+.cs-sheet button[data-slot] small,.cs-sheet h4 small {font:12px var(--cs-mono);flex:none;color:#5c5b57}
+.cs-detail {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(10px,2cqw,26px)}
+.cs-detail>div {display:flex;flex-direction:column;min-width:0;height:295px;border:1.6px solid #333;background:#ffddbd;padding:16px}
+.cs-detail>div:nth-child(2) {background:#cfebff}
+.cs-detail>div:nth-child(3) {background:#adfaf1}
+.cs-detail h4 {display:flex;align-items:center;gap:9px;font:550 18px var(--cs-mono);margin:0 0 12px}
+.cs-detail h4 svg {width:20px;height:20px}
+.cs-detail p {margin:4px 0 10px;overflow-wrap:anywhere}
+.cs-scroll {flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.cs-scroll button[data-slot=button] {font-size:13px;height:31px;padding:4px 3px;border-bottom:1px solid #38383830;border-radius:0}
+.cs-scroll button[data-slot=button][aria-pressed=true] {background:#ffffffb8}
+.cs-find {display:flex;align-items:center;gap:5px;background:white;border:1.3px solid var(--cs-ink);padding:2px 7px;margin-bottom:7px}
+.cs-find input[data-slot=input] {border:0;outline:none;box-shadow:none;background:none;height:26px;width:100%;min-width:0;padding:2px 4px;font-size:13px}
+.cs-find button[data-slot=button] {width:auto;padding:0}
+.cs-sheet details {margin-top:10px}
+.cs-sheet details summary {cursor:pointer}
+.cs-sheet details code {font-size:12px;display:block;overflow-wrap:anywhere;padding:4px 0}
+@container (width<770px) {
+ .cs-sheet {padding:17px 13px}
+ .cs-detail {grid-template-columns:1fr}
+ .cs-detail>div {height:230px}
+
+}
+@container (width<560px) {
+ .cs-scene {grid-template-columns:1fr}
+}
+.cs-features {position:absolute;z-index:1;top:0;right:0;width:28%;background:white;border:1.5px solid var(--cs-ink);border-radius:2px;padding:11px 13px}
+.cs-features[data-tools=true] {left:0;right:auto;width:32%}
+.cs-features h4 {font:500 13px var(--cs-mono);margin:0 0 7px;display:flex;align-items:center;gap:7px}
+.cs-features>div {display:flex;align-items:center;gap:6px;overflow:auto;scrollbar-width:thin}
+.cs-features button[data-slot=button] {height:clamp(27px,3cqw,40px);width:auto;padding:0 8px;border:1.2px solid var(--cs-ink);background:var(--cs-paper);font:500 12px var(--cs-mono)}
+.cs-features[data-tools=true] button[data-slot=button] {border-radius:6px;padding:0 5px;background:white}
+.cs-features button[data-slot=button]:hover {background:#eeebdf}
+@container (width<770px){
+}
+.cs-sheet header h2,.cs-sheet header p,.cs-sheet h4 {color:var(--cs-ink);line-height:1.27}
+.cs-sheet header p {font-size:16px;line-height:1.55;margin:1px 0;max-width:95%;overflow-wrap:anywhere}
+.cs-sheet header p button[data-slot=button] {width:auto;display:inline-flex;vertical-align:middle;padding:0 3px}
+@container (width>=770px) and (width<1100px) {
+ .cs-features {padding:8px 10px}
+}
+.cs-sheet .cs-detail p,.cs-sheet .cs-scroll p,.cs-sheet .cs-scroll code {color:var(--cs-ink)}
+.cs-sheet .cs-features>div {overflow:hidden;gap:4px}
+.cs-sheet .cs-features button[data-slot=button] {flex:0 1 auto;min-width:0}
+.cs-sheet .cs-features button[data-slot=button].cs-next {border:none;background:none;flex:none;padding-inline:4px}
+.cs-sheet .cs-features[data-tools=true] button[data-slot=button]:not(.cs-next) {background:#d0ebfd;color:#124b6d}
+.cs-sheet .cs-features[data-tools=true] button[data-slot=button]:nth-child(3n+2):not(.cs-next) {background:#ffe4c6;color:#80420c}
+.cs-sheet .cs-features[data-tools=true] button[data-slot=button]:nth-child(3n):not(.cs-next) {background:#aef6e3;color:#145b47}
+.cs-features:has([aria-expanded=true]) {box-shadow:3px 3px #343434}
+.cs-scroll pre {white-space:pre-wrap;word-break:break-word;padding:8px;background:#fff9;color:#333;font:13px/1.5 var(--cs-mono);max-height:120px;overflow:auto}
+@container (770px <= width < 960px) {
+ .cs-features {padding:6px 8px}
+ .cs-sheet .cs-features button[data-slot=button] {padding:0 3px;font-size:11px}
+}
+.cs-sheet header div button[data-slot=button] {width:auto;font-size:13px;text-decoration:underline;padding:0 5px}
+.cs-sheet .cs-scene {display:flex;flex-direction:column;gap:8px;min-width:0}
+.cs-rail {position:relative;min-width:0}
+.cs-rail button[data-slot=button].cs-step {position:absolute;left:-16px;top:50%;transform:translateY(-50%);z-index:2;background:#fff;border:1px solid var(--cs-ink);width:28px;height:32px;padding:5px;justify-content:center;border-radius:20px}
+.cs-rail button[data-slot=button].cs-step.cs-next-row {right:-16px;left:auto}
+@container (width<770px) {
+}
+.cs-overview {display:flex;align-items:start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:16px 0 20px}
+.cs-overview .cs-features,.cs-overview .cs-features[data-tools=true] {position:static;width:fit-content;min-width:min(240px,100%);max-width:100%;padding:12px 16px}
+.cs-overview .cs-features h4 {font-size:14px}
+.cs-overview .cs-features>div {gap:7px;flex-wrap:wrap}
+.cs-overview .cs-features button[data-slot=button] {font-size:14px;padding:5px 10px}
+.cs-crumb {display:flex;gap:3px;flex-wrap:wrap;align-items:center}
+.cs-crumb button[data-slot=button] {width:auto}
+.cs-crumb button[data-slot=button]:last-child {font-weight:600}
+.cs-track {display:flex;justify-content:safe center;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:4px;gap:16px;align-items:stretch;padding:16px 4px;scrollbar-width:thin;scrollbar-color:#bfb6a8 transparent}
+.cs-sheet .cs-panel {position:relative;width:clamp(238px,23cqw,292px);flex:none;display:flex;flex-direction:column;gap:15px;padding:0;white-space:normal;scroll-snap-align:start;animation:cs-arrive .35s both}
+.cs-sheet .cs-panel:is(:hover,:focus-visible) {background:none}
+.cs-sheet .cs-panel .cs-cube {width:100%;height:auto;overflow:visible;display:block;transition:transform .25s}
+.cs-sheet .cs-panel:hover .cs-cube {transform:translateY(-4px)}
+.cs-piece {stroke:#3a4143;stroke-width:2;stroke-linejoin:round;transition:transform .24s cubic-bezier(.24,.66,.33,1)}
+.cs-cube[data-opening=true] .cs-piece {transform:translate(var(--dx),var(--dy))}
+.cs-panel:hover .cs-cube:not([data-opening=true]) .cs-piece {transform:translate(calc(var(--dx) * .21),calc(var(--dy) * .21))}
+.cs-caption {border:1.5px solid var(--cs-ink);padding:14px 16px;width:100%;text-align:left;background:#fff;flex:1}
+.cs-caption strong {font:600 16px var(--cs-mono);display:flex;gap:8px;align-items:center;overflow-wrap:anywhere}
+.cs-caption strong svg:first-child {fill:#90dfce}
+.cs-panel:nth-child(even) strong svg:first-child {fill:#bad7fd}
+.cs-caption strong svg:last-child {margin-left:auto}
+.cs-caption div {margin-top:7px;font-size:14px;line-height:1.5;color:#535351;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.cs-panel:hover .cs-caption {box-shadow:3px 3px var(--cs-ink)}
+@keyframes cs-arrive {from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@container (width>=1000px){
+ .cs-sheet .cs-track[data-pair=true] .cs-panel {width:calc(50% - 8px);display:flex;flex-direction:row;gap:0;align-items:center}
+ .cs-sheet .cs-track[data-pair=true] .cs-panel:first-child {flex-direction:row-reverse}
+ .cs-sheet .cs-track[data-pair=true] .cs-system[data-slot=button] {width:55%}
+ .cs-track[data-pair=true] .cs-caption {flex:none;width:37%}
+ .cs-track[data-pair=true] .cs-panel:before {content:"";width:8%;height:1px;background:#393939;order:1}
+ .cs-track[data-pair=true] .cs-caption {order:2}
+}
+@media (prefers-reduced-motion:reduce){
+ .cs-sheet .cs-panel,.cs-sheet .cs-panel .cs-cube,.cs-sheet .cs-piece {animation:none!important;transition:none!important;transform:none!important}
+}
+.cs-sheet .cs-caption small {display:block;color:#4e5c5e;white-space:normal;overflow-wrap:anywhere;margin-top:9px;line-height:1.4}
+.cs-piece {stroke-width:1.3;transform:scale(.96);transform-origin:center;transform-box:fill-box}
+.cs-panel:hover .cs-cube:not([data-opening=true]) .cs-piece {transform:translate(calc(var(--dx) * .21),calc(var(--dy) * .21)) scale(.94)}
+.cs-cube[data-opening=true] .cs-label {opacity:0}
+.cs-label {transition:opacity .15s}
+@container (width>=1000px) {
+ .cs-track[data-pair=true] .cs-panel:before {width:14%;margin-inline:-3%;z-index:-1}
+}
+.cs-panel .cs-notes {display:flex;flex-direction:column;gap:12px;width:100%;position:relative}
+.cs-panel .cs-notes .cs-caption {width:100%;flex:auto}
+.cs-panel .cs-notes .cs-subtopic {display:none}
+.cs-sheet .cs-features[data-tools=true] button[data-slot=button] svg {width:24px;height:24px}
+.cs-sheet .cs-features[data-tools=true] button[data-slot=button]:not(.cs-next) {background:white;color:#333;gap:8px;height:44px}
+.cs-sheet .cs-features[data-tools=true] button[data-slot=button]:not(.cs-next):hover {background:#f3f3f3}
+@container (width>=1000px) {
+ .cs-track[data-pair=true] .cs-panel .cs-notes {width:37%;order:2}
+ .cs-track[data-pair=true] .cs-panel .cs-notes .cs-subtopic {display:block;order:3}
+ .cs-track[data-pair=true] .cs-panel .cs-notes .cs-subtopic:nth-child(2) {order:1}
+ .cs-track[data-pair=true] .cs-panel .cs-notes .cs-caption {position:relative}
+ .cs-track[data-pair=true] .cs-panel .cs-notes .cs-subtopic:after {content:"";position:absolute;height:36px;width:38%;border:solid #393939;border-width:1px 0 0;top:50%;left:100%;border-radius:0 60px 0 0;transform:skewX(25deg);transform-origin:0 0;z-index:-1;border-right-width:1px}
+ .cs-track[data-pair=true] .cs-panel .cs-notes .cs-subtopic:last-child:after {transform:scaleY(-1) skewX(25deg)}
+ .cs-track[data-pair=true] .cs-panel:nth-child(2) .cs-notes .cs-subtopic:after {left:0;transform:scaleX(-1) skewX(25deg)}
+ .cs-track[data-pair=true] .cs-panel:nth-child(2) .cs-notes .cs-subtopic:last-child:after {transform:scale(-1) skewX(25deg)}
+ .cs-track[data-pair=true] .cs-panel:before {width:19%;margin-inline:-5.5%}
+}
+.cs-notes .cs-caption strong {justify-content:flex-start;text-align:left}
+.cs-notes .cs-caption strong svg {flex:none}
+.cs-notes .cs-caption.cs-subtopic strong svg {margin:0}
+.cs-track[data-pair=true] .cs-panel .cs-notes .cs-subtopic:after {height:62px}
+.cs-sheet .cs-panel .cs-system[data-slot=button] {padding:0;background:none;flex:none}
+.cs-sheet .cs-panel .cs-notes button[data-slot=button].cs-caption {white-space:normal;background:white;border:1.4px solid var(--cs-ink);padding:13px;display:block;text-align:left;line-height:1.45}
+.cs-panel .cs-notes button[data-slot=button].cs-caption:hover {background:#fefcf9;box-shadow:3px 3px #333}
+.cs-panel:hover .cs-caption:not(:hover) {box-shadow:none}
+@container (width>=1000px) {
+ .cs-sheet .cs-track[data-pair=true] .cs-panel .cs-system[data-slot=button] {width:55%}
+}

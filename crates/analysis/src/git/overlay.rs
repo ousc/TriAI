@@ -33,6 +33,42 @@ fn path(prefix:&[u8],component:&[u8])->Result<Vec<u8>,Error>{
 }
 
 pub(crate) fn baseline(dir:&Path,revision:&Revision)->Result<Files,Error>{
+    read_tree(dir,revision,None)
+}
+
+/// For tracked-language discovery only. Verify every tree and selected
+/// regular blob. A Git link grants no access to the pointed-to repository.
+/// Never load unrelated binary blobs just to discard them after discovery.
+pub(crate) fn syntax_baseline(dir:&Path,revision:&Revision)->Result<Files,Error>{
+    read_tree(dir,revision,Some(&syntax_path))
+}
+
+fn syntax_path(path:&[u8])->bool {
+    path.ends_with(b".cj") || path.ends_with(b".ets")
+}
+
+/// An explicit host grant extends the syntax inventory to regular Markdown
+/// blobs in the same pinned trees. Unselected blobs and links are never read.
+pub(crate) fn clause_baseline(dir:&Path,revision:&Revision)->Result<Files,Error>{
+    read_tree(dir,revision,Some(&|path|syntax_path(path) || path.ends_with(b".md")))
+}
+
+/// Walk and authenticate the whole tree, but never open blobs outside the
+/// approved regular paths (including symlinks and gitlinks).
+pub(crate) fn explicit_baseline(
+    dir:&Path,revision:&Revision,paths:Option<&std::collections::BTreeSet<&[u8]>>,
+)->Result<Files,Error>{
+    read_tree(dir,revision,Some(&|name|paths.is_some_and(|set|set.contains(name))))
+}
+
+pub(crate) fn scoped_baseline(dir:&Path,revision:&Revision,dirs:&[String],clauses:bool)->Result<Files,Error>{
+    read_scoped_tree(dir,revision,Some(&|path|syntax_path(path) || (clauses && path.ends_with(b".md"))),dirs)
+}
+fn read_tree(dir:&Path,revision:&Revision,selected:Option<&dyn Fn(&[u8])->bool>)->Result<Files,Error>{
+    read_scoped_tree(dir,revision,selected,&[])
+}
+fn read_scoped_tree(dir:&Path,revision:&Revision,selected:Option<&dyn Fn(&[u8])->bool>,dirs:&[String])->Result<Files,Error>{
+    use triai_core::workspace::directories::{includes,descend};
     let repo=gix::open_opts(dir,gix::open::Options::isolated().open_path_as_is(true))
         .map_err(|_|Error::InvalidObject)?;
     let root=gix::ObjectId::from_hex(revision.tree.as_bytes()).map_err(|_|Error::InvalidObject)?;
@@ -49,7 +85,15 @@ pub(crate) fn baseline(dir:&Path,revision:&Revision)->Result<Files,Error>{
             let name=path(&prefix,entry.filename())?;
             let kind=entry.mode().kind();
             let oid=entry.object_id();
-            if kind==EntryKind::Tree {pending.push((name,oid));continue;}
+            if kind==EntryKind::Tree {
+                if descend(dirs,&name){pending.push((name,oid));}
+                continue;
+            }
+            if !includes(dirs,&name){continue;}
+            if selected.is_some_and(|accept| !matches!(kind, EntryKind::Blob | EntryKind::BlobExecutable)
+                || !accept(&name)) {
+                continue;
+            }
             if kind==EntryKind::Commit{return Err(Error::Unsupported);}
             repository::loose(dir,&oid.to_string())?;
             let mut blob=entry.object().map_err(|_|Error::InvalidObject)?

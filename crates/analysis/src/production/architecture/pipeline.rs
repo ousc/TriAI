@@ -1,3 +1,7 @@
+mod hierarchy;
+pub use hierarchy::hierarchy_index;
+mod structure;
+pub use structure::{components_index, component_tree, component_imports};
 use super::graph::{Edge, edges, layout};
 use super::*;
 use serde_json::json;
@@ -7,6 +11,42 @@ use std::{
     path::Path,
     time::Instant,
 };
+mod bindings;
+mod examples;
+mod guide;
+pub fn atlas_index(input: &Path, out: &Path) -> Result<()> {
+    contracts_index(input, out)?;
+    enrich(input, out)?;
+    components_index(input, out)?;
+    hierarchy_index(input, out)?;
+    component_tree(input, out)?;
+    component_imports(input, out)
+}
+fn enrich(input: &Path, out: &Path) -> Result<()> {
+    let mut model: serde_json::Value =
+        serde_json::from_reader(BufReader::new(fs::File::open(out.join("contracts.json"))?))?;
+    let (mut links, mut open) = examples::discover(input)?;
+    links.extend(guide::discover(input)?);
+    native_links::partition(native_links::discover(input)?, &mut links, &mut open);
+    for edge in &mut links {
+        if edge["relation"].is_null() {
+            let name = edge["resource"]
+                .as_str()
+                .unwrap_or_default()
+                .split(" · ")
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            edge["relation"] = json!(name);
+        }
+    }
+    links.sort_by_cached_key(serde_json::Value::to_string);
+    model["links"] = json!(links);
+    model["open"] = json!(open);
+    model["scope"] = json!("catalog");
+    save(out, "semantic.json", &model)
+}
+pub use bindings::contracts_index;
 type Result<T> = io::Result<T>;
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
@@ -44,6 +84,15 @@ fn version() -> String {
     digest(&(
         include_str!("mod.rs"),
         include_str!("pipeline.rs"),
+        include_str!("pipeline/bindings.rs"),
+        (
+            include_str!("native_links.rs"),
+            include_str!("native_calls.rs"),
+            include_str!("../protocol_path.rs"),
+            include_str!("pipeline/examples.rs"),
+            include_str!("pipeline/guide.rs"),
+            include_str!("../source_inventory/guide.rs"),
+        ),
         include_str!("components.rs"),
         include_str!("contracts.rs"),
         include_str!("products.rs"),
@@ -170,6 +219,7 @@ pub fn run(input: &Path, out: &Path, cache: &Path, prev: Option<&Path>) -> Resul
     let mut misses = 0usize;
     let mut skipped = BTreeMap::new();
     let mut raw = Vec::new();
+    let mut configs = Vec::new();
     let mut pos = 0u64;
     for line in BufReader::new(fs::File::open(input.join("catalog.jsonl"))?).lines() {
         let line = line?;
@@ -215,6 +265,11 @@ pub fn run(input: &Path, out: &Path, cache: &Path, prev: Option<&Path>) -> Resul
         blob.read_exact(&mut buf)?;
         if sha(&buf) != hash {
             return Err(invalid("content hash"));
+        }
+        if f.path == ".pre-commit-config.yaml" {
+            if let Ok(body) = std::str::from_utf8(&buf) {
+                configs.push((f.clone(), body.to_owned()));
+            }
         }
         let key = digest(&(&rules, &f.repo, &f.path, &f.config, &hash, &row.role));
         let mut results: Vec<Fact> = if let Some((at, len, sum)) = index.get(&key) {
@@ -373,7 +428,12 @@ pub fn run(input: &Path, out: &Path, cache: &Path, prev: Option<&Path>) -> Resul
         .filter(|n| !edges.iter().any(|e| &e.source == *n || &e.target == *n))
         .cloned()
         .collect();
-    let release = digest(&(&rules, format!("{:x}", catalog.finalize())));
+    let catalog = format!("{:x}", catalog.finalize());
+    if input.join("snapshot.json").try_exists()? {
+        bindings::publish(input, out, &catalog, &configs, &facts)?;
+        enrich(input, out)?;
+    }
+    let release = digest(&(&rules, catalog));
     let model = Model {
         release,
         rules,
@@ -411,7 +471,13 @@ fn overview(model: &Model, out: &Path) -> Result<()> {
         *n += 1;
     }
     for e in &model.edges {
-        selected.extend(e.supports.iter().take(4).copied())
+        // File readers need every verified declaration, including multiple
+        // occurrences of one contract in separate files of the same repo.
+        if e.status == "verified" {
+            selected.extend(e.supports.iter().copied());
+        } else {
+            selected.extend(e.supports.iter().take(4).copied());
+        }
     }
     let map: BTreeMap<_, _> = selected
         .iter()

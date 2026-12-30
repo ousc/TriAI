@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import {useMemo} from 'react'
 import {BookOpen,ChevronDown,ClipboardCheck} from 'lucide-react'
 import {ServiceError,type Release,type Service} from '../../api/contracts'
@@ -48,9 +50,9 @@ function Fragment({row,context,changes}:{row:DocumentRow;context:Release;changes
         const change=relation==='R64'||relation==='R75'?args[0]:undefined
         return <div className="document-relation" key={index}>
           <dt>{captions[relation]}</dt><dd>{label(proof,row.doc)} · {relation}
-            {change&&changes.includes(change)&&<button {...remember(JSON.stringify([row.snapshot,row.fragment,index]))}
+            {change&&changes.includes(change)&&<UiButton {...remember(JSON.stringify([row.snapshot,row.fragment,index]))}
               onClick={()=>navigate({page:'review',context,selection:change})}>
-              <ClipboardCheck aria-hidden size={15}/>复核变更 {change}</button>}
+              <ClipboardCheck aria-hidden size={15}/>复核变更 {change}</UiButton>}
           </dd>
         </div>
       })}
@@ -85,7 +87,7 @@ function Relations({service,context,selection,snapshot,relation}:Props&{snapshot
       {label([relation,row],'')} · {relation}
     </p>)}
     {page.busy?<Notice>正在核对关系…</Notice>:page.cursor?
-      <button onClick={page.more}><ChevronDown size={15} aria-hidden/>更多记录</button>:
+      <UiButton onClick={page.more}><ChevronDown size={15} aria-hidden/>更多记录</UiButton>:
       !page.rows.length&&<Notice>未查到{captions[relation]}记录</Notice>}
   </>
 }
@@ -130,12 +132,12 @@ function Detail(props:Props){
   const rows=data.rows.filter(row=>!active||row.snapshot===active)
   return <div className="aux">
     <div className="workspace-line">
-      <Field label="文档适用快照" value={active} onChange={e=>choose(e.target.value)}>
-        {data.snapshots.length!==1&&<option value="">全部已核验片段</option>}
-        {data.snapshots.map(id=><option key={id}>{id}</option>)}
+      <Field label="文档适用快照" value={active} onValueChange={nextValue=>choose(nextValue)}>
+        {data.snapshots.length!==1&&<Field.Option value="">全部已核验片段</Field.Option>}
+        {data.snapshots.map(id=><Field.Option key={id}>{id}</Field.Option>)}
       </Field>
-      {active&&<Field label="发布关系" value={relation} onChange={e=>select(e.target.value as Kind)}>
-        {kinds.map(r=><option key={r} value={r}>{captions[r]}</option>)}
+      {active&&<Field label="发布关系" value={relation} onValueChange={nextValue=>select(nextValue as Kind)}>
+        {kinds.map(r=><Field.Option key={r} value={r}>{captions[r]}</Field.Option>)}
       </Field>}
     </div>
     {active&&<Relations {...props} snapshot={active} relation={relation} key={active+':'+relation}/>}
@@ -147,8 +149,7 @@ function Detail(props:Props){
 
 export function NativeDocuments(props:Props){
   const [open,setOpen]=useReadingFilter('doc.open.'+JSON.stringify([props.target,props.selection]),false)
-  return <details open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary><BookOpen size={16} aria-hidden/>关联文档</summary>
+  return <Disclosure open={open} onOpenChange={setOpen} label={<><BookOpen size={16} aria-hidden/>关联文档</>}>
     {open&&<Detail {...props}/>}
-  </details>
+  </Disclosure>
 }

@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
@@ -103,8 +104,8 @@ function Window({context,honey_id,anchor,archive}:Props) {
     <pre role="region" tabIndex={0} aria-label={kinds[anchor.kind]+'原文 · '+anchor.location}>
       {value.before}<mark style={{textDecoration:'underline'}}>{value.match}</mark>{value.after}
     </pre>
-    {value.more && <button onClick={()=>expand({archive,grant,index:contextPages+1,previous:value.window})}>
-      <ChevronDown aria-hidden/>展开上下文</button>}
+    {value.more && <UiButton onClick={()=>expand({archive,grant,index:contextPages+1,previous:value.window})}>
+      <ChevronDown aria-hidden/>展开上下文</UiButton>}
   </div>
 }
 export function SourceViewer(props:Props) {

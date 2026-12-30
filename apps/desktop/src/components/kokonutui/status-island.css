@@ -1,0 +1,30 @@
+.index-bar .status-island {
+  position:relative;
+  min-width:0;
+  max-width:100%;
+  color:#f8d08a;
+  background:linear-gradient(160deg,#ffffff10,#28406b24 72%),#0a18309c;
+  box-shadow:inset 0 1px #ffffff24,inset 0 -1px #7e99be2e,0 3px 9px #030c1e36;
+  backdrop-filter:blur(16px) saturate(135%);
+}
+.index-bar .status-island[data-status=error] {color:#ffb296}
+.index-bar .status-island[data-status=done] {color:#82dcc6}
+.index-bar .status-island button {
+  position:relative;
+  display:flex;
+  gap:10px;
+  align-items:center;
+  color:inherit;
+  background:transparent;
+  border-radius:inherit;
+  padding:2px 10px;
+}
+.index-bar .status-island button:is(:hover,:focus-visible,[aria-expanded=true]) {background:#ffffff0c}
+.index-bar .status-island .status-line {min-width:0;display:flex;align-items:center;gap:7px}
+.index-bar .status-island .status-line span {color:#dde7f8;min-width:0}
+.index-bar .status-island svg {flex:none;color:inherit}
+.index-bar .status-island .index-flow {width:clamp(44px,13vw,128px);flex:none}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-reduce-motion]) .status-island .status-ring {animation:status-turn 1s linear infinite}
+}
+@keyframes status-turn {to {transform:rotate(360deg)}}

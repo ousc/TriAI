@@ -94,7 +94,7 @@ test('a call and its explanation use the original target and release',async()=>{
   fireEvent.click(await screen.findByText('查看蜜 e'))
   await screen.findByText('关系成立')
   expect(send.mock.calls.map(([frame])=>frame.args)).toEqual([
-    scope,{...scope,target:'7',symbol:'15',direction:'outgoing',scope:'direct'},scope,
+    scope,{...scope,target:'7',symbol:'15',direction:'outgoing',scope:'direct'},
     {...scope,subject:{honey_id:'e'},view:'summary'},
   ])
 })
@@ -137,19 +137,24 @@ test('published relation views use select and explain on the pinned connection, 
   navigate({page:'repositories',context:scope})
   render(<DesktopApp/>)
   await screen.findByText('258')
-  expect(screen.getByRole('navigation').querySelectorAll('button')).toHaveLength(12)
-  fireEvent.click(screen.getByRole('button',{name:'版本差异'}))
+  const nav=screen.getByRole('navigation',{name:'工作区功能'})
+  expect(Array.from(nav.querySelectorAll('button'),button=>button.dataset.workspacePage))
+    .toEqual(['overview','repositories','search','integrations','settings'])
+  fireEvent.click(screen.getByRole('button',{name:'命令面板'}))
+  fireEvent.click(await screen.findByRole('option',{name:'版本差异'}))
   fireEvent.click(await screen.findByText('复核文档'))
   await screen.findByText('88')
   expect(parseRoute(location.hash)).toEqual({page:'review',context:scope,selection:'9'})
   expect(send.mock.calls.at(-1)?.[0].args).toMatchObject({...scope,request:{relation:'R64',args:['9',null,null]}})
-  fireEvent.click(screen.getByRole('button',{name:'任务'}))
+  fireEvent.click(screen.getByRole('button',{name:'命令面板'}))
+  fireEvent.click(await screen.findByRole('option',{name:'任务'}))
   await screen.findByText('完成无结果')
   expect(screen.queryByText('取消任务')).toBeNull()
   fireEvent.click(screen.getByText('查看蜜'))
   await screen.findByText('关系成立')
-  expect(send.mock.calls.at(-2)?.[0].op).toBe('context')
-  expect(send.mock.calls.at(-3)?.[0].args).toEqual({...scope,subject:{relation:'R76',args:rows.R76},view:'summary'})
+  expect(send.mock.calls.filter(([frame])=>frame.op==='context').map(([frame])=>frame.args)).toEqual([scope])
+  expect(send.mock.calls.slice(-2).map(([frame])=>frame.op)).toEqual(['explain','explain'])
+  expect(send.mock.calls.at(-2)?.[0].args).toEqual({...scope,subject:{relation:'R76',args:rows.R76},view:'summary'})
   expect(send.mock.calls.at(-1)?.[0].args).toEqual({...scope,subject:{honey_id:'task-evidence'},view:'summary'})
 })
 
@@ -158,13 +163,15 @@ test('client templates and local preferences have no management or status calls'
   setup(send)
   navigate({page:'integrations',context:scope})
   render(<DesktopApp/>)
-  fireEvent.click(await screen.findByText('Cursor'))
-  expect(screen.getByText('MCP · .cursor/mcp.json')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button',{name:'Claude Code'}))
+  expect(screen.getByRole('button',{name:'Claude Code',pressed:true})).toBeTruthy()
+  expect(screen.getByText('MCP · .mcp.json')).toBeTruthy()
   expect(screen.queryByText(/握手成功/)).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'设置'}))
+  fireEvent.click(await screen.findByRole('button',{name:'通知与外观'}))
   await screen.findByLabelText('放大正文')
   expect(screen.queryByText('撤销工作区授权')).toBeNull()
-  expect(send.mock.calls.map(([frame])=>frame.op)).toEqual(['context','context'])
+  expect(send.mock.calls.map(([frame])=>[frame.op,frame.args])).toEqual([['context',scope]])
 })
 
 test('manual trace keeps opaque event IDs and marks incomplete paths',async()=>{
@@ -196,9 +203,10 @@ test('starting without a bridge exposes each failed retry and associates the ale
 
 test('reconnection is announced once only after the pinned release is confirmed and cleared on revoke',async()=>{
   let reply!:(payload:object)=>void
-  let first=true
+  const checks:Frame[]=[]
   const {emit}=setup(async frame=>{
-    if(first){first=false;return {id:frame.id,result:context}}
+    checks.push(frame)
+    if(checks.length===1)return {id:frame.id,result:context}
     return new Promise(resolve=>{reply=payload=>resolve({id:frame.id,...payload})})
   })
   navigate({page:'overview',context:scope})
@@ -209,13 +217,15 @@ test('reconnection is announced once only after the pinned release is confirmed 
   emit('connected')
   const note='连接已恢复，已核对当前发布。'
   expect(screen.queryByText(note)).toBeNull()
-  expect(screen.getByRole('status').textContent).toContain('正在核对')
+  expect(screen.getByRole('status',{name:/正在核对工作区/})).toBeTruthy()
+  await waitFor(()=>expect(checks).toHaveLength(2))
   await act(async()=>reply({error:'NO_RELEASE'}))
   expect(screen.queryByText(note)).toBeNull()
   expect(screen.getByRole('alert').textContent).toContain('指定发布不可用')
   fireEvent.click(screen.getByRole('button',{name:'重试'}))
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.queryByText(note)).toBeNull()
+  await waitFor(()=>expect(checks).toHaveLength(3))
   await act(async()=>reply({result:context}))
   const live=await screen.findByText(note)
   expect(live.getAttribute('aria-live')).toBe('polite')
@@ -223,7 +233,8 @@ test('reconnection is announced once only after the pinned release is confirmed 
   emit('connected')
   expect(screen.getByText(note)).toBe(live)
   act(()=>navigate({page:'search',context:scope}))
-  await act(async()=>reply({result:context}))
+  await screen.findByLabelText('检索内容')
+  expect(checks.map(frame=>[frame.op,frame.args])).toEqual(Array(3).fill(['context',scope]))
   expect(screen.queryByText(note)).toBeNull()
   expect(screen.getByText('已打开搜索')).toBeTruthy()
   emit('revoked')

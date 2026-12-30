@@ -110,11 +110,13 @@ fn grammar_root(resources: &Path) -> Reply<(PathBuf, &'static str)> {
     let mut raw = Vec::new();
     File::open(grammar.join("resources.json")).map_err(|_| DENY)?
         .take(65537).read_to_end(&mut raw).map_err(|_| DENY)?;
-    let rows: Vec<Value> = serde_json::from_slice(&raw).map_err(|_| DENY)?;
-    if raw.len() > 65536 || format!("{:x}", Sha256::digest(&raw)) != digest
-        || rows.is_empty() || rows.iter().any(|row| row["redistribute"] != validation.is_none())
-    { return Err(DENY); }
-    executable(&grammar.join("assets/grammar/triai-syntax"))?;
+    if raw.len() > 65536 || format!("{:x}", Sha256::digest(&raw)) != digest {
+        return Err(DENY);
+    }
+    let assets = grammar.join("assets");
+    super::super::resources::verify_inventory(&raw, validation.is_none(), |path, hash, program| {
+        verify(&assets.join(path), Some(hash), program)
+    })?;
     if let Some(pin) = option_env!("TRIAI_INSTALLED_MODEL_SHA256") {
         let model = grammar.join("assets/model");
         verify(&model.join("installation.json"), Some(pin), false)?;
@@ -155,13 +157,15 @@ fn grammar_root(resources: &Path) -> Reply<(PathBuf, &'static str)> {
     Ok((grammar, digest))
 }
 
-fn locate() -> Reply<Installed> {
+fn locate() -> Reply<Installed> { locate_for(None) }
+
+fn locate_for(destination: Option<&Path>) -> Reply<Installed> {
     if env::var_os("TRIAI_INITIAL_HOST").is_some() { return Err(DENY); }
     let roots = ROOTS.get().ok_or(DENY)?;
     let exe = env::current_exe().map_err(|_| IO)?;
     executable(&exe)?;
     let bin = exe.parent().ok_or(DENY)?;
-    let store = roots.data.join("initial/knowledge");
+    let store = destination.unwrap_or(&roots.data).join("initial/knowledge");
     absolute(&store)?;
     let resources = resource_root(&exe, bin, &store)?;
     // The native resource root and the executable must refer to the same
@@ -232,7 +236,13 @@ fn published_mode(mut host: Host, expected: &Value) -> Reply<Host> {
     let saved = super::private_bytes(&dir, "workspace", 256)?;
     let syntax = saved == host.workspace.as_bytes();
     let api = if host.allow.len() == 2 {
-        Some(workspace(expected, Some(&host.sha256))?)
+        let current = workspace(expected, Some(&host.sha256))?;
+        #[cfg(target_os = "macos")]
+        let current = if !syntax && current.as_bytes() != saved.as_slice() {
+            let prior = host.compatible_receipt_manifest().ok_or("STALE")?;
+            workspace(expected, Some(prior))?
+        } else { current };
+        Some(current)
     } else { None };
     match (syntax, api.filter(|id| id.as_bytes() == saved.as_slice())) {
         (true, None) => {}
@@ -269,13 +279,19 @@ pub(super) fn verify_published_selection(expected: &Value, expected_workspace: &
 }
 
 fn describe(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
-    let installed = locate()?;
+    describe_at(expected, roots, None)
+}
+
+pub(super) fn describe_at(expected: &Value, roots: Option<&[PathBuf]>, destination: Option<&Path>) -> Reply<Host> {
+    let installed = locate_for(destination)?;
     let rows = expected["repositories"].as_array().ok_or(DENY)?;
-    if expected["schema"] != "triai-selection/1" || !(1..=2).contains(&rows.len())
+    if expected["schema"] != "triai-selection/1"
+        || rows.is_empty()
         || roots.is_some_and(|paths| paths.len() != rows.len())
     { return Err(DENY); }
 
     let mut allow = Vec::with_capacity(rows.len());
+    let mut unique = std::collections::HashSet::new();
     let syntax_workspace = workspace(expected, None)?;
     for (index, row) in rows.iter().enumerate() {
         let path = Path::new(row["path"].as_str().ok_or(DENY)?);
@@ -286,7 +302,7 @@ fn describe(expected: &Value, roots: Option<&[PathBuf]>) -> Reply<Host> {
         }
         if installed.store.starts_with(path) || path.starts_with(&installed.store)
             || installed.program.starts_with(path) || installed.grammar.starts_with(path)
-            || allow.iter().any(|prior: &PathBuf| prior == path)
+            || !unique.insert(path)
         { return Err(DENY); }
         #[cfg(all(target_os = "linux", feature = "local-grammar"))]
         if option_env!("TRIAI_LOCAL_MODEL_SHA256").is_some() {

@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { useEffect, useState } from 'react'
 import { ServiceError, type ErrorCode, type Release } from '../../api/contracts'
 import { Feedback } from '../../ui/feedback/Feedback'
@@ -50,7 +51,7 @@ export function SymbolReader({context,read,selection}: {context:Release; read:Re
   },[workspace,release,read,attempt])
   if (data === 'error') return <>
     <Notice tone="error">符号读取失败</Notice>
-    <button onClick={() => retry(n => n + 1)}>重试</button>
+    <UiButton onClick={() => retry(n => n + 1)}>重试</UiButton>
   </>
   if (typeof data==='string') return <Feedback code={data} retry={()=>retry(n=>n+1)}/>
   if (!data || data.workspace !== workspace || data.release !== release) return <Notice>读取符号…</Notice>
@@ -62,22 +63,22 @@ export function SymbolReader({context,read,selection}: {context:Release; read:Re
   }
   return <div className="workspace-content">
     <div className="workspace-line">
-      <Field label="模块" value={module} onChange={e => {setModule(e.target.value); choose()}}>
-        <option value="">全部</option>
-        {[...new Set(data.declarations.map(d => d.module))].map(id => <option key={id}>{id}</option>)}
+      <Field label="模块" value={module} onValueChange={nextValue=> {setModule(nextValue); choose()}}>
+        <Field.Option value="">全部</Field.Option>
+        {[...new Set(data.declarations.map(d => d.module))].map(id => <Field.Option key={id}>{id}</Field.Option>)}
       </Field>
-      <Field label="构建目标" value={target} onChange={e => {setTarget(e.target.value); choose()}}>
-        <option value="">全部</option>
-        {[...new Set(data.declarations.map(d => d.target))].map(id => <option key={id}>{id}</option>)}
+      <Field label="构建目标" value={target} onValueChange={nextValue=> {setTarget(nextValue); choose()}}>
+        <Field.Option value="">全部</Field.Option>
+        {[...new Set(data.declarations.map(d => d.target))].map(id => <Field.Option key={id}>{id}</Field.Option>)}
       </Field>
     </div>
     {data.coverage !== 'complete' && <Notice>声明与引用 · {data.coverage === 'partial' ? '部分覆盖' : '覆盖范围未知'}</Notice>}
     <div className="knowledge-grid">
       <div className="repository-list" role="group" aria-label="声明列表">
-        {visible.map(d => <button key={symbolKey(d)} className="repository-row" aria-pressed={d === selected}
+        {visible.map(d => <UiButton key={symbolKey(d)} className="repository-row" aria-pressed={d === selected}
           onClick={() => choose(symbolKey(d))}>
           <code>{d.signature}</code><small>{d.module} · {d.target} · {d.declaration}</small>
-        </button>)}
+        </UiButton>)}
         {!visible.length && <Notice>无匹配声明</Notice>}
       </div>
       <div>
@@ -86,8 +87,8 @@ export function SymbolReader({context,read,selection}: {context:Release; read:Re
           <h2>{selected.signature}</h2>
           <small>{selected.target} · {selected.location}</small>
           <div className="workspace-line">
-            <button onClick={() => navigate({page:'calls',context,selection:symbolKey(selected)})}>查看调用</button>
-            <button onClick={() => navigate({page:'honey',context,selection:selected.honey})}>查看声明蜜</button>
+            <UiButton onClick={() => navigate({page:'calls',context,selection:symbolKey(selected)})}>查看调用</UiButton>
+            <UiButton onClick={() => navigate({page:'honey',context,selection:selected.honey})}>查看声明蜜</UiButton>
           </div>
           <h2>引用位置</h2>
           {!selected.references.length && <Notice>无引用记录</Notice>}
@@ -95,7 +96,7 @@ export function SymbolReader({context,read,selection}: {context:Release; read:Re
             <code>{ref.location}</code>
             {ref.kind === 'ambiguous' ? <p>歧义 · 候选 {ref.candidates.join('、')}</p>
               : ref.kind === 'bound' ? <p>已绑定 · {ref.declaration}</p> : <p>未绑定</p>}
-            <button onClick={() => navigate({page:'honey',context,selection:ref.honey})}>查看引用蜜</button>
+            <UiButton onClick={() => navigate({page:'honey',context,selection:ref.honey})}>查看引用蜜</UiButton>
           </div>)}
           <DocumentReader context={context} fragments={selected.fragments}/>
         </>}

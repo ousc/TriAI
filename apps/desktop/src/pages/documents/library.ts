@@ -129,7 +129,7 @@ function fenceRules(line: string, lang: Language) {
   return {line:line.slice(0,match.index), omit}
 }
 
-function project(lines:string[], lang:Language, chapter:boolean) {
+function project(lines:string[], lang:Language, chapter:boolean, translations:Map<number,number>) {
   const {code,blocks}=layout(lines)
   const result:(string|undefined)[]=lines.slice()
   if (!chapter && !blocks.length && !lines.some((line,i)=>!code.has(i)&&hasInlineEnglish(line))) return result
@@ -137,7 +137,7 @@ function project(lines:string[], lang:Language, chapter:boolean) {
   for (const {start,end,lang:key} of blocks) {
     result[start]=result[end]=undefined
     if (key!==lang) result.fill(undefined,start+1,end)
-    else if (key==='en') {
+    if (key==='en') {
       // A translation replaces its immediately preceding paragraph/list item.
       let last=start-1
       while (last>priorEnd && !unquote(lines[last])) last--
@@ -148,7 +148,14 @@ function project(lines:string[], lang:Language, chapter:boolean) {
         first=n
         if (/^(?:[-+*]|(?:\d+|[a-zA-Z])[.)])\s+/.test(text)) break
       }
-      if(first<=last) result.fill(undefined,first,start)
+      if(first<=last){
+        if(lang==='en'){
+          result.fill(undefined,first,start)
+          for(let line=first;line<=last;line++)translations.set(line+1,start+2)
+        }else{
+          for(let line=start+1;line<end;line++)translations.set(line+1,last+1)
+        }
+      }
     }
     priorEnd=end
   }
@@ -184,7 +191,8 @@ export function parse({ name, md, digest }: FileEntry, language: Language='zh') 
     part = { title, line, level, id: name + '#L' + line, end: line, snippet: '', body: '', name, num }
     parts.push(part)
   }
-  const projected=project(lines,language,!!num)
+  const translations=new Map<number,number>()
+  const projected=project(lines,language,!!num,translations)
   projected.forEach((t, i) => {
     if (t===undefined) return
     const h = !fence && t.match(/^(#{1,6})\s+(.+)/)
@@ -205,5 +213,5 @@ export function parse({ name, md, digest }: FileEntry, language: Language='zh') 
         .trim()
         .slice(0, 145) || name
   })
-  return { name, md, digest, num, lines, parts, projected }
+  return { name, md, digest, num, lines, parts, projected, translations }
 }

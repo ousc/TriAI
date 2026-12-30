@@ -1,0 +1,77 @@
+:is(.tri-input, .tri-textarea) {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  min-inline-size: 0;
+  caret-color: var(--gold);
+}
+.tri-input[type="search"]::-webkit-search-decoration { -webkit-appearance: none }
+.tri-input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  inline-size: 18px;
+  block-size: 18px;
+  cursor: pointer;
+  background:
+    linear-gradient(45deg, transparent 44%, var(--dim) 45% 55%, transparent 56%) center / 12px 12px no-repeat,
+    linear-gradient(-45deg, transparent 44%, var(--dim) 45% 55%, transparent 56%) center / 12px 12px no-repeat;
+}
+.tri-textarea { resize: vertical; min-block-size: 5em }
+:is(.tri-input, .tri-textarea)::placeholder { color: var(--dim); opacity: 1 }
+:is(.tri-input, .tri-textarea)[readonly] { color: var(--dim) }
+.tri-textarea:disabled { opacity: .55; cursor: not-allowed }
+
+button:is(.tri-checkbox, .tri-switch) {
+  appearance: none;
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  background: var(--night);
+  color: var(--dim);
+  transition: background-color var(--motion), border-color var(--motion);
+}
+button.tri-checkbox > span { display: flex }
+button.tri-checkbox svg { inline-size: 16px; block-size: 16px; stroke-width: 3 }
+button.tri-switch {
+  inline-size: 40px;
+  padding: 3px;
+  border-radius: 99px;
+  justify-content: flex-start;
+}
+button.tri-switch > span {
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 50%;
+  background: currentColor;
+  transition: transform var(--motion);
+}
+button.tri-switch[data-state="checked"] > span { transform: translateX(18px) }
+button.tri-switch:dir(rtl)[data-state="checked"] > span { transform: translateX(-18px) }
+button:is(.tri-checkbox, .tri-switch):hover:not(:disabled) {
+  border-color: var(--gold);
+  background: var(--hover);
+  color: var(--ink);
+}
+button:is(.tri-checkbox, .tri-switch)[data-state="checked"] {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--night);
+}
+button:is(.tri-checkbox, .tri-switch)[data-state="checked"]:hover:not(:disabled) {
+  background: #ffda95;
+  color: var(--night);
+}
+button:is(.tri-checkbox, .tri-switch)[aria-invalid="true"] { border-color: var(--danger) }
+button:is(.tri-checkbox, .tri-switch):focus-visible { outline: var(--focus); outline-offset: 3px }
+label:has(> :is(.tri-checkbox, .tri-switch):enabled) { cursor: pointer }
+.aux label > :is(.tri-checkbox, .tri-switch) { margin-inline-end: var(--space-sm) }
+@media (forced-colors: active) {
+  button.tri-switch > span { background: ButtonText }
+  button:is(.tri-checkbox, .tri-switch):focus-visible { outline-color: Highlight }
+}

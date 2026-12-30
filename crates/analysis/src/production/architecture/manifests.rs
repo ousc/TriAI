@@ -7,7 +7,7 @@ use super::{Evidence, Fact, File, digest};
 use serde::Deserialize;
 use serde_json::value::RawValue as Raw;
 use std::collections::BTreeMap;
-pub const VERSION: &str = "ar04/part-declaration/1";
+pub const VERSION: &str = "ar04/part-declaration/3";
 
 #[derive(Deserialize)]
 struct Bundle<'a> {
@@ -131,11 +131,15 @@ fn manifest(file: &File, s: &str, out: &mut Vec<Fact>) {
         out.push(x)
     }
 }
+// A branch is a conjunction. An else-if inherits the negation of all
+// preceding branches. Byte spans always point to the original predicate.
+type Guard = (usize, usize, bool);
 struct Block<'a> {
     name: &'a str,
     header: (usize, usize),
-    guard: Vec<(usize, usize)>,
+    guard: Vec<Guard>,
     open: bool,
+    outer_open: bool,
     owners: Vec<(&'a str, usize, usize)>,
     uses: Vec<Fact>,
 }
@@ -183,12 +187,17 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
         ts.push((&s[a..i], a, i));
     }
     let at = |n: usize| ts.get(n).map_or("", |v| v.0);
-    let mut braces: Vec<Option<(usize, usize)>> = vec![];
+    let mut braces: Vec<Option<Vec<Guard>>> = vec![];
+    let mut alternative: Option<Vec<Guard>> = None;
     let mut active: Option<(usize, Block)> = None;
     for (n, &(token, start, end)) in ts.iter().enumerate() {
         match token {
             "{" => {
-                let mut guard = None;
+                let mut guard = if n > 0 && at(n - 1) == "else" {
+                    alternative.take()
+                } else {
+                    None
+                };
                 if n >= 4 && at(n - 1) == ")" {
                     let mut d = 1;
                     let mut left = n - 1;
@@ -202,8 +211,16 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
                     }
                     if left > 0 && d == 0 {
                         let op = at(left - 1);
-                        if op == "if" && (left < 2 || at(left - 2) != "else") {
-                            guard = Some((ts[left - 1].1, ts[n - 1].2))
+                        if op == "if" {
+                            let prefix = if left >= 2 && at(left - 2) == "else" {
+                                alternative.take()
+                            } else {
+                                Some(vec![])
+                            };
+                            guard = prefix.map(|mut chain| {
+                                chain.push((ts[left - 1].1, ts[n - 1].2, false));
+                                chain
+                            })
                         } else if active.is_none()
                             && left == n - 3
                             && !matches!(
@@ -212,13 +229,40 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
                             )
                             && let Some(name) = unquote(at(n - 2)).filter(|v| atom(v))
                         {
+                            // Only top-level, literal built-in GN targets define
+                            // unconditional labels. Templates may generate a
+                            // different name or no target at all.
+                            if braces.is_empty()
+                                && file.path.rsplit('/').next() == Some("BUILD.gn")
+                                && matches!(
+                                    op,
+                                    "executable"
+                                        | "static_library"
+                                        | "shared_library"
+                                        | "source_set"
+                                        | "group"
+                                        | "action"
+                                        | "action_foreach"
+                                        | "copy"
+                                        | "loadable_module"
+                                        | "generated_file"
+                                )
+                            {
+                                out.push(row(
+                                    Evidence::at(file, s, ts[left - 1].1, end),
+                                    "gn-target",
+                                    name,
+                                    op,
+                                ));
+                            }
                             active = Some((
                                 braces.len(),
                                 Block {
                                     name,
                                     header: (ts[left - 1].1, end),
-                                    guard: braces.iter().flatten().copied().collect(),
+                                    guard: braces.iter().flatten().flatten().copied().collect(),
                                     open: braces.contains(&None),
+                                    outer_open: braces.contains(&None),
                                     owners: vec![],
                                     uses: vec![],
                                 },
@@ -229,15 +273,30 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
                 braces.push(guard);
             }
             "}" => {
-                if braces.pop().is_none() {
-                    return;
+                let Some(closed) = braces.pop() else { return };
+                if at(n + 1) == "else" {
+                    alternative = closed.and_then(|mut chain| {
+                        let tail = chain.last_mut()?;
+                        if tail.2 {
+                            return None;
+                        }
+                        tail.2 = true;
+                        Some(chain)
+                    })
                 }
                 if active.as_ref().is_some_and(|(d, _)| *d == braces.len()) {
                     let (_, block) = active.take().unwrap();
                     for mut r in block.uses {
                         r.evidence
                             .push(Evidence::at(file, s, block.header.0, block.header.1));
-                        if let [(owner, a, z)] = block.owners.as_slice()
+                        if r.kind == "gn-direct" {
+                            // Direct absolute labels do not require a part_name:
+                            // they identify the referenced label independently.
+                            if block.outer_open {
+                                r.status = "candidate".into();
+                                r.gap = "unresolved enclosing scope".into()
+                            }
+                        } else if let [(owner, a, z)] = block.owners.as_slice()
                             && atom(owner)
                             && !block.open
                         {
@@ -261,7 +320,11 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
                     ));
                 }
             }
-            "external_deps" if matches!(at(n + 1), "=" | "+=") && at(n + 2) == "[" => {
+            "external_deps" | "deps" | "public_deps" | "data_deps"
+                if (n == 0 || at(n - 1) != ".")
+                    && matches!(at(n + 1), "=" | "+=")
+                    && at(n + 2) == "[" =>
+            {
                 let Some((depth, block)) = &mut active else {
                     continue;
                 };
@@ -271,24 +334,44 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
                     if let Some(v) = unquote(at(j))
                         && matches!(at(j - 1), "[" | ",")
                         && matches!(at(j + 1), "]" | ",")
-                        && let Some((part, target)) = v.split_once(':')
-                        && atom(part)
+                        && let Some((part, target)) = v.split_once(':').or_else(|| {
+                            // GN //dir/name is shorthand for //dir/name:name.
+                            (token != "external_deps" && v.starts_with("//"))
+                                .then(|| (v, v.rsplit('/').next().unwrap()))
+                        })
+                        && (if token == "external_deps" {
+                            atom(part)
+                        } else {
+                            part.strip_prefix("//").is_some_and(path)
+                        })
                         && atom(target)
                     {
                         let mut x = row(
                             Evidence::at(file, s, ts[j].1, ts[j].2),
-                            "gn-external",
+                            if token == "external_deps" {
+                                "gn-external"
+                            } else {
+                                "gn-direct"
+                            },
                             block.name,
-                            v,
+                            &format!("{part}:{target}"),
                         );
                         tag(&mut x, "part", part);
                         tag(&mut x, "target", target);
                         x.evidence.push(Evidence::at(file, s, start, ts[n + 2].2));
-                        for &(lo, hi) in block.guard.iter().chain(guards.iter().flatten()) {
+                        for &(lo, hi, negated) in
+                            block.guard.iter().chain(guards.iter().flatten().flatten())
+                        {
                             if !x.condition.is_empty() {
                                 x.condition.push_str(" && ")
                             }
+                            if negated {
+                                x.condition.push_str("!(")
+                            }
                             x.condition.push_str(&s[lo..hi]);
+                            if negated {
+                                x.condition.push(')')
+                            }
                             x.evidence.push(Evidence::at(file, s, lo, hi));
                         }
                         if guards.contains(&None) {
@@ -307,7 +390,9 @@ fn gn(file: &File, s: &str, out: &mut Vec<Fact>) {
 pub fn scan(file: &File, s: &str, out: &mut Vec<Fact>) {
     if s.trim_start().starts_with('{') && s.contains("\"component\"") && s.contains("\"segment\"") {
         manifest(file, s, out)
-    } else if file.path.ends_with(".gn") && s.contains("external_deps") {
+    } else if file.path.ends_with(".gn")
+        && (s.contains("deps") || file.path.rsplit('/').next() == Some("BUILD.gn"))
+    {
         gn(file, s, out)
     }
 }
@@ -315,6 +400,7 @@ pub fn scan(file: &File, s: &str, out: &mut Vec<Fact>) {
 pub fn resolve(facts: &[Fact], out: &mut Vec<Fact>) {
     let mut parts = BTreeMap::<_, Vec<_>>::new();
     let mut deps = BTreeMap::<_, Vec<_>>::new();
+    let mut absolute = BTreeMap::<_, Vec<_>>::new();
     let mut offers = BTreeMap::<_, Vec<_>>::new();
     for f in facts
         .iter()
@@ -326,11 +412,226 @@ pub fn resolve(facts: &[Fact], out: &mut Vec<Fact>) {
                 .entry((f.subject.as_str(), f.object.as_str()))
                 .or_default()
                 .push(f),
-            "part-export" => offers
-                .entry((f.subject.as_str(), attr(f, "target")))
-                .or_default()
-                .push(f),
+            "part-export" => {
+                absolute.entry(f.object.as_str()).or_default().push(f);
+                offers
+                    .entry((f.subject.as_str(), attr(f, "target")))
+                    .or_default()
+                    .push(f)
+            }
             _ => {}
+        }
+    }
+    // A bundle's component dependency is a fact at the manifest level.
+    // It requires neither a selected GN target nor a successful link.
+    let owners: BTreeMap<_, _> = parts
+        .values()
+        .flatten()
+        .map(|&part| (part.subject.as_str(), part))
+        .collect();
+    let bundle = |f: &Fact| f.evidence[0].file.path.rsplit('/').next() == Some("bundle.json");
+    for (&(owner_id, name), requests) in &deps {
+        let Some(&owner) = owners.get(owner_id) else {
+            continue;
+        };
+        let Some(providers) = parts.get(name) else {
+            continue;
+        };
+        if !bundle(owner) {
+            continue;
+        }
+        for &request in requests {
+            if owner.evidence[0].file != request.evidence[0].file {
+                continue;
+            }
+            for &provider in providers {
+                if !bundle(provider) || provider.repo == owner.repo {
+                    continue;
+                }
+                let mut relation = Fact {
+                    stage: "AR04".into(),
+                    kind: "contract".into(),
+                    repo: owner.repo.clone(),
+                    subject: owner.subject.clone(),
+                    object: provider.subject.clone(),
+                    target_repo: provider.repo.clone(),
+                    status: "candidate".into(),
+                    evidence: request.evidence.clone(),
+                    ..Default::default()
+                };
+                relation.evidence.push(owner.evidence[0].clone());
+                relation.evidence.push(provider.evidence[0].clone());
+                tag(&mut relation, "rule", VERSION);
+                tag(&mut relation, "resource_kind", "gn-external");
+                tag(&mut relation, "binding", "component-manifest");
+                tag(&mut relation, "consumer_target", &owner.object);
+                tag(&mut relation, "resource", name);
+                tag(&mut relation, "scope", "declared component dependency only");
+                if providers.len() != 1 {
+                    relation.gap = "ambiguous component provider".into();
+                } else if provider.evidence[0].file.config != owner.evidence[0].file.config {
+                    relation.gap = "configuration mismatch".into();
+                } else {
+                    relation.status = "verified".into();
+                }
+                out.push(relation);
+            }
+        }
+    }
+    // A deps label may address an internal target absent from inner_kits.
+    // Bind its directory through the owning manifest, never a basename search.
+    let mut definitions = BTreeMap::<String, Vec<(&Fact, &Fact)>>::new();
+    let roots: BTreeMap<_, _> = owners
+        .values()
+        .copied()
+        .filter(|part| bundle(part))
+        .map(|part| {
+            let f = &part.evidence[0].file;
+            ((f.repo.as_str(), attr(part, "root")), part)
+        })
+        .collect();
+    for target in facts
+        .iter()
+        .filter(|f| f.kind == "gn-target" && attr(f, "rule") == VERSION && !f.evidence.is_empty())
+    {
+        let file = &target.evidence[0].file;
+        let dir = file.path.rsplit_once('/').map_or("", |x| x.0);
+        let mut root = dir;
+        loop {
+            if let Some(&owner) = roots.get(&(file.repo.as_str(), root)) {
+                let dest = attr(owner, "destination");
+                let manifest = &owner.evidence[0].file;
+                let suffix = dir[root.len()..].trim_start_matches('/');
+                if file.commit == manifest.commit
+                    && file.config == manifest.config
+                    && path(dest)
+                    && (suffix.is_empty() || path(suffix))
+                {
+                    let base = if suffix.is_empty() {
+                        dest.to_owned()
+                    } else {
+                        format!("{dest}/{suffix}")
+                    };
+                    definitions
+                        .entry(format!("//{base}:{}", target.subject))
+                        .or_default()
+                        .push((owner, target));
+                }
+                break;
+            }
+            if root.is_empty() {
+                break;
+            }
+            root = root.rsplit_once('/').map_or("", |x| x.0);
+        }
+    }
+    for r in facts
+        .iter()
+        .filter(|r| r.kind == "gn-direct" && attr(r, "rule") == VERSION && !r.evidence.is_empty())
+    {
+        let source = &r.evidence[0].file;
+        let Some(exports) = absolute.get(r.object.as_str()) else {
+            let Some(matches) = definitions.get(&r.object) else {
+                continue;
+            };
+            for &(provider, definition) in matches {
+                if provider.repo == source.repo {
+                    continue;
+                }
+                let mut edge = Fact {
+                    stage: "AR04".into(),
+                    kind: "contract".into(),
+                    repo: r.repo.clone(),
+                    subject: format!(
+                        "gn:{}",
+                        digest(&(&source.repo, &source.path, &source.config, &r.subject))
+                    ),
+                    object: provider.subject.clone(),
+                    target_repo: provider.repo.clone(),
+                    evidence: r.evidence.clone(),
+                    condition: r.condition.clone(),
+                    status: "candidate".into(),
+                    ..Default::default()
+                };
+                edge.evidence.extend_from_slice(&provider.evidence);
+                edge.evidence.extend_from_slice(&definition.evidence);
+                for (key, value) in [
+                    ("rule", VERSION),
+                    ("resource_kind", "gn-external"),
+                    ("binding", "literal-gn-target"),
+                    ("label", r.object.as_str()),
+                    ("resource", r.object.as_str()),
+                    ("consumer_target", r.subject.as_str()),
+                    ("scope", "literal target declaration only"),
+                ] {
+                    tag(&mut edge, key, value);
+                }
+                if r.status != "declared" {
+                    edge.gap = r.gap.clone()
+                } else if matches.len() != 1 {
+                    edge.gap = "ambiguous target definition".into()
+                } else if source.config != definition.evidence[0].file.config {
+                    edge.gap = "configuration mismatch".into()
+                } else {
+                    edge.status = "verified".into()
+                }
+                out.push(edge);
+            }
+            continue;
+        };
+        for export in exports {
+            let dest = &export.evidence[0].file;
+            if dest.repo == source.repo {
+                continue;
+            }
+            // A manifest must own this exact, destination-bounded export.
+            let Some(provider) = parts
+                .values()
+                .flatten()
+                .find(|f| f.subject == export.subject && f.evidence[0].file == *dest)
+            else {
+                continue;
+            };
+            let mut x = Fact {
+                stage: "AR04".into(),
+                kind: "contract".into(),
+                repo: r.repo.clone(),
+                subject: format!(
+                    "gn:{}",
+                    digest(&(&source.repo, &source.path, &source.config, &r.subject))
+                ),
+                object: provider.subject.clone(),
+                target_repo: dest.repo.clone(),
+                status: "candidate".into(),
+                condition: r.condition.clone(),
+                evidence: r.evidence.clone(),
+                ..Default::default()
+            };
+            x.evidence.extend_from_slice(&provider.evidence);
+            x.evidence.extend_from_slice(&export.evidence);
+            tag(&mut x, "rule", VERSION);
+            tag(&mut x, "resource_kind", "gn-external");
+            tag(&mut x, "binding", "absolute-label");
+            tag(&mut x, "label", &r.object);
+            tag(&mut x, "resource", &r.object);
+            tag(&mut x, "consumer_target", &r.subject);
+            tag(
+                &mut x,
+                "scope",
+                "static declaration only; effective selection and linking unobserved",
+            );
+            x.gap = if r.status != "declared" {
+                &r.gap
+            } else if exports.len() != 1 {
+                "ambiguous absolute label"
+            } else if source.config != dest.config {
+                "configuration mismatch"
+            } else {
+                x.status = "verified".into();
+                ""
+            }
+            .into();
+            out.push(x)
         }
     }
     for r in facts
@@ -455,12 +756,124 @@ mod tests {
         out
     }
     #[test]
+    fn internal_target_needs_its_full_directory_and_literal_declaration() {
+        let find = |path: &str, body: &str| {
+            let mut facts = vec![];
+            for (repo, file, text) in [
+                (
+                    "app",
+                    "BUILD.gn",
+                    r#"group("build") { deps = ["//units/job/lib:util"] }"#,
+                ),
+                ("provider", "bundle.json", SOURCE),
+                ("provider", path, body),
+            ] {
+                scan(
+                    &File {
+                        repo: repo.into(),
+                        path: file.into(),
+                        ..Default::default()
+                    },
+                    text,
+                    &mut facts,
+                );
+            }
+            let mut result = vec![];
+            resolve(&facts, &mut result);
+            result
+        };
+        let literal = r#"source_set("util") {}"#;
+        let result = find("lib/BUILD.gn", literal);
+        assert_eq!(result[0].status, "verified");
+        assert_eq!(result[0].evidence.last().unwrap().file.path, "lib/BUILD.gn");
+        assert!(find("other/BUILD.gn", literal).is_empty());
+        assert!(find("lib/BUILD.gn", r#"template("util") {}"#).is_empty());
+        assert!(find("lib/BUILD.gn", r#"if (flag) { group("util") {} }"#).is_empty());
+    }
+
+    #[test]
+    fn component_dependency_requires_a_unique_declared_provider() {
+        let mut facts = vec![];
+        let append = |rows: &mut Vec<Fact>, repo: &str, body: &str, config: &str| {
+            scan(
+                &File {
+                    repo: repo.into(),
+                    path: "bundle.json".into(),
+                    config: config.into(),
+                    ..Default::default()
+                },
+                body,
+                rows,
+            );
+        };
+        let resolve_all = |rows: &[Fact]| {
+            let mut out = vec![];
+            resolve(rows, &mut out);
+            out
+        };
+        append(&mut facts, "consumer", SOURCE, "one");
+        let initial = facts.len();
+        assert!(resolve_all(&facts).is_empty());
+        append(&mut facts, "library", OFFER, "two");
+        assert_eq!(resolve_all(&facts)[0].gap, "configuration mismatch");
+        facts.truncate(initial);
+        append(&mut facts, "library", OFFER, "one");
+        let original = resolve_all(&facts);
+        assert_eq!(original.len(), 1);
+        assert_eq!(original[0].status, "verified");
+        assert_eq!(attr(&original[0], "binding"), "component-manifest");
+        let saved = facts.len();
+        append(&mut facts, "duplicate", OFFER, "one");
+        assert!(resolve_all(&facts).iter().all(|r| r.status == "candidate"));
+        facts.truncate(saved);
+        assert_eq!(resolve_all(&facts), original);
+        facts.retain(|f| f.kind != "part-dependency");
+        assert!(resolve_all(&facts).is_empty());
+    }
+
+    #[test]
     fn declaration_only() {
         let x = check(SOURCE, CALL, OFFER, false);
         assert_eq!(x.len(), 1);
         assert_eq!(x[0].condition, "if (enabled)");
         assert_eq!(attr(&x[0], "label"), "//modules/alg/lib:compute");
         assert!(x[0].evidence.len() >= 8);
+    }
+    #[test]
+    fn direct_label_branch_and_export() {
+        let call = r#"if (lite) { } else if (mobile) { } else {
+            group("consumer") {
+              if (enabled) { public_deps += ["//modules/alg/lib:compute"] }
+            }
+        }"#;
+        let rows = check(SOURCE, call, OFFER, false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].condition,
+            "!(if (lite)) && !(if (mobile)) && if (enabled)"
+        );
+        assert_eq!(rows[0].evidence.first().unwrap().line, 3);
+        assert_eq!(rows[0].evidence.last().unwrap().file.repo, "b");
+        assert!(check(SOURCE, call, OFFER, true).is_empty());
+        for bad in [
+            "//modules/alg/other:compute",
+            "$dir:compute",
+            "//modules/alg/lib:other",
+            "//modules/alg/lib:compute($toolchain)",
+        ] {
+            assert!(
+                check(
+                    SOURCE,
+                    &call.replace("//modules/alg/lib:compute", bad),
+                    OFFER,
+                    false
+                )
+                .is_empty()
+            );
+        }
+        for field in ["outputs", "config.deps", "# deps"] {
+            assert!(check(SOURCE, &call.replace("public_deps", field), OFFER, false).is_empty())
+        }
     }
     #[test]
     fn no_name_only_binding() {

@@ -72,6 +72,8 @@ struct Input {
     hash: String,
 }
 struct Corpus {
+    snapshot_hash: String,
+    catalog_hash: String,
     units: Vec<Input>,
     by_name: HashMap<(String, String), usize>,
     data: RefCell<Fs>,
@@ -79,7 +81,8 @@ struct Corpus {
 }
 impl Corpus {
     fn open(dir: &Path) -> Result<Self> {
-        let snap: Value = serde_json::from_reader(Fs::open(dir.join("snapshot.json"))?)?;
+        let snapshot = fs::read(dir.join("snapshot.json"))?;
+        let snap: Value = serde_json::from_slice(&snapshot)?;
         let cat = fs::read(dir.join("catalog.jsonl"))?;
         if snap["catalog"] != hex(&cat) {
             return Err(bad("catalog digest"));
@@ -104,6 +107,8 @@ impl Corpus {
             by_name,
             data: RefCell::new(Fs::open(dir.join("inputs.bin"))?),
             id: digest(&snap),
+            snapshot_hash: hex(&snapshot),
+            catalog_hash: hex(&cat),
         })
     }
     fn read(&self, i: usize) -> Result<String> {
@@ -164,6 +169,7 @@ fn rules() -> String {
         (
             include_str!("slice.rs"),
             include_str!("static_archive.rs"),
+            include_str!("ast_bindings.rs"),
             include_str!("summary.rs"),
             include_str!("native_index.rs"),
             include_str!("slice_cache.rs"),
@@ -179,6 +185,9 @@ fn rules() -> String {
 fn docs(c: &Corpus, root: &Path) -> Result<Vec<(File, Duty)>> {
     let mut docs = vec![];
     let mut duties = vec![];
+    // Keep whole statements independently searchable alongside the arms.
+    // Each interpretation is paired using its own text, conditions and roles.
+    let mut contexts = vec![];
     let mut dfile = Lines::new(root, "duties")?;
     let mut denominator = Lines::new(root, "observations")?;
     for (i, u) in c
@@ -196,7 +205,22 @@ fn docs(c: &Corpus, root: &Path) -> Result<Vec<(File, Duty)>> {
                 &json!({"file":u.file,"ordinal":n,"kind":row.kind,"name":row.name,"line":row.line}),
             )?;
         }
-        for d in prose::extract(&u.file, &text) {
+        let parsed = prose::extract(&u.file, &text);
+        let mut begin = 0;
+        for (i,d) in parsed.iter().enumerate() {
+            if parsed[begin].span != d.span {
+                begin = i;
+            }
+            let mut d = d.clone();
+            let siblings = parsed[begin..].split(|s| s.span != d.span).next().unwrap();
+            if let Some(span) = prose::arm_span(&d, siblings) {
+                contexts.push((duties.len(), docs.len(), d.clone()));
+                d.roles.push(Role {
+                    kind: "statement".into(),
+                    span: std::mem::replace(&mut d.span, span),
+                    ..Role::default()
+                });
+            }
             if text.get(d.span.start..d.span.end) != Some(&d.span.text) {
                 return Err(bad("unaligned prose"));
             }
@@ -206,6 +230,14 @@ fn docs(c: &Corpus, root: &Path) -> Result<Vec<(File, Duty)>> {
             duties.push((docs.len(), d));
         }
         docs.push((u.file.clone(), text));
+    }
+    // Appending the contexts leaves existing task ordinals intact. The
+    // parent link avoids double-counting an alternative as two obligations.
+    for (arm,doc,d) in contexts {
+        let file=&docs[doc].0;
+        dfile.add(&json!({"file":file,"id":duties.len(),"key":digest(&(file,&d)),
+            "arm_id":arm,"duty":d}))?;
+        duties.push((doc,d));
     }
     dfile.flush()?;
     denominator.flush()?;
@@ -545,7 +577,8 @@ fn projected_sites(
                 continue;
             }
             let point = input.at(idx.sites[target].1)?;
-            if let Some(a) = location::projected_site(d, &caller, &point, edge, &text) {
+            let target_text=c.read(idx.sites[target].0)?;
+            if let Some(a) = location::projected_site(d, &caller, &point, edge, &text, &target_text) {
                 anchors.entry(target).or_insert(a);
             }
         }
@@ -569,6 +602,24 @@ fn projected_sites(
     }
     Ok(anchors)
 }
+// Negative examples retain their exact source witnesses for inspection,
+// but cannot serve as positive locations for the obligation.
+fn evidence_locations(site: Option<Value>) -> (Option<Value>, Option<Value>) {
+    match site {
+        Some(v) if v["kind"] == "contrast_location" => (None, Some(v)),
+        other => (other, None),
+    }
+}
+
+#[test]
+fn contrast_is_separate_from_positive_evidence() {
+    let site = json!({"kind":"source_location","witnesses":[{"text":"value"}]});
+    let contrast = json!({"kind":"contrast_location","witnesses":[{"text":"other"}]});
+    assert_eq!(evidence_locations(Some(site.clone())), (Some(site), None));
+    assert_eq!(evidence_locations(Some(contrast.clone())), (None, Some(contrast)));
+    assert_eq!(evidence_locations(None), (None, None));
+}
+
 fn align(
     c: &Corpus,
     root: &Path,
@@ -711,6 +762,7 @@ fn align(
             scoring.push((id, [local, calls, calls + if reverse { 8000 } else { 0 }]));
             pairs.push((id, pair));
         }
+        let predicates = pairing::propagate(d,&points, &mut pairs, |id| &c.units[idx.sites[id].0].file);
         let sliced = ranked(&scoring, 0);
         let called = ranked(&scoring, 1);
         let final_order = ranked(&scoring, 2);
@@ -754,7 +806,17 @@ fn align(
                 }
                 Some(location::related_anchor(d, seed, child, kind))
             });
-            out.add(&json!({"duty":did,"point":id,"pair":pair,"audit":audit,"anchor":location::anchor(d,&points[&id].0,&points[&id].1).or_else(||projected.get(&id).cloned()).or(context),"stages":stages,"scope":"source-local only","trace":read}))?;
+            let (anchor, contrast) = evidence_locations(
+                location::anchor(d, &points[&id].0, &points[&id].1)
+                    .or_else(|| projected.get(&id).cloned())
+                    .or(context),
+            );
+            out.add(&json!({
+                "duty": did, "point": id, "pair": pair,
+                "predicate_candidate": predicates.get(&id), "audit": audit,
+                "anchor": anchor, "contrast": contrast, "stages": stages,
+                "scope": "source-local only", "trace": read
+            }))?;
             rows.push((did, id, pair));
         }
     }
@@ -808,6 +870,15 @@ pub fn run_with_index(
     }
     let timer = Instant::now();
     let c = Corpus::open(input)?;
+    let archive = slice::StaticArchive::pinned(input, &c.snapshot_hash, &c.catalog_hash, |f| {
+        let i = c.locate(f)?;
+        let u = &c.units[i];
+        if u.role != "source" || &u.file != f {
+            return None;
+        }
+        c.read(i).ok()?;
+        Some(u.hash.clone())
+    })?;
     fs::create_dir(root)?;
     let duties = docs(&c, root)?;
     let tasks = duties
@@ -818,18 +889,33 @@ pub fn run_with_index(
     let reused = scan(&c, root, cache, &mut idx)?;
     idx.seal();
     let scan_ms = timer.elapsed().as_millis();
-    let (edges, mut call_id) = match grant {
+    let (mut edges, call_id) = match grant {
         Some(g) => native_index::existing(&c, calls, g)?,
         None => existing(&c, calls)?,
     };
-    idx.navigation(&edges, |unit, file| &c.units[unit].file == file);
-    let archive = slice::StaticArchive::open()?;
-    if let Some(archive) = &archive {
-        call_id = digest(&(call_id, archive.digest()));
+    if let Some(a)=&archive{
+        for (f,e) in a.navigation(|f|c.read(c.locate(f)?).ok())?{
+            let unit=c.locate(&f).ok_or_else(||bad("missing compiler input"))?;
+            let calls=edges.entry(unit).or_default();
+            if !calls.iter().any(|v|v.site==e.site&&v.callee==e.callee&&v.definition==e.definition) {
+                calls.push(e);
+            }
+        }
+        for calls in edges.values_mut(){
+            calls.sort_by(|a,b|(a.site.start,&a.id).cmp(&(b.site.start,&b.id)));
+        }
     }
+    idx.navigation(&edges, |file| c.locate(file).filter(|&i| &c.units[i].file==file));
     let version = rules();
-    let cache_version = archive.as_ref().map(|a| digest(&(&version, a.digest())));
-    let release = digest(&(&c.id, &version, &call_id, hex(&fs::read(baseline)?)));
+    let cache_version = archive
+        .as_ref()
+        .map(|a| digest(&(&version, &call_id, &a.receipt)));
+    let release = digest(&(
+        &c.id,
+        cache_version.as_ref().unwrap_or(&version),
+        &call_id,
+        hex(&fs::read(baseline)?),
+    ));
     let mut local = slice_cache::Local {
         root: cache,
         version: cache_version.as_ref().unwrap_or(&version),
@@ -848,9 +934,12 @@ pub fn run_with_index(
     let align_ms = timer.elapsed().as_millis() - scan_ms;
     eprintln!("index offline inspection");
     query::index(root)?;
-    let result = json!({"format":"s14/constraint-alignment/1","release":release,"inputs":c.id,"calls":call_id,"rules":version,"verifier":pairing::VERSION,"summary":summary,"reused":reused,"scan_ms":scan_ms,"align_ms":align_ms,"total_ms":timer.elapsed().as_millis()});
+    let mut result = json!({"format":"s14/constraint-alignment/1","release":release,"inputs":c.id,"calls":call_id,"rules":version,"verifier":pairing::VERSION,"summary":summary,"reused":reused,"scan_ms":scan_ms,"align_ms":align_ms,"total_ms":timer.elapsed().as_millis()});
     if let Some(g) = grant {
         g.check()?;
+    }
+    if let Some(a) = &archive {
+        result["compiler_evidence"] = a.receipt.clone();
     }
     write_json(root.join("receipt.json"), &result)?;
     Ok(result)

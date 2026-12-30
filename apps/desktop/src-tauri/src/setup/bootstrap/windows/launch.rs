@@ -118,7 +118,7 @@ fn launch(
     // spawn and handoff; never inspect any recorded checkout paths.
     let profile = data.join("selection").join("profile.json");
     let (bytes, stamp, _profile) = private_guard(&profile).map_err(|_| STALE)?;
-    if bytes.len() > 32768 || serde_json::from_slice::<Value>(&bytes).as_ref().ok() != Some(expected) {
+    if bytes.len() > triai_daemon::selection_binding::MAX_PROFILE || serde_json::from_slice::<Value>(&bytes).as_ref().ok() != Some(expected) {
         return Err(STALE);
     }
     let _marker = private_guard(&store.join("workspace")).map_err(|_| STALE)?;
@@ -160,6 +160,7 @@ fn launch(
         .env("PATH", &system).current_dir(&system)
         .env("TRIAI_STORE", &store).env("TRIAI_WORKSPACE", &workspace)
         .creation_flags(CREATE_NO_WINDOW);
+    super::super::clause_host(&mut command);
     let sources = requested.is_none()
         && super::super::grant::enable(&mut command, &workspace, "first", api_slot);
     let input = if sources { Stdio::piped() } else { Stdio::null() };

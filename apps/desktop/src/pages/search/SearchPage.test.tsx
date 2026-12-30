@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ServiceError } from '../../api/contracts'
@@ -23,7 +24,9 @@ function mount(search:SearchHost['search']) {
   return host
 }
 function change(name:string,value:string) {
-  fireEvent.change(screen.getByLabelText(name),{target:{value}})
+  const control=screen.getByLabelText(name)
+  if(control.getAttribute('role')==='combobox') selectChoice(control,value)
+  else fireEvent.change(control,{target:{value}})
 }
 async function tick() {
   await act(async()=>{ await vi.advanceTimersByTimeAsync(160) })

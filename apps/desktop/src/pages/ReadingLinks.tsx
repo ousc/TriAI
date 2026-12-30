@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../components/ui/Button'
 import {Activity,BookOpen,ClipboardCheck,GitBranch,GitCompare} from 'lucide-react'
 import type {Context} from '../api/contracts'
 import {navigate,type Route} from '../navigation/routes'
@@ -10,13 +11,13 @@ export function ChangeLinks({context,page,selection}:{context:Context;page:Route
   const scope={workspace:context.workspace,release:context.release}
   return <div className="workspace-line" role="group" aria-label={'变更关联页面 · '+selection}>
     <strong>变更 {selection}</strong>
-    {page!=='impact'&&<button {...focus('impact')} onClick={()=>navigate({page:'impact',context:scope,selection})}>
-      <Activity aria-hidden size={16}/>查看影响</button>}
-    {page!=='compare'&&page!=='impact'&&<button {...focus('compare')}
+    {page!=='impact'&&<UiButton {...focus('impact')} onClick={()=>navigate({page:'impact',context:scope,selection})}>
+      <Activity aria-hidden size={16}/>查看影响</UiButton>}
+    {page!=='compare'&&page!=='impact'&&<UiButton {...focus('compare')}
       onClick={()=>navigate({page:'compare',context:scope,selection})}>
-      <GitCompare aria-hidden size={16}/>查看版本差异</button>}
-    {page!=='review'&&<button {...focus('review')} onClick={()=>navigate({page:'review',context:scope,selection})}>
-      <ClipboardCheck aria-hidden size={16}/>复核文档</button>}
+      <GitCompare aria-hidden size={16}/>查看版本差异</UiButton>}
+    {page!=='review'&&<UiButton {...focus('review')} onClick={()=>navigate({page:'review',context:scope,selection})}>
+      <ClipboardCheck aria-hidden size={16}/>复核文档</UiButton>}
   </div>
 }
 
@@ -35,23 +36,23 @@ export function HoneyLinks({context,binding}:{context:Context;binding:Binding}){
     pin(page,entity,target)
     navigate({page,context:scope,selection:entity})
   }
-  if(relation==='R04'&&args.length===2)return <button {...focus('position')}
+  if(relation==='R04'&&args.length===2)return <UiButton {...focus('position')}
     onClick={()=>open('knowledge',args[1],context.targets.length===1?context.targets[0]:'')}>
-    <BookOpen size={16} aria-hidden/>查看位置 {args[1]}</button>
+    <BookOpen size={16} aria-hidden/>查看位置 {args[1]}</UiButton>
   if(args.length!==3||!context.targets.includes(args[0]))return null
   const [target,left,right]=args
   if(relation==='R18')return <div className="workspace-line">
-    <button {...focus('site')} onClick={()=>open('knowledge',left,target)}>
-      <BookOpen size={16} aria-hidden/>调用点 {left}</button>
-    <button {...focus('implementation')} onClick={()=>open('calls',right,target)}>
-      <GitBranch size={16} aria-hidden/>追踪实现 {right}</button>
+    <UiButton {...focus('site')} onClick={()=>open('knowledge',left,target)}>
+      <BookOpen size={16} aria-hidden/>调用点 {left}</UiButton>
+    <UiButton {...focus('implementation')} onClick={()=>open('calls',right,target)}>
+      <GitBranch size={16} aria-hidden/>追踪实现 {right}</UiButton>
   </div>
   if(relation!=='R09'&&relation!=='R10'&&relation!=='R11')return null
   const [ref,decl]=relation==='R11'?[right,left]:[left,right]
   return <div className="workspace-line">
-    <button {...focus('reference')} onClick={()=>open('knowledge',ref,target)}>
-      <BookOpen size={16} aria-hidden/>查看引用 {ref}</button>
-    <button {...focus('declaration')} onClick={()=>open('knowledge',decl,target)}>
-      <BookOpen size={16} aria-hidden/>{relation==='R09'?'候选声明':'查看声明'} {decl}</button>
+    <UiButton {...focus('reference')} onClick={()=>open('knowledge',ref,target)}>
+      <BookOpen size={16} aria-hidden/>查看引用 {ref}</UiButton>
+    <UiButton {...focus('declaration')} onClick={()=>open('knowledge',decl,target)}>
+      <BookOpen size={16} aria-hidden/>{relation==='R09'?'候选声明':'查看声明'} {decl}</UiButton>
   </div>
 }

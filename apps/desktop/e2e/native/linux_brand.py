@@ -12,7 +12,7 @@ import sys
 import time
 
 
-ART = "triAI · 金月下，三位宁芙围拢在一滴蜜旁"
+ART = "TriAI · 金月下，三位宁芙围拢在一滴蜜旁"
 PLAY, PAUSE = "播放品牌动画", "暂停品牌动画"
 DURATION = 4.2
 
@@ -61,7 +61,7 @@ def focus(pid):
         for index in range(count.value):
             window = word(children[index])
             if (prop(window, b"_NET_WM_PID", 32) == pid
-                    and (prop(window, b"_NET_WM_NAME", 8) or b"").startswith(b"triAI")):
+                    and (prop(window, b"_NET_WM_NAME", 8) or b"").startswith(b"TriAI")):
                 candidates.append(window)
         require(len(candidates) == 1, "missing or ambiguous production X window")
         window = candidates[0]
@@ -99,7 +99,7 @@ def snapshot(pid, api):
         node = pending.pop()
         role, name = node.get_role(), (node.get_name() or "").strip()
         document |= role == api.Role.DOCUMENT_WEB or (
-            role == api.Role.DOCUMENT_TEXT and name == "triAI · 代码知识库")
+            role == api.Role.DOCUMENT_TEXT and name == "TriAI · 代码知识库")
         if not unavailable:
             text = node.get_text_iface()
             unavailable = "本机服务不可用。" in name or bool(

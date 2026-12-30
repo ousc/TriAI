@@ -177,7 +177,8 @@ def inspect_app(app, target, expected_sha256, *, model=None):
     config = load(HERE.parents[2] / "apps/desktop/src-tauri/tauri.conf.json")
     minimum = load(HERE / "bundle.json")["macOS"]["minimumSystemVersion"]
     require(minimum == "14.0", "unexpected macOS floor")
-    require(app.name == config["productName"] + ".app" and not app.is_symlink(),
+    # Keep the existing installation path independent of the display label.
+    require(app.name == "triAI.app" and not app.is_symlink(),
             "wrong application directory")
     root = app.resolve(strict=True)
     top = snapshot(root, folder=True)

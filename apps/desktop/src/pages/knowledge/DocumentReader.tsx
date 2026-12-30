@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import type { Release } from '../../api/contracts'
 import { navigate } from '../../navigation/routes'
 import { Notice } from '../../ui/Controls'
@@ -40,8 +41,8 @@ export function DocumentReader({context,fragments}: {context:Release; fragments:
       </div>)}</dl>
       {item.supersedes && <p>取代 {item.supersedes}</p>}
       {item.supersededBy && <p>已被 {item.supersededBy} 取代</p>}
-      {item.reviewItem && <button onClick={() =>
-        navigate({page:'review',context,selection:item.reviewItem})}>复核片段</button>}
+      {item.reviewItem && <UiButton onClick={() =>
+        navigate({page:'review',context,selection:item.reviewItem})}>复核片段</UiButton>}
     </article>)}
   </div>
 }

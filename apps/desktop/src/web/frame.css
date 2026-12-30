@@ -1,0 +1,58 @@
+/* Shared between browser entry points. Leave body-level dialog portals outside
+   the window's clipping boundary. */
+html > body:has(#root main.workspace-shell[data-glass]):not(:has(#intro[data-launch=true])) {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: #fff;
+  border-radius: 0;
+  clip-path: none;
+}
+
+body > #root:has(main.workspace-shell[data-glass]) {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#root main.workspace-shell[data-glass] {
+  border-radius: 18px;
+  --corner: 8px;
+  --radius: 8px;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Anchor the status bar to the workspace instead of the viewport. */
+#root main.workspace-shell[data-glass] > .index-bar {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+#root main.workspace-shell[data-glass] :is(
+  button[data-slot="button"],
+  [data-slot="input"],
+  [data-slot="select-trigger"],
+  button.rounded-full:has(> svg.lucide-plus)
+) {
+  border-radius: var(--corner);
+}
+
+html:has(#root main.workspace-shell[data-glass]) > body {height:100dvh}
+#root main[data-browser] .tri-mark button {
+  gap:9px;
+  padding:0;
+  color:#202d40;
+}
+#root main[data-browser] .preview-toolbar .preview-quick {margin-inline-start:auto}
+body:has(#root main[data-browser]) :is(input,textarea,[role=combobox],[role=dialog],[role=option],[role=tab],[role=tablist],[class*="rounded-"]:not(.rounded-full)) {
+  border-radius:var(--corner) !important;
+}
+
+@media(min-width:691px){
+  #root main[data-browser] .preview-navigation .preview-bottom {padding-top:36px}
+}

@@ -201,6 +201,10 @@ pub fn check(bridge: &Bridge, session: &Session, data: &Path,
     let mut command = {
         let mut cmd = Command::new(format!("/proc/self/fd/{}", image.as_raw_fd()));
         cmd.env_clear().env("XDG_DATA_HOME", data_root).current_dir("/");
+        if let Some(config)=std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from)
+            .filter(|p|p.is_absolute()).or_else(|| std::env::home_dir().map(|h|h.join(".config"))) {
+            cmd.env("XDG_CONFIG_HOME",config);
+        }
         cmd
     };
     #[cfg(target_os = "macos")]

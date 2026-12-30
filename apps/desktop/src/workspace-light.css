@@ -1,0 +1,260 @@
+/* The native workspace and its portals share the same palette. The introduction,
+   launch picker and standalone samples retain their own appearance. */
+body:has(main.workspace-shell[data-glass]),
+main.workspace-shell[data-glass] {
+  color-scheme:light;
+  --night:#f5f6f9;
+  --panel:#fff;
+  --ink:#212531;
+  --dim:#606a78;
+  --line:#27334416;
+  --gold:#895715;
+  --positive:#087258;
+  --danger:#b33c2f;
+  --hover:#eaf0f7;
+  --accent-blue:#2464c9;
+  --pane:var(--panel);
+  --edge:none;
+  --radius:8px;
+  --corner:var(--radius);
+  --text-body:13px;
+  --text-heading:15px;
+  --text-title:19px;
+  --focus:2px solid var(--accent-blue);
+  --floating-shadow:0 10px 36px #10253c18,0 1px 4px #10253c0c;
+  --frost:blur(26px) saturate(125%);
+  --color-primary:var(--accent-blue);
+  --color-primary-foreground:white;
+  --color-secondary:#1f304712;
+  --color-secondary-foreground:var(--ink);
+  --color-background:var(--panel);
+  --color-foreground:var(--ink);
+  --color-muted:var(--night);
+  --color-muted-foreground:var(--dim);
+  --color-accent:var(--hover);
+  --color-accent-foreground:var(--ink);
+  --color-popover:var(--panel);
+  --color-popover-foreground:var(--ink);
+  --color-border:var(--line);
+  --color-input:#cbd3de;
+  --color-destructive:var(--danger);
+  --color-ring:var(--accent-blue);
+  color:var(--ink);
+  background:var(--panel);
+  font-size:var(--text-body);
+  scrollbar-color:#c7cfd9 transparent;
+}
+:root[data-large-reading] :is(body:has(main.workspace-shell[data-glass]),main.workspace-shell[data-glass]){
+  --text-body:16px;
+  --text-heading:18px;
+  --text-title:22px;
+}
+
+/* A WKWebView with a transparent launch window must never scroll its
+   document canvas. Only the two panes scroll, each over an opaque backing. */
+html:has(main.workspace-shell[data-glass]):not(:has(#intro[data-launch=true])),
+body:has(main.workspace-shell[data-glass]):not(:has(#intro[data-launch=true])),
+#root:has(main.workspace-shell[data-glass]){
+  height:100%;overflow:hidden;overscroll-behavior:none;
+  background:#fff;color-scheme:light;
+}
+main.workspace-shell[data-glass]{
+  height:100%;min-height:0;overflow:hidden;overscroll-behavior:none;
+  grid-template-rows:auto minmax(0,1fr);
+  padding:0;
+}
+main.workspace-shell[data-glass]:has(>.page-nav){
+  grid-template-rows:auto auto minmax(0,1fr);
+}
+main.workspace-shell[data-glass]:has(>.workspace-side){
+  min-height:0;
+  background:radial-gradient(ellipse at 0 30%,#d4e1f6,transparent 45%),
+    radial-gradient(ellipse at 10% 105%,#f0e1ce,transparent 40%),#f5f6f9;
+}
+main.workspace-shell[data-glass]>section,
+main.workspace-shell[data-glass]:has(>.workspace-side)>section{
+  align-self:stretch;
+  min-height:0;min-width:0;max-width:none;max-inline-size:none;
+  overflow:auto;overscroll-behavior:none;
+  background:var(--panel);scrollbar-color:#ced4de transparent;
+  padding:26px max(clamp(24px,4vw,58px),calc((100% - 1144px)/2)) 56px;
+  scroll-padding-block:16px 56px;
+}
+main.workspace-shell[data-glass]>header{
+  min-height:49px;height:auto;padding:6px 24px;flex-wrap:wrap;
+}
+main.workspace-shell[data-glass]>section>h1{
+  font-weight:620;letter-spacing:-.45px;font-size:var(--text-title);
+}
+main.workspace-shell[data-glass]>section :where(h2){
+  font-size:var(--text-heading);font-weight:570;letter-spacing:-.18px;gap:8px;
+}
+@media(max-width:900px){
+  main.workspace-shell[data-glass]>section{padding:18px 18px 56px}
+  main.workspace-shell[data-glass]>header{padding-inline:12px}
+}
+@media(max-height:360px){
+  main.workspace-shell[data-glass]>header{max-height:30vh;overflow:auto}
+}
+
+main.workspace-shell[data-glass]>header,
+main.workspace-shell[data-glass]:has(>.workspace-side)>header,
+body:has(.workspace-shell[data-glass]) .index-bar {
+  background:#ffffffea;
+  border-color:var(--line);
+  -webkit-backdrop-filter:var(--frost);
+  backdrop-filter:var(--frost);
+}
+/* Let the registry's own command trigger utilities win over legacy
+   unlayered toolbar styles. Keep sizing constraints on its parent. */
+main.workspace-shell[data-glass]>header .command-slot>button[aria-haspopup=dialog],
+main.workspace-shell[data-glass]>header .command-slot>button[aria-haspopup=dialog]:hover:not(:disabled){
+  all:revert-layer;
+  font-family:inherit;
+  box-sizing:border-box;
+  cursor:pointer;
+}
+main.workspace-shell[data-glass]>header>.crumb {font-size:var(--text-body)}
+
+@media(min-width:901px){
+  main.workspace-shell[data-glass]:has(>.workspace-side){grid-template-rows:auto minmax(0,1fr)}
+  main.workspace-shell[data-glass]:has(>.workspace-side)>header {height:auto;min-height:49px;padding-inline:24px}
+  main.workspace-shell[data-glass]>.workspace-side {
+    height:100%;min-height:0;gap:12px;
+    overscroll-behavior:none;scroll-padding-block:12px 42px;
+    padding:14px 12px 42px;
+    border-color:var(--line);
+    background:#ffffffa8;
+    -webkit-backdrop-filter:var(--frost);
+    backdrop-filter:var(--frost);
+    overflow-y:auto;
+  }
+  .workspace-shell .workspace-side:before{content:none}
+  .workspace-shell .workspace-side .tri-mark{font:650 18px -apple-system,BlinkMacSystemFont,sans-serif;color:#202d40}
+  .workspace-shell[data-glass] .tri-mark svg{width:24px;height:25px;color:var(--gold)}
+  .workspace-shell .workspace-side .tri-group{margin:14px 10px 3px}
+  .workspace-shell .workspace-side .side-links{gap:2px}
+  .workspace-shell .workspace-side button{
+    height:auto;min-height:32px;gap:9px;padding:4px 10px;
+    font-size:var(--text-body);color:var(--ink);border-radius:var(--radius);
+  }
+  .workspace-shell .workspace-side button svg{color:var(--dim);width:16px;height:16px}
+  .workspace-shell .workspace-side button[aria-current=page]{background:#26354a10;color:var(--ink);font-weight:600}
+}
+main.workspace-shell[data-glass]>.page-nav {background:var(--night);overscroll-behavior-x:contain}
+.workspace-shell .morphic-nav .morph-piece {background:var(--panel)}
+.workspace-shell .morphic-nav .morph-piece>button[data-workspace-page]{color:var(--dim)}
+.workspace-shell .morphic-nav .morph-piece>button:is(:hover,[data-lit],[aria-current]){color:var(--ink)}
+
+/* Replace the old generic button foreground at low specificity. Named component
+   states, utility-driven honey actions and semantic controls keep their styling. */
+:where(body:has(.workspace-shell[data-glass])) button:where(:not(.honey-action)){color:var(--ink)}
+:where(body:has(.workspace-shell[data-glass])) button:where(:not(.honey-action)):hover:not(:disabled){color:var(--ink)}
+body:has(.workspace-shell[data-glass]) button.primary:not(.honey-action){
+  color:white;background:var(--accent-blue);
+}
+body:has(.workspace-shell[data-glass]) button.primary:not(.honey-action):hover:not(:disabled){
+  color:white;background:#1b55ad;
+}
+main.workspace-shell[data-glass]>header>.top-add:not(.primary){color:var(--accent-blue)}
+main.workspace-shell[data-glass] :is(.aux,.pr-settings,.pr-hosts) button[aria-pressed=true]:not(.honey-action) {
+  color:var(--accent-blue);background:var(--hover);box-shadow:none;
+}
+main.workspace-shell[data-glass] :is(.glass-sheet,.workspace-setup,.aux-card,.workspace-table,.repository-row,.revision-detail,.panel,.honey,.notice,.reader-entry,.release-picker,.publication-status,.home-panel,.home-hero) {
+  border-color:var(--line);border-radius:var(--radius);box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+main.workspace-shell[data-glass] :is(.field,.tri-input,.tri-textarea,.tri-select-trigger),
+body:has(.workspace-shell[data-glass]) .workspace-dialog .field{
+  background:var(--panel);color:var(--ink);box-shadow:none;border-radius:var(--radius);
+}
+main.workspace-shell[data-glass] :is(.field,.tri-input,.tri-textarea,.tri-select-trigger):not([aria-invalid=true]):not(:focus-visible):not(:hover){
+  border-color:var(--color-input);
+}
+.workspace-shell .revision-tree [aria-selected=true]>.revision-line,
+.workspace-shell .event[aria-pressed=true],.workspace-shell .active {background:var(--hover);color:var(--ink)}
+.workspace-shell :is(.columns,.search,pre,.client-tabs pre){background:var(--night);color:var(--ink)}
+.workspace-shell :is(.label,.highlight){background:#fff4de;color:var(--gold)}
+.workspace-shell .ipc{background:#e6f5ee;color:var(--positive)}
+main.workspace-shell[data-glass] :is(.call,.event,.search,.workspace,.title button){border-color:var(--line)}
+main.workspace-shell[data-glass] :is(.call:hover,nav [aria-current]:not(:where([data-slot=breadcrumb-page]))){background:var(--hover);color:var(--ink)}
+main.workspace-shell[data-glass] :where(nav){background:var(--night);color:var(--ink)}
+main.workspace-shell[data-glass] .track{background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 25%);border-color:var(--line)}
+.workspace-shell .item strong,.workspace-shell .setup label{color:var(--ink)}
+.workspace-shell .app-tile.codex{color:#245faa}
+.workspace-shell .app-tile.claude{color:#a44a22}
+.workspace-shell .app-tile.cursor{color:var(--ink)}
+.workspace-shell .home-atlas{--home-line:1px solid var(--line)}
+.workspace-shell .home-atlas :is(.home-panel,.home-hero){background:var(--panel)}
+.workspace-shell .home-atlas :is(.home-kicker,h2>svg,.home-kicker svg){color:var(--dim)}
+.workspace-shell .home-atlas .home-readiness{color:var(--positive)}
+.workspace-shell .home-atlas .home-readiness:before{box-shadow:none}
+.workspace-shell .home-atlas .home-lead h2{font-size:var(--text-title)}
+.workspace-shell .tri-notifications .tri-notification {
+  background:var(--panel);color:var(--ink);border:1px solid var(--line);
+  border-radius:var(--radius);box-shadow:0 3px 10px #1528480c;
+}
+.workspace-shell .transmission{--ray:var(--gold)}
+.workspace-shell .transmission[data-phase=failed]{--ray:var(--danger)}
+.workspace-shell .transmission[data-phase=done]{--ray:var(--positive)}
+.workspace-shell .transmission[data-phase=cancelled]{--ray:var(--dim)}
+.workspace-shell .flight>span{background:var(--panel)}
+
+/* Assistant text is also used in the compact floating conversation. */
+main.workspace-shell[data-glass] .ask-thread:not(.ask-mini) :is(.ask-provider button,.ask-empty,.ask-answer,.ask-answer .markdown,.ask-stream),
+main.workspace-shell[data-glass] .ask-thread :is(.ask-provider button,.ask-answer,.ask-stream){
+  color:var(--ink);
+}
+main.workspace-shell[data-glass] .ask-provider button:hover{background:var(--hover)}
+main.workspace-shell[data-glass] .ask-thread .ask-chat{min-width:0}
+main.workspace-shell[data-glass] .ask-thread .ask-answer pre{background:var(--night);color:var(--ink)}
+main.workspace-shell[data-glass] .ask-thread :is(.ask-install,.ask-tools>div){color:var(--dim)}
+main.workspace-shell[data-glass] .ask-answer small[role=alert]{color:var(--danger)}
+main.workspace-shell[data-glass] .preferences-menu {border-radius:var(--radius);background:var(--night)}
+main.workspace-shell[data-glass] .preferences-menu button[aria-pressed=true]{color:var(--ink);background:#26354a10}
+main.workspace-shell[data-glass] :is(.pr-page,.preferences-content,.revision-tree,.pr-list>button){color:var(--ink)}
+main.workspace-shell[data-glass] .pr-patch {background:var(--panel);border:1px solid var(--line)}
+main.workspace-shell[data-glass] .pr-patch>[data-line=add]{background:#e9f8f0}
+main.workspace-shell[data-glass] .pr-patch>[data-line=remove]{background:#ffefec}
+main.workspace-shell[data-glass] .pr-patch>[data-line=change]{background:var(--hover)}
+
+/* Dialogs and select popovers are rendered outside the main landmark. */
+body:has(.workspace-shell[data-glass]) .workspace-overlay{
+  background:#18233426;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+}
+body:has(.workspace-shell[data-glass]) :is(.workspace-dialog,.tri-select-content),
+body:has(.workspace-shell[data-glass]) .workspace-dialog.rounded-xl>div{
+  border-radius:var(--radius);border:1px solid var(--line);color:var(--ink);
+  background:#fffffffa;box-shadow:var(--floating-shadow);
+  -webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost);
+}
+body:has(.workspace-shell[data-glass]) .workspace-dialog :is(.query-target,pre,.setup,.api-form pre){
+  background:var(--night);color:var(--ink);border-radius:var(--radius);box-shadow:none;
+}
+body:has(.workspace-shell[data-glass]) .workspace-dialog :is(.query-title,.query-actions button:not(.primary),.setup label){color:var(--ink)}
+body:has(.workspace-shell[data-glass]) .query-actions button:not(.primary){background:var(--night);border-color:var(--line)}
+body:has(.workspace-shell[data-glass]) .query-actions button:not(.primary):hover{background:var(--hover)}
+body:has(.workspace-shell[data-glass]) .tri-select-item[data-highlighted]{color:var(--ink);background:var(--hover)}
+body:has(.workspace-shell[data-glass]) .index-bar{height:30px;background:#f7f8fbd9;color:var(--dim)}
+body:has(.workspace-shell[data-glass]) .index-bar .status-island{
+  background:transparent;color:var(--gold);box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+body:has(.workspace-shell[data-glass]) .index-bar .status-island[data-status=error]{color:var(--danger)}
+body:has(.workspace-shell[data-glass]) .index-bar .status-island[data-status=done]{color:var(--positive)}
+body:has(.workspace-shell[data-glass]) .index-bar .status-island .status-line span {color:var(--ink)}
+body:has(.workspace-shell[data-glass]) .index-bar .status-island button:is(:hover,:focus-visible,[aria-expanded=true]){background:var(--hover)}
+body:has(.workspace-shell[data-glass]) :is(.index-plan,.tri-todo){
+  background:var(--night);border-radius:var(--radius);border-color:var(--line);box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+body:has(.workspace-shell[data-glass]) .index-plan-segments>span {background:#d7dfea}
+body:has(.workspace-shell[data-glass]) .index-plan-segments [data-state=done]>span {background:var(--positive)}
+
+main.workspace-shell[data-glass] .connection-menu,
+main.workspace-shell[data-glass] .connection-panel pre {
+  background:var(--night);color:var(--ink);border-radius:var(--radius);
+}
+main.workspace-shell[data-glass] .connection-card {background:var(--panel);border-radius:var(--radius)}
+main.workspace-shell[data-glass] .connection-icon {color:#245faa;border-radius:var(--radius)}
+main.workspace-shell[data-glass] .connection-icon.claude {color:#a44a22}

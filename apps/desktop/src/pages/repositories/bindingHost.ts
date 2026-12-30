@@ -21,25 +21,35 @@ function head(row:Omit<Binding,'slot'>) {
 function same(a:Omit<Binding,'slot'>,b:Omit<Binding,'slot'>) {
   return a.repository===b.repository && a.branch===b.branch && a.commit===b.commit
 }
-function valid(view:Configuration, repository:string) {
+type RefIndex=Map<string,Map<string,string>>
+function validatedRefs(view:Configuration, repository:string):RefIndex|undefined {
   if (!exact(view,['revision','profile','profiles','mounts','refs']) || !revision(view.revision) ||
       !Array.isArray(view.profiles) || view.profiles.length>128 || !view.profiles.every(validId) ||
       !view.profiles.includes(view.profile) || new Set(view.profiles).size!==view.profiles.length ||
-      !Array.isArray(view.mounts) || !view.mounts.length || view.mounts.length>128 ||
-      !Array.isArray(view.refs) || view.refs.length>512) return false
+      !Array.isArray(view.mounts) || !view.mounts.length ||
+      !Array.isArray(view.refs)) return
   const {mounts,refs}=view
-  return mounts.every(m=>exact(m,['slot','repository','branch','commit']) && validId(m.slot) && head(m))
-    && mounts[0].slot==='root' && mounts[0].repository===repository
-    && new Set(mounts.map(m=>m.slot)).size===mounts.length
-    && refs.every(r=>exact(r,['repository','branch','commit']) && head(r) && mounts.some(m=>m.repository===r.repository))
-    && new Set(refs.map(r=>JSON.stringify([r.repository,r.branch]))).size===refs.length
-    && mounts.every(m=>refs.some(r=>same(m,r)))
+  const slots=new Set<string>()
+  const index:RefIndex=new Map()
+  for (const m of mounts) {
+    if (!exact(m,['slot','repository','branch','commit']) || !validId(m.slot) || !head(m) || slots.has(m.slot)) return
+    slots.add(m.slot)
+    if (!index.has(m.repository)) index.set(m.repository,new Map())
+  }
+  if (mounts[0].slot!=='root' || mounts[0].repository!==repository) return
+  for (const r of refs) {
+    if (!exact(r,['repository','branch','commit']) || !head(r)) return
+    const branches=index.get(r.repository)
+    if (!branches || branches.size>=512 || branches.has(r.branch)) return
+    branches.set(r.branch,r.commit)
+  }
+  if (mounts.every(m=>index.get(m.repository)?.get(m.branch)===m.commit)) return index
 }
 
 export function createBindingHost(workspace:string,repository:string,connection:()=>AbortSignal,
   check:()=>void,close:()=>void,invoke:(frame:BindingFrame,signal:AbortSignal)=>Promise<unknown>):BindingHost {
   let next=0n
-  let previous:{scope:AbortSignal;view:Configuration}|undefined
+  let previous:{scope:AbortSignal;view:Configuration;refs:RefIndex}|undefined
   async function run(scope:{workspace:string},signal:AbortSignal,save?:Save) {
     check()
     if (scope.workspace!==workspace) throw new ServiceError('FORBIDDEN')
@@ -48,10 +58,11 @@ export function createBindingHost(workspace:string,repository:string,connection:
     if (socket.aborted) throw new ServiceError('UNAVAILABLE')
     if (save) {
       const last=previous?.view
-      if (!last || previous?.scope!==socket || save.revision!==last.revision ||
+      const refs=previous?.refs
+      if (!last || !refs || previous?.scope!==socket || save.revision!==last.revision ||
           !last.profiles.includes(save.profile) || save.mounts.length!==last.mounts.length ||
           save.mounts.some((m,i)=>m.slot!==last.mounts[i].slot || m.repository!==last.mounts[i].repository ||
-            !last.refs.some(r=>same(m,r)))) throw new ServiceError('STALE_PARENT')
+            refs.get(m.repository)?.get(m.branch)!==m.commit)) throw new ServiceError('STALE_PARENT')
     }
     const ticket=++next
     const id='binding-'+String(ticket)
@@ -65,7 +76,8 @@ export function createBindingHost(workspace:string,repository:string,connection:
       if (socket.aborted || socket!==connection()) throw new ServiceError('UNAVAILABLE')
       if (reply?.id!==id) throw new ServiceError('BAD_FRAME')
       if (exact(reply,['id','error'])) throw new ServiceError(errors.find(e=>e===reply.error) ?? 'BAD_FRAME')
-      if (!exact(reply,['id','result']) || !valid(reply.result,repository)) throw new ServiceError('BAD_FRAME')
+      const refs=exact(reply,['id','result']) ? validatedRefs(reply.result,repository) : undefined
+      if (!refs) throw new ServiceError('BAD_FRAME')
       const view=reply.result
       if (frame.op==='binding_save') {
         const submitted=frame.args
@@ -74,7 +86,7 @@ export function createBindingHost(workspace:string,repository:string,connection:
               m.slot!==submitted.mounts[i].slot || !same(m,submitted.mounts[i]))) throw new ServiceError('BAD_FRAME')
       }
       if (previous && BigInt(view.revision)<BigInt(previous.view.revision)) throw new ServiceError('STALE_PARENT')
-      previous={scope:socket,view:structuredClone(view)}
+      previous={scope:socket,view:structuredClone(view),refs}
       return view
     } catch (error) {
       const failure=error instanceof ServiceError ? error : new ServiceError('UNAVAILABLE')

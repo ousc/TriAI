@@ -1,7 +1,9 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRight, FolderGit2, GitCommitHorizontal, Layers, Plus, RefreshCw } from 'lucide-react'
 import {ServiceError, type ErrorCode, type Release} from '../../api/contracts'
 import {Feedback} from '../../ui/feedback/Feedback'
+import Loader from '../../components/kokonutui/loader'
 import { navigate } from '../../navigation/routes'
 import { Notice } from '../../ui/Controls'
 import { BrandScene } from '../../ui/brand'
@@ -40,8 +42,8 @@ export function Unpublished({onCheck}: {onCheck?:()=>void} = {}) {
     <div className="overview-start">
       <div role="status"><h2><FolderGit2 aria-hidden="true"/>尚未发布首个版本</h2></div>
       {onCheck
-        ? <button type="button" className="primary" onClick={onCheck}><RefreshCw aria-hidden="true"/>检查首个发布</button>
-        : <button type="button" className="primary" onClick={() => navigate({page:'repositories'})}><Plus aria-hidden="true"/>添加仓库</button>}
+        ? <UiButton type="button" className="primary" onClick={onCheck}><RefreshCw aria-hidden="true"/>检查首个发布</UiButton>
+        : <UiButton type="button" className="primary" onClick={() => navigate({page:'repositories'})}><Plus aria-hidden="true"/>添加仓库</UiButton>}
     </div>
   </div>
 }
@@ -55,22 +57,22 @@ function PublicationStatus({scope,data,refresh}:{scope:Release;data:Publication;
   // head and desired target, which can both differ from the version on screen.
   return <section className="publication-status" aria-label="发布概览">
     <div className="workspace-line">
-      <h2><Layers aria-hidden/>发布指标 · <bdi>{scope.release}</bdi></h2>
-      <button type="button" onClick={refresh}><RefreshCw aria-hidden/>刷新概览</button>
+      <span><Layers aria-hidden/>知识库状态</span>
+      <UiButton type="button" onClick={refresh}><RefreshCw aria-hidden/>刷新</UiButton>
     </div>
     <dl>
       <div><dt>仓库数</dt><dd>{data.repositories}</dd></div>
       <div><dt>覆盖范围</dt><dd>{{complete:'完整',partial:'部分',unknown:'未知'}[data.coverage]}</dd></div>
       <div><dt>候选数</dt><dd>{data.candidates}</dd></div>
-      <div><dt>失败任务</dt><dd>{data.failures}</dd></div>
+      <div><dt>更新失败</dt><dd>{data.failures}</dd></div>
       <div><dt>文本索引</dt><dd>{data.index_ready?'已就绪':'未就绪'}</dd></div>
     </dl>
     <div className="workspace-line">
-      <span>活动发布 · <bdi>{data.active_release}</bdi> · 第 {data.published_generation} 代</span>
+      <span>{data.active_release===scope.release?'当前版本':'历史版本'} · 第 {data.published_generation} 代</span>
       {data.target_generation!==null&&<span>目标 · 第 {data.target_generation} 代 · {data.pending?'待发布':'已发布'}</span>}
-      {data.active_release!==scope.release&&<button type="button" onClick={()=>navigate({
+      {data.active_release!==scope.release&&<UiButton type="button" onClick={()=>navigate({
         page:'overview',context:{workspace:scope.workspace,release:data.active_release},
-      })}>切换至活动发布<ArrowRight aria-hidden/></button>}
+      })}>切换至活动发布<ArrowRight aria-hidden/></UiButton>}
     </div>
   </section>
 }
@@ -101,30 +103,30 @@ export function Overview({context, read, ruleVersion}: {context: Release; read: 
   }, [read, attempt, workspace, release,ruleVersion])
   if (result === 'error') return <>
     <Notice tone="error">概览读取失败</Notice>
-    <button onClick={() => setAttempt(value => value + 1)}><RefreshCw />重试</button>
+    <UiButton onClick={() => setAttempt(value => value + 1)}><RefreshCw />重试</UiButton>
   </>
   if (typeof result==='string') return <Feedback code={result} retry={()=>setAttempt(n=>n+1)}/>
-  if (!result || result.workspace !== workspace || result.release !== release) return <Notice>读取概览…</Notice>
+  if (!result || result.workspace !== workspace || result.release !== release) return <Loader size="sm" title="读取概览…" subtitle=""/>
   if(result.publication)return <PublicationStatus scope={context} data={result.publication} refresh={()=>setAttempt(n=>n+1)}/>
   const {target, mounts, pending} = result
   return <div className="workspace-content">
     <div className="workspace-line">
       <ReleaseTitle><small>当前可查发布</small><code>{release}</code></ReleaseTitle>
-      <button onClick={() => navigate({page:'review', context})}>
+      <UiButton onClick={() => navigate({page:'review', context})}>
         待审核 · {pending ?? '未知'}<ArrowRight />
-      </button>
+      </UiButton>
     </div>
     {target && <div className="workspace-line">
       <Notice tone={target.status === 'failed' ? 'error' : 'info'}>
         目标 {target.id} · {target.status === 'failed' ? '更新失败' : '构建中'}
       </Notice>
-      <button onClick={() => navigate({page:'tasks', context, selection:target.id})}>查看任务<ArrowRight /></button>
+      <UiButton onClick={() => navigate({page:'tasks', context, selection:target.id})}>查看任务<ArrowRight /></UiButton>
     </div>}
     <div className="workspace-line">
-      <h2>仓库修订</h2>
-      <button onClick={() => navigate({page:'repositories', context})}>管理仓库<ArrowRight /></button>
+      <h2>仓库版本</h2>
+      <UiButton onClick={() => navigate({page:'repositories', context})}>管理仓库<ArrowRight /></UiButton>
     </div>
-    {!mounts.length ? <Notice>暂无修订</Notice> :
+    {!mounts.length ? <Notice>暂无提交</Notice> :
       <div className="workspace-table"><table>
         <thead><tr><th>仓库与挂载槽</th><th>提交</th><th>语言覆盖</th><th>定位</th></tr></thead>
         <tbody>{mounts.map(mount => <tr key={mount.slot}>
@@ -134,8 +136,8 @@ export function Overview({context, read, ruleVersion}: {context: Release; read: 
             <span key={language.name} className="language-label" data-state={language.coverage}>
               {language.name} · {{complete:'完整',partial:'部分',unknown:'未知'}[language.coverage]}
             </span>) : '未知'}</td>
-          <td><button aria-label={'定位仓库 ' + mount.slot} onClick={() =>
-            navigate({page:'repositories', context, selection:mount.repository})}>查看<ArrowRight /></button></td>
+          <td><UiButton aria-label={'定位仓库 ' + mount.slot} onClick={() =>
+            navigate({page:'repositories', context, selection:mount.repository})}>查看<ArrowRight /></UiButton></td>
         </tr>)}</tbody>
       </table></div>}
   </div>

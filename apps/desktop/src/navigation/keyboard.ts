@@ -58,17 +58,11 @@ export function useShortcuts({ openView, count = 0, search, dismiss }: Actions) 
 }
 
 export function useDialogFocus(open: boolean) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  // Radix manages the focus trap. The opener may disappear on workspace removal.
   const fallback = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   useLayoutEffect(() => {
-    if (open && dialog.current) {
-      const node = dialog.current
-      if (typeof node.showModal === 'function') node.showModal()
-      else node.setAttribute('open', '')
-      node.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
-      return () => node.close?.()
-    }
+    if (open) return
     if (trigger.current) {
       const previous = trigger.current
       trigger.current = null
@@ -79,5 +73,5 @@ export function useDialogFocus(open: boolean) {
   function remember(event: MouseEvent<HTMLButtonElement>) {
     trigger.current = event.currentTarget
   }
-  return { dialog, fallback, remember }
+  return { fallback, remember }
 }

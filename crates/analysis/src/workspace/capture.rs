@@ -1,6 +1,9 @@
 //! File contents for an already observed snapshot. Reopening a branch after
 //! publication is never a substitute for the selected commit and overlay.
 mod language_files;
+mod structure;
+pub use structure::{structural_path,structural_coverage};
+pub(crate) use structure::structural_profile;
 
 use crate::git::{overlay,repository::{self,Registry}};
 use sha2::{Digest,Sha256};
@@ -41,12 +44,35 @@ pub struct Capture {
 
 fn digest(data:&[u8])->String{format!("{:x}",Sha256::digest(data))}
 
-fn load(registry:&Registry,mount:&Mount,revision:&Revision)->Result<overlay::Files,Error>{
+#[derive(Clone,Copy)]
+pub(super) enum Sources<'a> {
+    All, Syntax, Clauses,
+    Scoped(&'a BTreeMap<String,Vec<String>>,bool),
+    Explicit(&'a BTreeMap<&'a Mount,BTreeSet<&'a [u8]>>),
+}
+
+fn load(registry:&Registry,mount:&Mount,revision:&Revision,sources:Sources<'_>)->Result<overlay::Files,Error>{
     let pinned=Mount{repository:mount.repository.clone(),selection:Selection::Commit(revision.commit.clone())};
     let checked=registry.resolve(&pinned).map_err(Error::Repository)?;
     if checked.tree!=revision.tree || checked.parents!=revision.parents{return Err(Error::Mismatch);}
     let root=registry.authorized_root(&pinned.repository).map_err(Error::Repository)?;
     let dir=repository::git_dir(root).map_err(Error::Repository)?;
+    if !matches!(sources,Sources::All) {
+        if !revision.changes.is_empty() { return Err(Error::InvalidScope); }
+        if let Sources::Scoped(scopes,clauses)=sources {
+            let dirs=scopes.get(&mount.repository).ok_or(Error::InvalidScope)?;
+            return overlay::scoped_baseline(&dir,&checked,dirs,clauses).map_err(Error::Tree);
+        }
+        if let Sources::Explicit(paths)=sources {
+            return overlay::explicit_baseline(&dir,&checked,paths.get(mount)).map_err(Error::Tree);
+        }
+        let baseline=if matches!(sources,Sources::Clauses) {
+            overlay::clause_baseline
+        }else{
+            overlay::syntax_baseline
+        };
+        return baseline(&dir,&checked).map_err(Error::Tree);
+    }
     let mut files=overlay::baseline(&dir,&checked).map_err(Error::Tree)?;
     for (path,change) in &revision.changes{
         match change{
@@ -59,13 +85,21 @@ fn load(registry:&Registry,mount:&Mount,revision:&Revision)->Result<overlay::Fil
 
 impl Capture {
     pub fn from_snapshot(registry:&Registry,snapshot:Snapshot)->Result<Self,Error>{
+        Self::read(registry,snapshot,false)
+    }
+
+    pub(super) fn read(registry:&Registry,snapshot:Snapshot,syntax_only:bool)->Result<Self,Error>{
+        Self::read_selected(registry,snapshot,if syntax_only{Sources::Syntax}else{Sources::All})
+    }
+
+    pub(super) fn read_selected(registry:&Registry,snapshot:Snapshot,sources:Sources<'_>)->Result<Self,Error>{
         let inputs=snapshot.inputs();
         let mut trees=BTreeMap::new();
-        trees.insert(inputs.root.clone(),load(registry,&inputs.root,snapshot.root())?);
+        trees.insert(inputs.root.clone(),load(registry,&inputs.root,snapshot.root(),sources)?);
         for (slot,mount) in &inputs.dependencies {
             if !trees.contains_key(mount){
                 let rev=snapshot.dependency(slot).ok_or(Error::MissingSource)?;
-                trees.insert(mount.clone(),load(registry,mount,rev)?);
+                trees.insert(mount.clone(),load(registry,mount,rev,sources)?);
             }
         }
         Ok(Self{snapshot,trees})

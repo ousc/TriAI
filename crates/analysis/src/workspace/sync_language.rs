@@ -33,6 +33,9 @@ fn language(file:&File)->Option<Language>{
     else{None}
 }
 
+// A Markdown or structural path must be explicitly listed by the host. It can contribute
+// inventory and clause evidence, never parser witnesses.
+fn document(file:&File)->bool{file.path.ends_with(b".md") || super::capture::structural_path(&file.path)}
 pub struct Languages{
     tool:Arc<Tool>,
     files:Vec<File>,
@@ -49,14 +52,25 @@ pub(super) struct Registration {
     files:Vec<File>,
 }
 impl Registration {
+    pub(super) fn structural_inputs(&self)->Option<Arc<[File]>>{
+        self.files.iter().any(|f|super::capture::structural_path(&f.path)).then(||self.files.clone().into())
+    }
+    pub(super) fn default_profile(&self, inputs:&triai_core::workspace::Inputs)->bool {
+        !self.files.iter().any(document) && default_profile(inputs, &self.tool)
+    }
     pub(super) fn verifier(&self,authorized:impl Fn()->bool+Send+Sync+'static)->SyntaxVerifier{
         SyntaxVerifier::new(self.tool.clone(),self.files.clone(),authorized)
     }
     pub(super) fn matches(&self,verifier:&SyntaxVerifier)->bool{
-        Arc::ptr_eq(&self.tool,&verifier.tool) && self.files.len()==verifier.allowed.len()
+        Arc::ptr_eq(&self.tool,&verifier.tool) && self.files.len()==verifier.allowed.len()+verifier.documents.len()
             && self.files.iter().all(|file|file_id(file).ok().is_some_and(|name|
-                verifier.allowed.get(&name).copied()==language(file)))
+                if document(file){verifier.documents.contains(&name)}else{verifier.allowed.get(&name).copied()==language(file)}))
     }
+}
+
+fn default_profile(inputs:&triai_core::workspace::Inputs,tool:&Tool)->bool {
+    inputs.producer == NAME && (inputs.coverage.as_slice() == b"tracked-languages/1" || super::capture::structural_profile(&inputs.coverage))
+        && inputs.configuration == identity_key(&["default",tool.digest()]).as_bytes()
 }
 
 impl Languages{
@@ -90,19 +104,33 @@ impl Producer for Languages{
     }
     fn units(&self,_:&Capture)->Result<Vec<Unit>,Failure>{
         self.files.iter().map(|file|{
-            language(file).ok_or(Failure::Invalid)?;
+            if !document(file){language(file).ok_or(Failure::Invalid)?;}
             Ok(Unit{id:file_id(file)?,source:file.clone(),producer:NAME.into(),scope:Scope::Bytes})
         }).collect()
     }
     fn facts(&mut self,src:Source<'_>,cancelled:&dyn Fn()->bool)->Result<Vec<Fact>,Failure>{
         if src.unit.id!=file_id(&src.unit.source)? || src.unit.producer!=NAME ||
             !self.files.contains(&src.unit.source){return Err(Failure::Unauthorized)}
+        if document(&src.unit.source){
+            if src.bytes.contains(&0)||std::str::from_utf8(src.bytes).is_err(){return Err(Failure::Invalid)}
+            return Ok(Vec::new())
+        }
         let mut keys=Keys::default();
         let checked=self.tool.analyze(src.capture,&src.unit.source,TARGET,1.into(),
             |key|keys.intern(key),||!cancelled()).map_err(|_|if cancelled(){Failure::Cancelled}else{Failure::Build})?;
-        if !checked.report().diagnostics.is_empty(){return Err(Failure::Build)}
         let path=&src.unit.id;
         let digest=&src.blob.1;
+        if !checked.report().diagnostics.is_empty() {
+            // A parser recovery in a tracked file does not invalidate its
+            // archived bytes. Keep fileIn/byteSize, never publish recovered
+            // anchors. A closed api-slot build must still reject diagnostics.
+            let inputs = src.capture.snapshot().inputs();
+            if !default_profile(inputs, &self.tool) {
+                return Err(Failure::Build);
+            }
+            // Unlike a clean empty file, replay this one independently.
+            return Ok(Vec::new());
+        }
         let mut ids=BTreeMap::from([(Nat::from(1),file_key(path,digest))]);
         for (n,key) in keys.0{
             ids.insert(n,("occurrence".into(),identity_key(&[path,digest,&key])));
@@ -128,7 +156,9 @@ struct Witness{
 enum Role{Range,Call,Callee(String)}
 
 fn witnesses(report:Report,keys:&Keys)->Option<BTreeSet<Witness>>{
-    if !report.diagnostics.is_empty(){return None}
+    // Only a successfully decoded report can reach this point. A diagnostic
+    // permits zero syntax witnesses, including on exhaustive offline replay.
+    if !report.diagnostics.is_empty(){return Some(BTreeSet::new())}
     let mut records=BTreeSet::new();
     for ((table,args),span) in report.facts{
         let lo=Nat::from(span.start as u64);
@@ -203,19 +233,21 @@ struct Replay{
 pub struct SyntaxVerifier{
     tool:Arc<Tool>,
     allowed:BTreeMap<String,Language>,
+    documents:BTreeSet<String>,
     authorized:Box<dyn Fn()->bool+Send+Sync>,
     cache:Mutex<Vec<Replay>>,
 }
 impl SyntaxVerifier{
     pub fn new(tool:Arc<Tool>,files:Vec<File>,authorized:impl Fn()->bool+Send+Sync+'static)->Self{
         let allowed=files.iter().filter_map(|f|Some((file_id(f).ok()?,language(f)?))).collect();
-        Self{tool,allowed,authorized:Box::new(authorized),cache:Mutex::new(Vec::new())}
+        let documents=files.iter().filter(|f|document(f)).filter_map(|f|file_id(f).ok()).collect();
+        Self{tool,allowed,documents,authorized:Box::new(authorized),cache:Mutex::new(Vec::new())}
     }
     fn verify(&self,p:&Package,s:&package::Source,excerpt:&[u8])->Option<bool>{
         let ((table,args),object,lo,hi,producer)=s;
         if !(self.authorized)(){return None}
         if *producer==identity_key(&["inventory","1"]){
-            return Some(super::inventory::verify(p,s,excerpt,|tag|self.allowed.contains_key(tag)))
+            return Some(super::inventory::verify(p,s,excerpt,|tag|self.allowed.contains_key(tag)||self.documents.contains(tag)))
         }
         if *producer!=identity_key(&[NAME,self.tool.digest()]){return None}
         let ObjectId::Number(id)=object else{return None};

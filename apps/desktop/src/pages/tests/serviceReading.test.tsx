@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {DesktopApp} from '../../App'
@@ -92,20 +93,20 @@ test('following another symbol preserves the original symbol target and directio
     return result(frame.id,[{...edge,caller:direction==='outgoing'?symbol:'33',
       callee:direction==='outgoing'?'24':symbol}])
   },'calls',['7','8'])
-  fireEvent.change(await screen.findByLabelText('构建目标'),{target:{value:'7'}})
+  selectChoice(await screen.findByLabelText('构建目标'),'7')
   const first=await screen.findByText('继续追踪')
   expect(fireEvent.keyDown(first,{key:'Enter',keyCode:229})).toBe(false)
   expect(parseRoute(location.hash)?.selection).toBe('13')
   fireEvent.click(first)
   await screen.findByText('24 → 24 100')
-  fireEvent.change(screen.getByLabelText('构建目标'),{target:{value:'8'}})
+  selectChoice(screen.getByLabelText('构建目标'),'8')
   fireEvent.click(button('切换为上游调用'))
   await screen.findByText('33 → 24 100')
   expect(within(screen.getByRole('list',{name:'上游调用'})).getByText('33 → 24 100')).toBeTruthy()
   back()
   await screen.findByText('13 → 24 100')
   await waitFor(()=>expect(document.activeElement).toBe(button('继续追踪')))
-  expect((screen.getByLabelText('构建目标') as HTMLSelectElement).value).toBe('7')
+  expect((screen.getByLabelText('构建目标') as HTMLButtonElement).value).toBe('7')
   expect(requests.at(-1)?.args).toMatchObject({symbol:'13',target:'7',direction:'outgoing'})
 })
 

@@ -33,8 +33,8 @@ function decode(subject:Subject,reply:unknown){
   return bytes
 }
 
-export function useSlotSource({workspace,release}:Release):CallSource|undefined{
-  const bridge=nativeBridge() as Bridge|undefined
+export function useSlotSource({workspace,release}:Release,remote=false):CallSource|undefined{
+  const bridge=remote?undefined:nativeBridge() as Bridge|undefined
   const generation=bridge?.generation
   const [session,setSession]=useState<Session>()
   useLayoutEffect(()=>{

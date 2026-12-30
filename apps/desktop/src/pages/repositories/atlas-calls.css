@@ -1,0 +1,84 @@
+.atlas-references {min-width:0;font-size:13px;--gold:#526982;--night:#eef4fc;--line:white}
+.atlas-inline,.atlas-inline>span,.atlas-source-pages {
+  display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0
+}
+.atlas-inline {gap:8px 12px}
+.atlas-inline .atlas-chip {display:inline-flex;position:relative;max-width:100%}
+.atlas-inline .atlas-chip::before {
+  content:attr(data-initial);position:absolute;left:2px;top:50%;transform:translateY(-50%);
+  width:16px;height:16px;line-height:16px;pointer-events:none;border-radius:50%;text-align:center;
+  font-size:9px;font-weight:600
+}
+.atlas-inline .document-chip {
+  display:inline-flex;align-items:center;max-width:100%;min-height:20px;
+  padding:2px 7px 2px 22px;background:#f4f5f7;font-size:11px;overflow-wrap:anywhere;white-space:normal
+}
+.atlas-inline .document-chip svg {display:none}
+main.workspace-shell[data-glass] .atlas-references h2 {margin:13px 0 0}
+.atlas-references h2 button {display:flex;align-items:center;gap:7px;font-size:12px;color:#616b7b;font-weight:450;padding:4px}
+.atlas-references h2 button svg {width:13px;height:13px}
+.atlas-references h2 button span[aria-hidden] span {width:20px;height:20px;font-size:10px;font-weight:550}
+.atlas-inline>span .atlas-chip::before,.atlas-references h2 button span[aria-hidden] span {color:#446c9f;background:#e4efff}
+.atlas-inline>span:nth-child(2) .atlas-chip::before,.atlas-references h2 button span[aria-hidden] span:nth-child(2) {color:#a76732;background:#fff0df}
+.atlas-inline>span:nth-child(3) .atlas-chip::before,.atlas-references h2 button span[aria-hidden] span:nth-child(3) {color:#6950a8;background:#eee9ff}
+.atlas-references>[data-state=closed]+.atlas-source-pages {display:none}
+.atlas-references ol:not([hidden]) {max-height:300px;overflow:auto;scrollbar-width:thin}
+main.workspace-shell[data-glass] .atlas-references ol li {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;
+  position:relative;padding:4px;border:0;gap:12px;margin:0;box-shadow:none;background:transparent
+}
+.atlas-references ol li:hover {background:#f6f8fb}
+.atlas-references ol li p,.atlas-references ol li code {font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atlas-references ol li button {position:static;justify-content:space-between;min-width:0}
+.atlas-references ol li button::after {content:'';position:absolute;inset:0}
+.atlas-source-pages {justify-content:flex-end;font-size:12px;color:#657385}
+@media (prefers-reduced-motion:no-preference){
+  .atlas-references ol:not([hidden]),.atlas-references>[data-state=closed] h2 button>span:first-child {
+    animation:atlas-show-sources .18s ease-out
+  }
+  @keyframes atlas-show-sources {from {opacity:0;transform:translateY(-4px)}}
+}
+
+.repo-atlas .atlas-body>[role=tabpanel]:not([hidden]):has(>.callView) {
+  display:flex;flex-direction:column;align-items:stretch;
+  height:100%;box-sizing:border-box;padding:6px 0 0
+}
+.repo-atlas .atlas-body>[role=tabpanel]:has(>.callView)>button {align-self:flex-start;flex:none}
+.repo-atlas .callView {
+  display:grid;grid-template-rows:auto auto minmax(128px,1fr);
+  flex:1 1 0;min-height:0;min-width:0;margin-top:6px
+}
+.repo-atlas .callView .strip,.repo-atlas .callView .strip [role=tablist] {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.repo-atlas .callView .strip .grow {flex:1}
+.repo-atlas .callView .strip [role=tab][data-state=active] {background:#edf2fc;color:#2e58aa}
+.repo-atlas .callView .path {display:flex;align-items:center;flex-wrap:wrap;margin:8px 0;color:#506080;max-height:20vh;overflow:auto}
+.repo-atlas .callView .path button,.repo-atlas .callView .symbols button {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:30px}
+.repo-atlas .callView .branches {display:grid;grid-template-columns:minmax(0,1fr) clamp(200px,22%,320px);grid-template-rows:minmax(0,1fr);min-height:0;min-width:0;gap:16px}
+.repo-atlas .callView .symbols {min-width:0;min-height:0;overflow:auto;overflow-wrap:anywhere;scrollbar-width:thin}
+.repo-atlas .callView .symbols>[data-slot=button] {width:100%;justify-content:flex-start;gap:7px;padding-inline:8px;font-size:12px}
+.repo-atlas .callView .symbols>strong,.repo-atlas .callView .symbols>small,.repo-atlas .callView .symbols>code {display:block;padding:6px 8px}
+.repo-atlas .callView .symbols>small,.repo-atlas .callView .treeBox>small {color:var(--atlas-muted);font-size:12px}
+.repo-atlas .callView .symbols>small:not(:first-child) {margin-top:8px}
+.repo-atlas .callView .symbols>code {font-size:12px}
+.repo-atlas .callView .treeBox {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.repo-atlas .callView .treeViewport {flex:1 1 0;min-height:0;overflow:hidden}
+.repo-atlas .callView .treeBox .rc-tree-treenode {display:flex;align-items:center;line-height:32px;height:32px}
+.repo-atlas .callView .treeBox .rc-tree-indent-unit {width:14px;display:inline-block}
+.repo-atlas .callView .treeBox .rc-tree-indent-unit:nth-child(n+7) {display:none}
+.repo-atlas .callView .treeBox .rc-tree-switcher {background:none!important;display:inline-grid;place-items:center;height:28px;width:23px;flex:none;cursor:pointer}
+.repo-atlas .callView .treeBox .rc-tree-switcher-noop {cursor:default}
+.repo-atlas .callView .treeBox .rc-tree-switcher_open svg {transform:rotate(90deg)}
+.repo-atlas .callView .treeBox .rc-tree-node-content-wrapper {
+  display:inline-flex;flex:1;min-width:0;padding:0 8px;height:31px;line-height:31px;
+  border:0;box-shadow:none;opacity:1;border-radius:8px
+}
+.repo-atlas .callView .treeBox .rc-tree-node-content-wrapper:hover {background:#f5f7fb}
+.repo-atlas .callView .treeBox .rc-tree-node-selected {background:#eaf2ff;color:#285ca5}
+.repo-atlas .callView .treeBox .rc-tree-title {display:block;width:100%}
+.repo-atlas .callView .treeTitle {display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;font:13px/31px ui-monospace,monospace}
+.repo-atlas .callView .treeTitle small {max-width:52%;font:12px var(--font-sans);color:var(--atlas-muted)}
+.repo-atlas .callView .treeTitle>* {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container repo-list (max-width:640px){
+  .repo-atlas .callView .branches {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(96px,1fr) fit-content(38%);gap:8px}
+  .repo-atlas .callView .treeTitle small {display:none}
+}

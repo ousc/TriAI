@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {ServiceError} from '../../api/contracts'
@@ -97,7 +98,7 @@ test('pinning uses full commits, failure is redacted and does not advance publis
   await screen.findByText(/网络不可用/)
   click('添加跟踪')
   change('跟踪标识','pinned')
-  change('跟踪方式','commit')
+  selectChoice(screen.getByLabelText('跟踪方式'),'commit')
   expect(screen.queryByText(/提交号须为/)).toBeNull()
   change('构建配置标识','release')
   change('依赖快照标识','deps3')

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 #[cfg(not(windows))]
 use std::path::Component;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -12,6 +13,19 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::Manager;
 
 mod refs;
+mod mirror;
+pub mod storage;
+pub mod browse; pub mod pulls; pub mod remote; pub mod model; pub mod acp;
+mod import;
+// Bound the serialized payload, independently of repository count.
+const MAX_SELECTION_BYTES: usize = 16 * 1024 * 1024;
+
+fn check_payload(value: &impl serde::Serialize) -> Reply<()> {
+    if serde_json::to_vec(value).map_err(|_| "BAD_FRAME")?.len() > MAX_SELECTION_BYTES {
+        return Err("LIMIT");
+    }
+    Ok(())
+}
 mod record;
 mod bootstrap;
 #[cfg(windows)]
@@ -20,7 +34,24 @@ mod windows_root;
 use windows_root::Root;
 
 #[cfg(installed_bootstrap)]
-pub(crate) use bootstrap::install_roots;
+mod extension;
+#[cfg(installed_bootstrap)]
+pub(crate) use extension::install_roots;
+
+pub(crate) fn active_data(data: PathBuf) -> PathBuf {
+    #[cfg(installed_bootstrap)]
+    if let Some(active) = extension::active() {
+        if active.base == data { return active.data.clone(); }
+    }
+    data
+}
+fn selection_dir(root: PathBuf) -> PathBuf {
+    #[cfg(installed_bootstrap)]
+    if let Some(active) = extension::active() {
+        return active.selection.clone();
+    }
+    root.join("selection")
+}
 #[cfg(all(installed_bootstrap, any(target_os = "macos", windows)))]
 pub(crate) use bootstrap::grant::approved_source;
 
@@ -52,7 +83,7 @@ pub(crate) fn installed_host() -> bool {
 
 // An unpinned standalone host may intentionally support selection alone.
 pub fn startup(config: impl FnOnce() -> Option<PathBuf>) -> Startup {
-    let can_open = || config().is_some_and(|root| open_enabled(&root.join("selection")));
+    let can_open = || config().is_some_and(|root| open_enabled(&selection_dir(root)));
     #[cfg(installed_bootstrap)]
     if installed_host() {
         return match bootstrap::installed_build_available() {
@@ -210,29 +241,59 @@ impl Root {
             identity,
         })
     }
+}
 
-    fn same(&self, other: &Self) -> bool {
-        #[cfg(unix)]
-        if self.identity == other.identity { return true; }
-        self.path == other.path
+// Compare both the spelling and native identity (hard links and aliases).
+#[derive(Default)]
+struct RootIndex {
+    paths: HashSet<PathBuf>,
+    #[cfg(any(unix, windows))]
+    identities: HashSet<(u64, u128)>,
+}
+
+impl RootIndex {
+    fn contains(&self, root: &Root) -> bool {
+        #[cfg(any(unix, windows))]
+        if self.identities.contains(&(root.identity.0, u128::from(root.identity.1))) {
+            return true;
+        }
+        self.paths.contains(&root.path)
+    }
+
+    fn insert(&mut self, root: &Root) {
+        self.paths.insert(root.path.clone());
+        #[cfg(any(unix, windows))]
+        self.identities.insert((root.identity.0, u128::from(root.identity.1)));
     }
 }
 
-// A reloaded record can identify a publication. Only a successful save in
-// this document can carry native picker authority.
+// Picker handles never survive a reload. Only verified managed copies can
+// supply replacement handles when an unpublished build resumes.
 struct Receipt {
     profile: Value,
     picks: Vec<(Root, Value)>,
 }
 
 struct State {
+    source: Option<Arc<browse::Tree>>,
     document: Option<Arc<()>>,
     pending: bool,
     reader_ready: bool,
+    #[cfg(installed_bootstrap)]
+    extension: Option<(Value, Arc<Session>)>,
     published_only: bool,
     roots: Vec<(Root, Value)>,
+    index: RootIndex,
     // Full private profile behind the last receipt, never the WebView summary.
     expected: Option<Receipt>,
+}
+
+impl State {
+    fn clear_roots(&mut self) {
+        self.source = None;
+        self.roots.clear();
+        self.index = RootIndex::default();
+    }
 }
 
 pub struct Session(Mutex<State>);
@@ -243,8 +304,12 @@ impl Session {
             document: allowed.then(|| Arc::new(())),
             pending: false,
             reader_ready: false,
+            #[cfg(installed_bootstrap)]
+            extension: None,
             published_only: false,
             roots: Vec::new(),
+            source: None,
+            index: RootIndex::default(),
             expected: None,
         }))
     }
@@ -257,8 +322,13 @@ impl Session {
 
     pub fn reset(&self) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.roots.clear();
+        state.clear_roots();
         state.expected = None;
+        #[cfg(installed_bootstrap)]
+        if let Some((_, draft)) = state.extension.as_mut() {
+            draft.close();
+            *draft = Arc::new(Session::new(true));
+        }
         if state.document.is_some() { state.document = Some(Arc::new(())); }
     }
 
@@ -266,7 +336,9 @@ impl Session {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.document = None;
         state.reader_ready = false;
-        state.roots.clear();
+        #[cfg(installed_bootstrap)]
+        if let Some((_, draft)) = state.extension.take() { draft.close(); }
+        state.clear_roots();
         state.expected = None;
     }
 
@@ -292,7 +364,6 @@ impl Session {
         {
             let state = op.current()?;
             if state.expected.is_some() { return Err("STALE"); }
-            if state.roots.len() >= 2 { return Err("LIMIT"); }
         }
         Ok(op)
     }
@@ -314,13 +385,26 @@ impl Pending {
         Ok(state)
     }
 
+    #[cfg(test)]
     fn accept(self, root: Root, metadata: Value) -> Reply<Value> {
+        self.accept_batch(vec![(root, metadata)], false)
+    }
+
+    fn accept_batch(self, items: Vec<(Root, Value)>, many: bool) -> Reply<Value> {
         let mut state = self.current()?;
-        if state.roots.iter().any(|(existing, _)| existing.same(&root)) {
-            return Err("DUPLICATE");
+        if items.is_empty() || (!many && items.len() != 1) { return Err("BAD_FRAME"); }
+        let mut incoming = RootIndex::default();
+        for (root, _) in &items {
+            if state.index.contains(root) || incoming.contains(root) { return Err("DUPLICATE"); }
+            incoming.insert(root);
         }
-        state.roots.push((root, metadata.clone()));
-        Ok(metadata)
+        let result = if many { Value::Array(items.iter().map(|(_, v)| v.clone()).collect()) }
+            else { items[0].1.clone() };
+        state.index.paths.extend(incoming.paths);
+        #[cfg(any(unix, windows))]
+        state.index.identities.extend(incoming.identities);
+        state.roots.extend(items);
+        Ok(result)
     }
 
     #[cfg(all(test, unix))]
@@ -328,14 +412,36 @@ impl Pending {
         self.save_checked(dir, choices, |_| Ok(()))
     }
 
+    fn materialize(&self, picks: Vec<(Root,Value)>, choices: &[Value]) -> Reply<(Vec<(Root,Value)>,Vec<Value>)> {
+        let mut copies=Vec::with_capacity(picks.len());
+        let mut rows=Vec::with_capacity(picks.len());
+        let mut seen=HashSet::new();
+        #[cfg(not(test))]
+        let base=storage::base()?;
+        for ((root, offered),choice) in picks.into_iter().zip(choices) {
+            drop(self.current()?);
+            let selected=pinned(&root,&offered,choice)?;
+            #[cfg(test)]
+            let base={
+                let path=root.path.parent().ok_or("BAD_SOURCE")?.join("test-managed");
+                std::fs::create_dir_all(&path).map_err(|_| "UNAVAILABLE")?;
+                path
+            };
+            let (root,offered)=mirror::ensure(&base,&selected)?;
+            if !seen.insert(root.identity) {return Err("DUPLICATE");}
+            rows.push(pinned(&root,&offered,&selected)?);
+            copies.push((root,offered));
+        }
+        Ok((copies,rows))
+    }
+
     fn save_checked(&self, dir: &Path, choices: &[Value], check: impl FnOnce(&Value) -> Reply<()>) -> Reply<Value> {
         let roots = self.current()?.roots.clone();
         if roots.is_empty() || roots.len() != choices.len() { return Err("STALE"); }
         vacant(dir)?;
-        let repositories = roots.iter().zip(choices)
-            .map(|((root, offered), choice)| pinned(root, offered, choice))
-            .collect::<Reply<Vec<_>>>()?;
+        let (roots,repositories)=self.materialize(roots, choices)?;
         let profile = json!({"schema":"triai-selection/1","repositories":repositories});
+        check_payload(&profile)?;
         let receipt = summary(&profile)?;
         #[cfg(windows)]
         let retain = build_enabled();
@@ -343,7 +449,7 @@ impl Pending {
         // No lock is held while inspecting Git or awaiting user interaction.
         let mut state = self.current()?;
         record::create_checked(dir, &profile, || check(&profile))?;
-        state.roots.clear();
+        state.clear_roots();
         // A save-only session must release the Windows directory handles
         // immediately so the user can move the repository after saving.
         #[cfg(windows)]
@@ -414,15 +520,46 @@ impl Pending {
         Ok(paths)
     }
 
+    // A persisted selection authorizes its managed copies only. Recheck the
+    // complete record after disk I/O before retaining any handles for build.
+    fn build_roots(&self, dir: &Path, expected: &Value) -> Reply<Vec<PathBuf>> {
+        let restore = {
+            let state = self.current()?;
+            if state.published_only { return Err("FORBIDDEN"); }
+            let receipt = state.expected.as_ref().ok_or("STALE")?;
+            if receipt.profile != *expected { return Err("STALE"); }
+            receipt.picks.is_empty()
+        };
+        if !restore { return self.confirmed_roots(expected); }
+        let rows = expected["repositories"].as_array().ok_or("STALE")?;
+        if rows.is_empty() { return Err("STALE"); }
+        let mut picks = Vec::with_capacity(rows.len());
+        let mut paths = Vec::with_capacity(rows.len());
+        let mut seen = RootIndex::default();
+        for row in rows {
+            drop(self.current()?);
+            let (root, offered) = mirror::restore(row).map_err(|_| "NO_GRANT")?;
+            if seen.contains(&root) { return Err("STALE"); }
+            seen.insert(&root);
+            paths.push(root.path.clone());
+            picks.push((root, offered));
+        }
+        if self.build_profile(dir)? != *expected { return Err("STALE"); }
+        let mut state = self.current()?;
+        if state.published_only { return Err("FORBIDDEN"); }
+        state.expected.as_mut().ok_or("STALE")?.picks = picks;
+        Ok(paths)
+    }
+
     fn build(&self, dir: &Path, api_slot: bool) -> Reply<Value> {
         if !build_enabled() { return Err("FORBIDDEN"); }
         let expected = self.build_profile(dir)?;
         // An explicit host owns its repository grants. The installed
-        // bootstrap gets only roots from this document's picker and save.
+        // bootstrap gets only validated, managed roots from the saved selection.
         let roots = if std::env::var_os("TRIAI_INITIAL_HOST").is_some() {
             Vec::new()
         } else {
-            self.confirmed_roots(&expected)?
+            self.build_roots(dir, &expected)?
         };
         // No lock held across process startup or polling. The reservation
         // excludes other commands, and reload/close invalidate its document.
@@ -435,10 +572,7 @@ impl Pending {
             if let Some(receipt) = &mut self.current()?.expected { receipt.picks.clear(); }
         }
         drop(self.current()?);
-        let receipt = result.map_err(|code| match code {
-            "STALE" | "BUSY" | "FORBIDDEN" | "BAD_FRAME" => code,
-            _ => "UNAVAILABLE",
-        })?;
+        let receipt = result.map_err(bootstrap::safe_error)?;
         build_receipt(receipt)
     }
 
@@ -457,8 +591,13 @@ impl Pending {
         let mut state = self.current()?;
         state.document = None;
         state.reader_ready = true;
+        #[cfg(installed_bootstrap)]
+        if installed_host() {
+            state.extension = state.expected.as_ref()
+                .map(|saved| (saved.profile.clone(), Arc::new(Session::new(true))));
+        }
         state.expected = None;
-        state.roots.clear();
+        state.clear_roots();
         Ok(())
     }
 
@@ -472,7 +611,7 @@ impl Pending {
         if let Some(receipt) = &mut state.expected { receipt.picks.clear(); }
         let expected = state.expected.as_ref().map(|receipt| &receipt.profile);
         record::clear_if_checked(dir, expected, || expected.map_or(Ok(()), check))?;
-        state.roots.clear();
+        state.clear_roots();
         state.expected = None;
         Ok(true)
     }
@@ -499,11 +638,21 @@ fn build_receipt(value: Value) -> Reply<Value> {
     Ok(value)
 }
 
+fn allowed_dirs(value: &Value) -> Reply<Vec<String>> {
+    let dirs: Vec<String> = serde_json::from_value(value.clone()).map_err(|_| "BAD_FRAME")?;
+    if !triai_core::workspace::directories::valid(&dirs) { return Err("BAD_FRAME"); }
+    Ok(dirs)
+}
+
+fn selected_summary(row: &Value) -> Value {
+    let mut item = json!({"name":row["name"],"branch":row["branch"],"commit":row["commit"]});
+    if let Some(dirs) = row.get("includeDirs") { item["includeDirs"] = dirs.clone(); }
+    item
+}
+
 fn summary(profile: &Value) -> Reply<Value> {
     let repositories = profile["repositories"].as_array().ok_or("BAD_REPOSITORY")?;
-    let items: Vec<_> = repositories.iter().map(|r| json!({
-        "name":r["name"], "branch":r["branch"], "commit":r["commit"]
-    })).collect();
+    let items: Vec<_> = repositories.iter().map(selected_summary).collect();
     Ok(json!({"repositories":items}))
 }
 
@@ -516,10 +665,15 @@ fn pinned(root: &Root, offered: &Value, choice: &Value) -> Reply<Value> {
     if &Root::resolve(&root.path)? != root { return Err("STALE"); }
     let current = refs::inspect(&root.path).map_err(|_| "BAD_REPOSITORY")?;
     if &current != offered || &Root::resolve(&root.path)? != root { return Err("STALE"); }
-    Ok(json!({
+    let mut row = json!({
         "path":root.path, "device":root.identity.0.to_string(), "inode":root.identity.1.to_string(),
         "name":current["name"], "branch":choice["branch"], "commit":choice["commit"]
-    }))
+    });
+    if let Some(value) = choice.get("includeDirs") {
+        let dirs = allowed_dirs(value)?;
+        if !dirs.is_empty() { row["includeDirs"] = json!(dirs); }
+    }
+    Ok(row)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -527,11 +681,13 @@ fn pinned(_: &Root, _: &Value, _: &Value) -> Reply<Value> { Err("FORBIDDEN") }
 
 fn selections(body: &InvokeBody) -> Reply<Vec<Value>> {
     let rows = crate::boundary::payload(body, "selections")?.as_array().ok_or("BAD_FRAME")?;
-    if !(1..=2).contains(&rows.len()) { return Err("BAD_FRAME"); }
+    if rows.is_empty() { return Err("BAD_FRAME"); }
+    check_payload(rows)?;
     for row in rows {
         let branch = row["branch"].as_str().ok_or("BAD_FRAME")?;
         let hash = row["commit"].as_str().ok_or("BAD_FRAME")?;
-        if row.as_object().is_none_or(|m| m.len() != 2)
+        if let Some(dirs) = row.get("includeDirs") { allowed_dirs(dirs)?; }
+        if row.as_object().is_none_or(|m| m.len() != 2 + usize::from(m.contains_key("includeDirs")))
             || branch.is_empty() || branch.len() > 255 || branch.chars().any(char::is_control)
             || !matches!(hash.len(), 40 | 64)
             || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -544,7 +700,7 @@ fn selections(body: &InvokeBody) -> Reply<Vec<Value>> {
 
 fn directory(webview: &tauri::Webview) -> Reply<PathBuf> {
     webview.app_handle().path().app_config_dir()
-        .map(|root| root.join("selection")).map_err(|_| "UNAVAILABLE")
+        .map(selection_dir).map_err(|_| "UNAVAILABLE")
 }
 
 fn no_args(body: &InvokeBody) -> Reply<()> {
@@ -580,6 +736,59 @@ fn authorize_edit(webview: &tauri::Webview, bridge: &Bridge) -> Reply<()> {
     Ok(())
 }
 
+async fn choose(webview: &tauri::Webview, source: import::Source) -> Reply<Option<import::Selection>> {
+    let selection = match source {
+        import::Source::Local(multiple) => {
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_parent(&webview.window()).set_title("选择 Git 仓库");
+            let selected = if multiple { dialog.pick_folders().await }
+                else { dialog.pick_folder().await.map(|folder| vec![folder]) };
+            let Some(folders) = selected else { return Ok(None); };
+            if folders.is_empty() { return Ok(None); }
+            import::Selection::Paths(folders.into_iter().map(|f| f.path().to_owned()).collect())
+        }
+        import::Source::Scan => {
+            let Some(folder) = rfd::AsyncFileDialog::new()
+                .set_parent(&webview.window())
+                .set_title("选择父目录 · 扫描直接子目录中的 Git 仓库")
+                .pick_folder().await else { return Ok(None); };
+            import::Selection::Scan(folder.path().to_owned())
+        }
+        import::Source::Remote(urls, pin) => {
+            let cache = storage::base()?.join("imports");
+            let targets = match &pin {
+                Some(target) => format!("{} · {}\n{}", urls[0], target.branch, target.commit),
+                None => urls.join("\n"),
+            };
+            let detail = format!(
+                "允许 TriAI 拉取以下 {} 个仓库？\n\n{}\n\nSSH 连接会使用本机密钥和已信任的主机记录。",
+                urls.len(), targets,
+            );
+            if rfd::AsyncMessageDialog::new().set_parent(&webview.window())
+                .set_title("添加远程 Git 仓库")
+                .set_description(detail)
+                .set_buttons(rfd::MessageButtons::YesNo).show().await != rfd::MessageDialogResult::Yes
+            { return Ok(None); }
+            import::Selection::Remote(cache, urls, pin)
+        }
+    };
+    Ok(Some(selection))
+}
+
+#[tauri::command]
+pub async fn triai_setup_extend(
+    webview: tauri::Webview,
+    bridge: tauri::State<'_, Arc<Bridge>>,
+    session: tauri::State<'_, Arc<Session>>,
+    op: String, params: Value,
+) -> Reply<Value> {
+    trusted_document(&webview)?;
+    #[cfg(installed_bootstrap)]
+    { extension::invoke(webview, bridge.inner().clone(), session.inner().clone(), op, params).await }
+    #[cfg(not(installed_bootstrap))]
+    { let _ = (bridge, session, op, params); Err("FORBIDDEN") }
+}
+
 #[tauri::command]
 pub async fn triai_setup_pick(
     webview: tauri::Webview,
@@ -588,7 +797,7 @@ pub async fn triai_setup_pick(
     request: Request<'_>,
 ) -> Reply<Value> {
     authorize_edit(&webview, &bridge)?;
-    no_args(request.body())?;
+    let source = import::Source::decode(request.body())?;
     let pick = session.inner().begin()?;
     let dir = directory(&webview)?;
     let check = dir.clone();
@@ -596,24 +805,20 @@ pub async fn triai_setup_pick(
         .await.map_err(|_| "UNAVAILABLE")??;
     authorize_edit(&webview, &bridge)?;
     drop(pick.current()?);
-    let selected = rfd::AsyncFileDialog::new()
-        .set_parent(&webview.window())
-        .set_title("选择 Git 仓库")
-        .pick_folder().await;
+    let many = !matches!(&source, import::Source::Local(false));
+    let Some(selection) = choose(&webview, source).await? else { return Ok(Value::Null); };
     authorize_edit(&webview, &bridge)?;
     drop(pick.current()?);
-    let Some(folder) = selected else { return Ok(Value::Null); };
-    let path = folder.path().to_owned();
-    let inspected = tauri::async_runtime::spawn_blocking(move || {
+    let (pick, items, mut batch) = tauri::async_runtime::spawn_blocking(move || {
         vacant(&dir)?;
-        let root = Root::resolve(&path)?;
-        let metadata = refs::inspect(&root.path).map_err(|_| "BAD_REPOSITORY")?;
-        if Root::resolve(&path)? != root { return Err("STALE"); }
-        Ok::<_, &'static str>((root, metadata))
-    }).await.map_err(|_| "UNAVAILABLE")?;
+        let (items, batch) = selection.inspect(&pick)?;
+        vacant(&dir)?;
+        Ok::<_, &'static str>((pick, items, batch))
+    }).await.map_err(|_| "UNAVAILABLE")??;
     authorize_edit(&webview, &bridge)?;
-    let (root, metadata) = inspected?;
-    pick.accept(root, metadata)
+    let result = pick.accept_batch(items, many)?;
+    if let Some(batch) = &mut batch { batch.keep(); }
+    Ok(result)
 }
 
 async fn profile_action<T: Send + 'static>(
@@ -828,8 +1033,10 @@ mod tests {
         let row = json!({"branch":"main","commit":"a".repeat(40)});
         let valid = json!({"selections":[row]});
         assert_eq!(selections(&InvokeBody::Json(valid.clone())), Ok(vec![row.clone()]));
+        let full = vec![row.clone(); 1_000];
+        assert_eq!(selections(&InvokeBody::Json(json!({"selections":full}))), Ok(full));
         for bad in [
-            json!({"selections":[]}), json!({"selections":[row,row,row]}),
+            json!({"selections":[]}),
             json!({"selections":[row],"path":"/tmp"}),
             json!({"selections":[{"branch":"main","commit":"a".repeat(40),"path":"/tmp"}]}),
             json!({"selections":[{"branch":"main","commit":"A".repeat(40)}]}),
@@ -847,6 +1054,33 @@ mod tests {
         std::fs::create_dir_all(git.join("refs/heads")).unwrap();
         std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         std::fs::write(git.join("refs/heads/main"), format!("{oid}\n")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_uses_only_direct_unlinked_children_and_commits_the_batch_atomically() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().canonicalize().unwrap();
+        let session = Arc::new(Session::new(true));
+        let oid = "a".repeat(40);
+        repo(&parent.join("other/nested"), &oid);
+        std::os::unix::fs::symlink(parent.join("other/nested"), parent.join("alias")).unwrap();
+        let scan = || {
+            let pending = session.begin()?;
+            let (rows, _) = import::Selection::Scan(parent.clone()).inspect(&pending)?;
+            pending.accept_batch(rows, true)
+        };
+        assert_eq!(scan(), Err("NO_REPOSITORIES"));
+        for name in ["z", "b"] { repo(&parent.join(name), &oid); }
+        let rows = scan().unwrap();
+        assert_eq!(rows[0]["name"], "b");
+        assert_eq!(rows[1]["name"], "z");
+        assert_eq!(scan(), Err("DUPLICATE"));
+        for i in 0..36 {
+            repo(&parent.join(format!("extra-{i}")), &oid);
+        }
+        assert_eq!(scan().unwrap().as_array().unwrap().len(), 36);
+        assert_eq!(session.0.lock().unwrap().roots.len(), 38);
     }
 
     #[cfg(unix)]
@@ -892,6 +1126,30 @@ mod tests {
         assert_eq!(fresh.reserve().unwrap().clear(&dir), Ok(true));
         assert_eq!(fresh.reserve().unwrap().saved(&dir), Ok(Value::Null));
         assert_eq!(vacant(&dir), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restored_profile_cannot_grant_a_plain_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let dir = base.join("selection");
+        let checkout = base.join("app");
+        let oid = "a".repeat(40);
+        repo(&checkout, &oid);
+        let root = Root::resolve(&checkout).unwrap();
+        let profile = json!({"schema":"triai-selection/1","repositories":[{
+            "path":checkout,"name":"app","branch":"main","commit":oid,
+            "device":root.identity.0.to_string(),"inode":root.identity.1.to_string()
+        }]});
+        record::create(&dir, &profile).unwrap();
+        let session = Arc::new(Session::new(true));
+        let pending = session.reserve().unwrap();
+        pending.saved(&dir).unwrap();
+        assert_eq!(pending.build_roots(&dir, &profile), Err("NO_GRANT"));
+        assert_eq!(pending.confirmed_roots(&profile), Err("STALE"));
+        pending.clear(&dir).unwrap();
+        assert_eq!(pending.build_roots(&dir, &profile), Err("STALE"));
     }
 
     #[cfg(unix)]
@@ -1077,7 +1335,7 @@ mod tests {
     }
 
     #[test]
-    fn only_two_distinct_native_choices_are_retained_in_order() {
+    fn distinct_native_choices_are_retained_in_order() {
         let tmp = tempfile::tempdir().unwrap();
         let first = tmp.path().canonicalize().unwrap();
         let dependency = first.join("dep");
@@ -1090,10 +1348,15 @@ mod tests {
         assert_eq!(select(&first), Ok(json!({"name":"repo"})));
         assert_eq!(select(&first), Err("DUPLICATE"));
         assert!(select(&dependency).is_ok());
-        assert_eq!(select(&first), Err("LIMIT"));
+        for index in 2..50 {
+            let next = first.join(format!("repo-{index}"));
+            std::fs::create_dir(&next).unwrap();
+            assert!(select(&next).is_ok());
+        }
+        assert_eq!(select(&first), Err("DUPLICATE"));
         {
             let state = session.0.lock().unwrap();
-            assert_eq!(state.roots.len(), 2);
+            assert_eq!(state.roots.len(), 50);
             assert_eq!(state.roots[0].0.path, first);
             assert_eq!(state.roots[1].0.path, dependency);
         }
@@ -1137,4 +1400,34 @@ mod tests {
             assert!(matches!(Root::resolve(&path), Err("BAD_REPOSITORY")));
         }
     }
+}
+
+#[tauri::command]
+pub fn triai_cli_path(webview: tauri::Webview) -> Reply<String> {
+    trusted_document(&webview)?;
+    let exe = std::env::current_exe().map_err(|_| "INSTALLATION")?;
+    let cli = exe.parent().ok_or("INSTALLATION")?.join(if cfg!(windows) {"triai.exe"} else {"triai"});
+    if !cli.is_file() || !cli.is_absolute() {return Err("INSTALLATION")}
+    cli.to_str().map(str::to_owned).ok_or("INSTALLATION")
+}
+
+#[tauri::command]
+pub async fn triai_clauses(
+    webview: tauri::Webview,
+    op: String,
+    provider: Option<String>,
+    model: String,
+    budget: Option<usize>,
+    limit: Option<usize>,
+    answers: Option<std::collections::BTreeMap<String, Option<usize>>>,
+    ids: Option<Vec<String>>, attempt: Option<String>,
+) -> Reply<Value> {
+    trusted_document(&webview)?;
+    let dir = directory(&webview)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        triai_daemon::clause_mailbox::dispatch(&dir, &op, provider.as_deref(), &model,
+            budget.unwrap_or(0), limit.unwrap_or(0), answers.unwrap_or_default(), ids.unwrap_or_default(), attempt.as_deref())
+    }).await.map_err(|_| "UNAVAILABLE")??;
+    trusted_document(&webview)?;
+    Ok(result)
 }

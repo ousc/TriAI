@@ -2,6 +2,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/reac
 import {afterEach,expect,test} from 'vitest'
 import {DecisionForm,type DecisionHost} from './DecisionForm'
 import {DiffPages} from '../../components/kokonutui/ai-diff-review'
+import {Disclosure} from '../../components/ui/Disclosure'
 
 afterEach(()=>{
   cleanup()
@@ -31,12 +32,15 @@ test.each([true,false])('only a verified receipt gets the success transition, va
 })
 
 test('expansion and paging retain focus, ignore collapsed content and honor both motion preferences',()=>{
-  const view=render(<details><summary>全文</summary>
+  const view=render(<Disclosure label="全文">
     <DiffPages label="原文" type="before" text={'文'.repeat(4096)+'尾'}/>
-  </details>)
-  const guard=':root:not([data-reduce-motion]) details[open] .tri-diff-fragment > [data-diff]'
+  </Disclosure>)
+  const guard=':root:not([data-reduce-motion]) [data-disclosure][data-state="open"] .tri-diff-fragment > [data-diff]'
   expect(document.querySelector(guard)).toBeNull()
-  fireEvent.click(screen.getByText('全文'))
+  const trigger=screen.getByRole('button',{name:'全文'})
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(trigger)
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
   const first=document.querySelector(guard)!
   const panel=view.container.querySelector<HTMLElement>('[tabindex="0"]')!
   panel.focus()

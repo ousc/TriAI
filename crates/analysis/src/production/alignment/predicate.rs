@@ -221,6 +221,16 @@ pub fn audit(d: &Duty, p: &Point, s: &Slice, pair: &Pair) -> Value {
         return json!({"scope":"unbound","proof":false});
     }
     if pair.status == "local_support"
+        && pair
+            .reasons
+            .iter()
+            .any(|v| v == "dependency_only_not_predicate_equivalence")
+    {
+        return json!({"version":VERSION,"scope":"dependency_to_grounded_predicate",
+          "witness":pair.reasons,"mapping":pair.mapping,"open_point":p.unknown,
+          "open_slice":s.unknown,"establishes_implementation":false});
+    }
+    if pair.status == "local_support"
         && guarded_slot(d, p, s).is_some_and(|local| local.mapping == pair.mapping)
     {
         let support = s
@@ -269,7 +279,7 @@ pub fn audit(d: &Duty, p: &Point, s: &Slice, pair: &Pair) -> Value {
     // Even a closed local comparison is not a closed program path. An
     // unobserved branch can still produce the same effect, or prevent it.
     json!({"version":VERSION,"scope":"conditional_local_predicate","bindings":bindings,
-      "comparison":domain,"conversions":casts,"program_bounds":{"lower":false,"upper":true},
+      "comparison":domain,"conversions":casts,"open_point":p.unknown,"open_slice":s.unknown,"scope_limits":pair.reasons,"program_bounds":{"lower":false,"upper":true},
       "unresolved_controls":p.controls.len()+s.controls.len(),"establishes_implementation":false})
 }
 
@@ -657,4 +667,291 @@ mod slot_tests {
             .push(role("control:false", expr, p.controls[0].clone()));
         assert_ne!(verify(&d, &p, &s).status, "local_support");
     }
+}
+
+// Structural support for an explicit count comparison. This is the
+// implication on reaching the comparison with representable counts, not a
+// statement about the caller, allocation limits, or delivery of a diagnostic.
+pub(super) fn count_guard(d: &Duty, p: &Point, s: &Slice) -> Option<Pair> {
+    if d.action != "length"
+        || d.modality != "must"
+        || d.stage != "compile"
+        || d.outcome != "diagnostic"
+        || !d.unknown.is_empty()
+        || !d.conditions.is_empty()
+        || !d.exceptions.is_empty()
+        || p.stage != "typecheck"
+        || p.outcome != "diagnostic-build"
+        || !binary_operands(p)
+        || !identifier(&d.subject)
+        || !inside(&p.guard, &p.guard)
+        || !inside(&p.effect, &p.effect)
+        || p.decl.end > p.guard.start
+        || p.guard.end > p.effect.start
+        || !p.truth
+        || p.unknown.iter().any(|x| {
+            !matches!(
+                x.as_str(),
+                "diagnostic-commit"
+                    | "preceding-branch-failed"
+                    | "conversion-domain"
+                    | "compound-guard"
+            )
+        })
+        || d.roles.iter().any(|r| {
+            matches!(
+                r.kind.as_str(),
+                "quantifier" | "disjunction" | "negation" | "conjunction"
+            )
+        })
+    {
+        return None;
+    }
+    let (declared, a) = one(&d.roles, "declared")?;
+    let (actual, b) = one(&d.roles, "actual")?;
+    let (_, owner) = one(&d.roles, "owner")?;
+    let (_, literal) = one(&d.roles, "literal")?;
+    let (_, conclusion) = one(&d.roles, "conclusion")?;
+    let (_, violation) = one(&d.roles, "violation")?;
+    let (_, mode) = one(&d.roles, "modality")?;
+    let (_, op) = one(&d.roles, "operator")?;
+    if !inside(&d.span, &conclusion.span)
+        || !inside(&d.span, &a.span)
+        || !inside(&d.span, &violation.span)
+        || [b, owner, literal, mode, op]
+            .iter()
+            .any(|r| !inside(&conclusion.span, &r.span))
+        || !identifier(&owner.span.text)
+        || !b.owner.contains(&owner.span.text)
+        || a.owner != d.subject
+        || a.unit != "count"
+        || b.unit != "count"
+        || a.span.start >= b.span.start
+        || violation.span.start < conclusion.span.end
+    {
+        return None;
+    }
+    let (x, decl) = one(&p.operands, "declared")?;
+    let (y, act) = one(&p.operands, "actual")?;
+    if x >= 2
+        || y >= 2
+        || decl.owner == act.owner
+        || [decl, act]
+            .iter()
+            .any(|r| !identifier(&r.owner) || r.unit != "count" || !inside(&p.guard, &r.span))
+    {
+        return None;
+    }
+    if p.guard.text.split_whitespace().collect::<String>()
+        != format!(
+            "{}{}{}",
+            p.operands[0].span.text, p.op, p.operands[1].span.text
+        )
+        .split_whitespace()
+        .collect::<String>()
+    {
+        return None;
+    }
+    let required = order_mask(&d.op)? ^ 7;
+    let observed = order_mask(&p.op)?;
+    if required != if x == 0 { observed } else { swapped(observed) } {
+        return None;
+    }
+    let field = decl.span.text.strip_prefix(&decl.owner)?;
+    if !matches!(
+        field,
+        "->size" | ".size" | "->length" | ".length" | ".count" | "->count"
+    ) || !evidence(s, x).any(|(k, r)| k == "field" && r.span == decl.span)
+    {
+        return None;
+    }
+    let mut defs = evidence(s, x).filter(|(k, r)| *k == "definition" && r.owner == decl.owner);
+    let (_, def) = defs.next()?;
+    if defs.next().is_some()
+        || !inside(&def.span, &def.span)
+        || def.span.start < p.decl.end
+        || def.span.end > p.guard.start
+    {
+        return None;
+    }
+    // Checked-cast adapter, CastingTemplate.h: CastToT<To, From>. The type
+    // argument is explicit. Require the actual pointer guard too.
+    let (callee, t) = def.span.text.split_once('<')?;
+    let (ty, rest) = t.split_once("*>(")?;
+    if !matches!(callee, "DynamicCast" | "dynamic_cast")
+        || !rest.ends_with(')')
+        || !["", "Ty", "Type"]
+            .iter()
+            .any(|suffix| ty == format!("{}{}", d.subject, suffix))
+        || !p.controls.iter().any(|c| {
+            inside(c, &p.guard)
+                && c.text.split_once("&&").is_some_and(|(receiver, test)| {
+                    receiver.trim() == decl.owner && test.trim() == p.guard.text
+                })
+        })
+    {
+        return None;
+    }
+    if !evidence(s, y)
+        .any(|(k, r)| k == "parameter" && r.span.text == act.owner && inside(&p.decl, &r.span))
+        || !evidence(s, y).any(|(k, r)| {
+            k == "type"
+                && r.owner == act.owner
+                && inside(&p.decl, &r.span)
+                && ["Lit", "Literal"].iter().any(|suffix| {
+                    r.span.text.trim_end_matches(['&', ' '])
+                        == format!("{}{}", owner.span.text, suffix)
+                })
+        })
+    {
+        return None;
+    }
+    let cast = conversion(act, y, s)?;
+    let body = cast["expression"].as_str()?.strip_suffix(".size()")?;
+    let member = body.strip_prefix(&act.owner)?.strip_prefix('.')?;
+    if !matches!(member, "children" | "elements" | "items")
+        || !evidence(s, y)
+            .any(|(k, r)| k == "field" && inside(&act.span, &r.span) && r.span.text == body)
+        || !p
+            .effect
+            .text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|t| t == act.owner)
+    {
+        return None;
+    }
+    let pair = Pair {
+        mapping: vec![(declared, x), (actual, y)],
+        status: "local_support".into(),
+        attempts: 1,
+        reasons: vec![
+            "conditional_count_guard_to_diagnostic_construction".into(),
+            "only_for_representable_counts_at_comparison".into(),
+            "no_report_or_entry_coverage_claim".into(),
+        ],
+        ..Default::default()
+    };
+    let check = compare(d, p, s, &pair)?;
+    (check["clause_implies_edge"] == true && check["edge_implies_clause"] == true).then_some(pair)
+}
+
+// LLVM IRBuilder integer comparison + disjunction + true successor.
+// Witnesses only the emitted comparison, never a thrown exception.
+pub(super) fn emitted_index(d: &Duty, p: &Point, s: &Slice) -> Option<Pair> {
+    if d.action != "index"
+        || d.stage != "runtime"
+        || d.outcome != "throw"
+        || !d.exceptions.is_empty()
+        || !d.unknown.is_empty()
+        || p.stage != "generation"
+        || p.outcome != "generate"
+        || !p.truth
+        || !s.unknown.is_empty()
+        || p.operands.len() != 2
+        || !p.unknown.iter().any(|x| x == "builder-path-conditional")
+        || !p.unknown.iter().all(|x| {
+            matches!(
+                x.as_str(),
+                "builder-path-conditional" | "generated-target-unobserved"
+            )
+        })
+    {
+        return None;
+    }
+    let (i, index) = one(&d.roles, "index")?;
+    let (n, limit) = one(&d.roles, "limit")?;
+    let (_, op) = one(&d.roles, "operator")?;
+    if index.unit != "index"
+        || limit.unit != "count"
+        || index.owner != d.subject
+        || limit.owner != d.subject
+        || !d
+            .conditions
+            .iter()
+            .any(|c| [index, limit, op].iter().all(|r| inside(c, &r.span)))
+        || d.roles
+            .iter()
+            .any(|r| matches!(r.kind.as_str(), "negation" | "disjunction" | "exception"))
+    {
+        return None;
+    }
+    let [or, branch, insert] = p.controls.as_slice() else {
+        return None;
+    };
+    if !or.text.starts_with("CreateOr(")
+        || !branch
+            .text
+            .trim_start_matches("(void)")
+            .starts_with("CreateCondBr(")
+        || !insert.text.starts_with("SetInsertPoint(")
+        || !(p.guard.end < or.start
+            && or.end < branch.start
+            && branch.end < insert.start
+            && insert.end < p.effect.start)
+        || !s
+            .calls
+            .iter()
+            .any(|c| c.confirmed && !c.id.starts_with("navigation:") && inside(&p.effect, &c.site))
+    {
+        return None;
+    }
+    let (x, lhs) = one(&p.operands, "index")?;
+    let (y, rhs) = one(&p.operands, "declared")?;
+    if lhs.unit != "index"
+        || rhs.unit != "count"
+        || lhs.span.text == rhs.span.text
+        || order_mask(&d.op)?
+            != if x == 0 {
+                order_mask(&p.op)?
+            } else {
+                swapped(order_mask(&p.op)?)
+            }
+    {
+        return None;
+    }
+    let opcode = match p.op.as_str() {
+        ">=" => "CreateICmpSGE",
+        ">" => "CreateICmpSGT",
+        "<=" => "CreateICmpSLE",
+        "<" => "CreateICmpSLT",
+        _ => return None,
+    };
+    if !s
+        .sources
+        .iter()
+        .any(|r| r.kind == "static-callee" && r.span.text == opcode && inside(&p.guard, &r.span))
+        || p.guard.text.split_whitespace().collect::<String>()
+            != format!(
+                "{opcode}({},{})",
+                p.operands[0].span.text, p.operands[1].span.text
+            )
+    {
+        return None;
+    }
+    for (j, b) in p.operands.iter().enumerate() {
+        if !inside(&p.guard, &b.span)
+            || !evidence(s, j).any(|(k, r)| {
+                k == "parameter" && r.span.text == b.span.text && inside(&p.decl, &r.span)
+            })
+            || !evidence(s, j).any(|(k, r)| {
+                k == "type"
+                    && r.owner == b.span.text
+                    && r.span.text.replace(' ', "") == "llvm::Value*"
+                    && inside(&p.decl, &r.span)
+            })
+        {
+            return None;
+        }
+    }
+    Some(Pair {
+        mapping: vec![(i, x), (n, y)],
+        status: "local_support".into(),
+        attempts: 1,
+        reasons: vec![
+            "signed_ir_comparison_to_true_successor".into(),
+            "requires_representable_signed_indices".into(),
+            "no_emission_or_runtime_execution_claim".into(),
+        ],
+        ..Default::default()
+    })
 }

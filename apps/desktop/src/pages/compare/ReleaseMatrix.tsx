@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import { Checkbox } from '../../components/ui/Fields'
 import {useId,useLayoutEffect,useRef,useState} from 'react'
 import {ChevronDown,Droplet,X} from 'lucide-react'
 import {ServiceError,type ErrorCode,type Release,type Service} from '../../api/contracts'
@@ -10,7 +12,7 @@ import {useWindow} from '../useWindow'
 // Relation arguments are local to each package. Group only within a column.
 // Pair-level conclusions come from the independently authorized compare call.
 const projections={
-  R01:['仓库','锁定修订',1,['工作区','仓库','修订']],
+  R01:['仓库','当前提交',1,['工作区','仓库','修订']],
   R11:['符号','声明引用',1,['构建目标','声明','引用']],
   R14:['符号','函数调用点',1,['构建目标','函数','调用点']],
   R18:['符号','派发实现',2,['构建目标','调用点','实现']],
@@ -69,12 +71,12 @@ export function Evidence({workspace,release,service,side,rule,args,expectedHoney
     }
     if(event.key==='Escape'&&receipt){event.preventDefault();close()}
   }}>
-    <button ref={button} type="button" data-call-toggle={rule==='R04'?true:undefined}
+    <UiButton ref={button} type="button" data-call-toggle={rule==='R04'?true:undefined}
       aria-expanded={!!receipt} aria-controls={receipt?panel:undefined}
       aria-label={[side,release,rule,args.join(', '),line.text,receipt?'收起蜜':'查看蜜'].join(' · ')}
       onClick={()=>receipt?close():void read()}>
       <Droplet aria-hidden="true"/><AIDiffReview {...line}/>{columns.join(' · ')}
-    </button>
+    </UiButton>
     {receipt&&<div id={panel} className="aux-card" aria-live="polite">
       {receipt==='loading'?<Notice>读取蜜…</Notice>:typeof receipt==='string'?
         <Feedback code={receipt} retry={()=>void read()}/>:<>
@@ -112,9 +114,9 @@ function RelationColumn(props:Column){
       {rows.map(args=><Evidence key={JSON.stringify(args)} {...props} args={args}/>)}
     </div>)}
     {page.busy?<div className="aux-line"><Notice>正在读取{side}…</Notice>
-      <button onClick={page.cancel}><X aria-hidden/>取消读取</button></div>:
+      <UiButton onClick={page.cancel}><X aria-hidden/>取消读取</UiButton></div>:
       page.failure?<Feedback code={page.failure} retry={page.more}/>:
-      page.cursor?<button onClick={page.more}><ChevronDown aria-hidden/>更多{side}记录</button>:
+      page.cursor?<UiButton onClick={page.more}><ChevronDown aria-hidden/>更多{side}记录</UiButton>:
       !page.rows.length&&<Notice>未收录 · {label}</Notice>}
   </section>
 }
@@ -127,13 +129,13 @@ export function ReleaseMatrix({workspace,left,right,service}:{workspace:string;l
     <h3>各发布收录的关系</h3>
     <div className="workspace-line">
       <Field label="按关系分组" value={selected} disabled={changesOnly}
-        onChange={event=>choose(event.target.value as Rule)}>
-        {['仓库','符号','关系'].map(group=><optgroup key={group} label={group}>
+        onValueChange={nextValue=>choose(nextValue as Rule)}>
+        {['仓库','符号','关系'].map(group=><Field.Group key={group} label={group}>
           {Object.entries(projections).filter(([,row])=>row[0]===group).map(([id,[,label]])=>
-            <option key={id} value={id}>{label} · {id}</option>)}
-        </optgroup>)}
+            <Field.Option key={id} value={id}>{label} · {id}</Field.Option>)}
+        </Field.Group>)}
       </Field>
-      <label><input type="checkbox" checked={changesOnly} onChange={event=>filter(event.target.checked)}/>仅看变化</label>
+      <label><Checkbox checked={changesOnly} onCheckedChange={filter}/>仅看变化</label>
     </div>
     <div className="aux-split">
       <RelationColumn key={JSON.stringify([workspace,left,selected,'left'])} side="基线" workspace={workspace} release={left} service={service} rule={selected}/>

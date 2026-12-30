@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { Notice } from '../../ui/Controls'
 import type {Capture,ParentGroup} from '../../api/traceTimeline'
 
@@ -34,8 +35,8 @@ export function CoverageDetail({report,locate}: {report:Coverage; locate:(id:str
     {chain.kind === 'unknown' ? <Notice>端点或关联依据不足</Notice> :
       <div className="workspace-line">
         <strong>{chain.kind === 'observed' ? '链路已观测' : '双端已观测，链路缺失'}</strong>
-        <button onClick={() => locate(chain.send)}>定位发送</button>
-        <button onClick={() => locate(chain.write)}>定位写入</button>
+        <UiButton onClick={() => locate(chain.send)}>定位发送</UiButton>
+        <UiButton onClick={() => locate(chain.write)}>定位写入</UiButton>
       </div>}
   </div>
 }

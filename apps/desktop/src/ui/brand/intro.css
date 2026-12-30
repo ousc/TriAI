@@ -1,0 +1,11 @@
+html:has(#intro[data-launch=true]),body:has(#intro[data-launch=true]){background:transparent!important;overflow:hidden}
+body:has(#intro:not([hidden])) #root{visibility:hidden}
+#intro{position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;overflow:hidden;cursor:pointer}
+#intro[data-launch=false]{background:radial-gradient(ellipse at 70% 100%,#45425c,#102137 65%,#0c1529)}
+#intro .splash{display:grid;place-items:center}
+#intro .crest{width:min(92vw,114vh);height:auto;max-height:96vh;filter:drop-shadow(0 6px 10px #090b2244);animation:crestExit .55s 7s both}
+#intro .orbit{transform-origin:400px 314px;animation:orbitSpin 27s linear infinite}
+#intro .skip{position:absolute;right:3%;bottom:4%;border-radius:12px;background:#0d1628ee;opacity:0;transition:opacity .18s}
+#intro:hover .skip,#intro:focus-within .skip{opacity:1}
+@keyframes orbitSpin{to{transform:rotate(360deg)}}
+@keyframes crestExit{to{opacity:0}}

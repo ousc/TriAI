@@ -5,6 +5,9 @@ compile_error!("Release builds require the embedded custom-protocol assets.");
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+#[cfg(any(target_os="macos",target_os="linux",windows))]
+mod activity;
+mod approval;
 mod boundary;
 #[cfg(installed_bootstrap)]
 mod integration;
@@ -32,6 +35,83 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 
 fn local(url: &tauri::Url) -> bool {
     origin::allows(origin::MAIN, url)
+}
+
+#[tauri::command]
+fn triai_window(window: tauri::WebviewWindow, action: String) -> Result<(), &'static str> {
+    if window.label()!=origin::MAIN || !window.url().is_ok_and(|url|local(&url)) {return Err("FORBIDDEN")}
+    match action.as_str() {
+        "drag" => window.start_dragging(),
+        "minimize" => window.minimize(),
+        "toggle" => if window.is_maximized().map_err(|_|"WINDOW")? {window.unmaximize()} else {window.maximize()},
+        "fullscreen" => window.set_fullscreen(!window.is_fullscreen().map_err(|_|"WINDOW")?),
+        "close" => window.close(),
+        _ => return Err("BAD_FRAME"),
+    }.map_err(|_|"WINDOW")
+}
+
+#[tauri::command]
+fn triai_intro_frame(window: tauri::WebviewWindow, finished: bool) {
+    if window.label() == origin::MAIN && window.url().is_ok_and(|url| local(&url)) {
+        if finished {
+            restore_workspace(&window);
+            return;
+        } else if !window.is_visible().unwrap_or(true) {
+            let _ = window.set_min_size(None::<tauri::LogicalSize<f64>>);
+            let _ = window.set_shadow(false);
+            let _ = window.set_size(tauri::LogicalSize::new(720.0, 480.0));
+            reveal_centered(window, 720., 480.);
+            return;
+        }
+        if !window.is_visible().unwrap_or(true) { let _ = window.show(); }
+    }
+}
+
+fn place_centered(window: &tauri::WebviewWindow, width: f64, height: f64) {
+    let Some(screen) = window.current_monitor().ok().flatten()
+        .or_else(|| window.primary_monitor().ok().flatten()) else {
+        let _ = window.center();
+        return;
+    };
+    let scale = screen.scale_factor();
+    let area = screen.work_area();
+    let mut size = tauri::LogicalSize::new(width, height).to_physical::<u32>(scale);
+    if let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) {
+        size.width += outer.width.saturating_sub(inner.width);
+        size.height += outer.height.saturating_sub(inner.height);
+    }
+    let x = area.position.x + area.size.width.saturating_sub(size.width) as i32 / 2;
+    let y = area.position.y + area.size.height.saturating_sub(size.height) as i32 / 2;
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+fn restore_workspace(window: &tauri::WebviewWindow) {
+    let compact = window.inner_size().ok().zip(window.scale_factor().ok())
+        .is_some_and(|(size, scale)| size.to_logical::<f64>(scale).width < 820.0);
+    if compact {
+        let _ = window.hide();
+    }
+    let _ = window.set_decorations(false);
+    let _ = window.set_shadow(true);
+    if compact {
+        let _ = window.set_min_size(Some(tauri::LogicalSize::new(820.0, 560.0)));
+        let _ = window.set_size(tauri::LogicalSize::new(1280.0, 820.0));
+    }
+    if compact || !window.is_visible().unwrap_or(true) {
+        reveal_centered(window.clone(), 1280., 820.);
+    }
+}
+
+fn reveal_centered(window: tauri::WebviewWindow, width: f64, height: f64) {
+    // macOS schedules both resizing and positioning on the main queue.
+    // Keep the window ordered out until both operations have settled.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(280));
+        place_centered(&window, width, height);
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        let _ = window.show();
+        let _ = window.set_focus();
+    });
 }
 
 fn first_launch(packaged: bool, bound: bool, configured: impl Fn(&str) -> bool) -> bool {
@@ -67,7 +147,7 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     if management_fd::protect_inherited().is_err() {
-        eprintln!("triAI 无法隔离仓库管理连接");
+        eprintln!("TriAI 无法隔离仓库管理连接");
         std::process::exit(1);
     }
     let bridge = std::sync::Arc::new(service::Bridge::default());
@@ -86,8 +166,10 @@ fn main() {
     let result = tauri::Builder::default()
         .manage(bridge.clone())
         .manage(repositories.clone())
-        .manage(session.clone())
+        .manage(session.clone()).manage(setup::acp::Connections::default()).manage(setup::remote::Connection::default())
         .invoke_handler(tauri::generate_handler![
+            triai_intro_frame, triai_window,
+            approval::triai_query_approval,
             boundary::triai_read, boundary::triai_cancel, repositories::triai_repository_sync,
             boundary::triai_revoke,
             boundary::triai_mcp_check,
@@ -96,13 +178,15 @@ fn main() {
             repositories::triai_repository_directory,
             repositories::triai_repository_bindings,
             repositories::triai_publication,
+            setup::browse::triai_browse_source, setup::browse::atlas::triai_atlas, setup::browse::usages::triai_usages, setup::browse::usages::triai_changes, setup::browse::triai_open_source_file, setup::browse::triai_manifest, setup::browse::bundle::triai_bundle, setup::storage::triai_storage, setup::triai_cli_path, setup::pulls::triai_pulls, setup::remote::triai_remote, setup::model::triai_model, setup::acp::triai_acp, setup::triai_clauses,
             setup::triai_setup_pick, setup::triai_setup_clear,
             setup::triai_setup_save, setup::triai_setup_saved, setup::triai_setup_build,
-            setup::triai_setup_open,
+            setup::triai_setup_open, setup::triai_setup_extend,
             boundary::triai_position_source,
             honey_file::triai_honey_file,
         ])
         .setup(move |app| {
+            setup::storage::init(&app.path().app_data_dir()?);
             // Keep this capability outside Tauri's automatically loaded directory.
             if repositories.granted(bridge.grant()).is_some()
                 && app.add_capability(include_str!("repositories-capability.json")).is_err()
@@ -117,7 +201,7 @@ fn main() {
             #[cfg(installed_bootstrap)]
             if setup_window && std::env::var_os("TRIAI_INITIAL_HOST").is_none() {
                 if let (Ok(resources), Ok(data)) = (app.path().resource_dir(), app.path().app_data_dir()) {
-                    setup::install_roots(resources, data);
+                    setup::install_roots(resources, data, app.path().app_config_dir().ok());
                 }
             }
             let setup::Startup { build: build_enabled, open: open_enabled, published_only, issue } = if setup_window {
@@ -132,6 +216,10 @@ fn main() {
             #[cfg(installed_bootstrap)]
             if setup_enabled && (build_enabled || open_enabled) && integration::enabled() {
                 app.add_capability(include_str!("integration-capability.json"))?;
+            }
+            #[cfg(installed_bootstrap)]
+            if setup_enabled && (build_enabled || open_enabled) {
+                app.add_capability(r#"{"identifier":"extend-collection","local":true,"webviews":["main"],"permissions":["allow-triai-setup-extend"]}"#)?;
             }
             if !setup_enabled {
                 session.close();
@@ -171,10 +259,17 @@ fn main() {
                 script
             });
             let window = WebviewWindowBuilder::new(app, origin::MAIN, WebviewUrl::App("index.html".into()))
-                .title("triAI · 代码知识库")
+                .disable_drag_drop_handler()
+                .title("TriAI · 代码知识库")
+                .transparent(true)
+                .background_color(tauri::window::Color(0, 0, 0, 0))
+                .center()
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(820.0, 560.0)
-                .initialization_script(include_str!("startup.js"));
+                .initialization_script(include_str!("startup.js"))
+                .initialization_script(approval::initializer());
+            #[cfg(not(feature = "offline-smoke"))]
+            let window = window.decorations(false).visible(false);
             let window = match bootstrap {
                 Some(script) => window.initialization_script(&script),
                 None if setup_enabled || issue.is_some() => {
@@ -238,6 +333,24 @@ fn main() {
             #[cfg(not(feature = "offline-smoke"))]
             let window = window.on_navigation(local);
             let main_window = window.build()?;
+            approval::attach(&main_window);
+            #[cfg(all(installed_bootstrap,not(feature="offline-smoke"),any(target_os="macos",target_os="linux",windows)))]
+            if let Ok(data)=app.path().app_data_dir(){
+                activity::attach(&main_window,bridge.clone(),setup::active_data(data));
+            }
+            // Restore native controls even if the webview cannot mount.
+            #[cfg(not(feature = "offline-smoke"))]
+            {
+                let launch = main_window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(8));
+                    if !launch.is_visible().unwrap_or(true) { let _ = launch.show(); }
+                    std::thread::sleep(std::time::Duration::from_secs(8));
+                    if launch.inner_size().ok().zip(launch.scale_factor().ok()).is_some_and(|(size, scale)| size.to_logical::<f64>(scale).width < 820.) {
+                        restore_workspace(&launch);
+                    }
+                });
+            }
             if setup_enabled {
                 #[cfg(all(target_os = "linux", not(feature = "offline-smoke")))]
                 if std::env::var_os("TRIAI_INITIAL_HOST").is_none() {
@@ -257,8 +370,9 @@ fn main() {
             Ok(())
         })
         .build(app_context())
-        .map(|app| app.run(move |_, event| {
+        .map(|app| app.run(move |app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<setup::acp::Connections>().shutdown();
                 exiting_session.close();
                 exiting_repositories.disconnect();
                 exiting.disconnect();
@@ -266,11 +380,11 @@ fn main() {
         }));
     if result.is_err() {
         #[cfg(debug_assertions)]
-        eprintln!("triAI startup failed");
+        eprintln!("TriAI startup failed");
         #[cfg(not(feature = "offline-smoke"))]
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("triAI 无法启动")
+            .set_title("TriAI 无法启动")
             .set_description("无法创建本地窗口。请检查系统 WebView 和安装文件。")
             .show();
         std::process::exit(1);

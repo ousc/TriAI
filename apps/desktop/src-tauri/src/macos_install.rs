@@ -78,8 +78,8 @@ fn destination() -> Option<Destination> {
 fn manual_help() {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Warning)
-        .set_title("请将 triAI 移到个人“应用程序”文件夹")
-        .set_description("在访达按 ⇧⌘H，打开或新建 Applications 文件夹，移入 triAI.app 后重新打开。")
+        .set_title("请将 TriAI 移到个人“应用程序”文件夹")
+        .set_description("在访达按 ⇧⌘H，打开或新建 Applications 文件夹，移入 TriAI 应用后重新打开。")
         .set_buttons(rfd::MessageButtons::OkCustom("退出".into()))
         .show();
 }
@@ -122,13 +122,13 @@ pub(super) fn show_location_warning() -> bool {
         return true;
     };
     let (label, instruction) = if target.create_manually {
-        ("打开个人目录", "请在个人目录中新建 Applications 文件夹，再将 triAI.app 移入并重新打开。")
+        ("打开个人目录", "请在个人目录中新建 Applications 文件夹，再将 TriAI 应用移入并重新打开。")
     } else {
-        ("打开文件夹", "移入 triAI.app 后重新打开。")
+        ("打开文件夹", "移入 TriAI 应用后重新打开。")
     };
     let choice = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Warning)
-        .set_title("请将 triAI 移到个人“应用程序”文件夹")
+        .set_title("请将 TriAI 移到个人“应用程序”文件夹")
         .set_description(instruction)
         .set_buttons(rfd::MessageButtons::OkCancelCustom(label.into(), "退出".into()))
         .show();

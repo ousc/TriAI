@@ -1,0 +1,110 @@
+import {expect,it} from 'vitest'
+import {stackLayers,stackLevel,stackModel} from './stackModel'
+import {readKnowledge} from './knowledge'
+
+const repo='demo',commit='a'.repeat(40)
+function snapshot(){
+  const paths=['lib/a.cj','lib/b.cj']
+  const architecture=paths.map((path,i)=>({
+    stage:'AR02',kind:'component',subject:'scope'+i,object:'name'+i,repo,status:'declared',condition:'',
+    evidence:[{file:{repo,commit,path},line:1,text:'package name'+i}],attrs:{kind:'package',members:JSON.stringify([path])},
+  }))
+  const links=[{source:repo,target:repo,sourceCommit:commit,targetCommit:commit,kind:'interface',
+    relation:'导入声明',resource:'导入声明 · name1.*',count:1,status:'verified',from:paths[0],line:2,text:'import name1.*',
+    to:paths[1],endLine:1,targetText:'package name1'}]
+  const texts=Object.fromEntries(paths.map((p,i)=>[[repo,commit,p].join('/'),'package name'+i+(i?'':'\nimport name1.*')]))
+  return {schema:'triai.atlas/1',release:commit,repositories:[{repo,commit,files:paths}],texts,links,architecture}
+}
+it('requires a unique owner at both import endpoints',()=>{
+  const x=snapshot()
+  expect(stackModel(readKnowledge(x),repo).layers.map(row=>row.map(item=>item.id))).toEqual([['scope0'],['scope1']])
+  x.architecture.push({...x.architecture[1],subject:'other-namespace',attrs:{kind:'package',members:'[]'}})
+  expect(stackModel(readKnowledge(x),repo).layers).toHaveLength(1)
+  x.architecture.pop()
+  x.architecture.push({...x.architecture[0],subject:'also-owner'})
+  expect(stackModel(readKnowledge(x),repo).layers).toHaveLength(1)
+})
+it('never promotes provisional membership or a provisional relation',()=>{
+  const x=snapshot()
+  x.links[0].status='candidate'
+  expect(stackModel(readKnowledge(x),repo).layers).toHaveLength(1)
+  x.links[0].status='verified'
+  x.architecture[1].status='candidate'
+  expect(stackModel(readKnowledge(x),repo).layers).toHaveLength(1)
+})
+it('rejects foreign revision, absent member and missing declaration text',()=>{
+  const x=snapshot()
+  x.architecture[0].evidence[0].file.commit='b'.repeat(40)
+  expect(()=>readKnowledge(x)).toThrow()
+  x.architecture[0].evidence[0].file.commit=commit
+  x.architecture[0].attrs.members='["missing"]'
+  expect(()=>readKnowledge(x)).toThrow()
+  x.architecture[0].attrs.members='[]'
+  x.architecture[0].evidence[0].text='another'
+  expect(()=>readKnowledge(x)).toThrow()
+})
+
+it('binds literal cross-directory CMake dependencies through witnessed scope only',()=>{
+  const x=snapshot()
+  const command=(root:string,name:string,kind:string,subject:string,object:string,condition='')=>{
+    const path=(root?root+'/':'')+'CMakeLists.txt'
+    if(!x.repositories[0].files.includes(path))x.repositories[0].files.push(path)
+    x.texts[[repo,commit,path].join('/')]='command'
+    return {repo,stage:'AR02',kind,subject,object,condition,status:'declared',
+      attrs:{kind:'library',command:name,root},evidence:[{file:{repo,commit,path},line:1,text:'command'}]}
+  }
+  const facts=[command('a','add_library','component','a','client'),command('b','add_library','component','b','service'),
+    command('a','target_link_libraries','link','a','service'),command('','add_subdirectory','subdirectory','a','a')]
+  const build=()=>stackModel(readKnowledge({...x,architecture:facts,links:[]}),repo).layers
+  expect(build()).toHaveLength(1)
+  facts.push(command('','add_subdirectory','subdirectory','b','b'))
+  expect(build()[0][0].dependencies).toEqual(['b'])
+  facts.push(command('other','add_library','component','duplicate','service'))
+  expect(build()).toHaveLength(1)
+})
+
+it('compresses cycles before assigning longest-path rows and keeps peers together',()=>{
+  const nodes=[['d'],['b','c','d'],['c','b','d'],['e'],['u','b'],['v','c'],['w','w']]
+    .map(([id,...dependencies])=>({id,name:id,kind:'module',role:'',dependencies,files:[],sources:[]}))
+  for(const order of [nodes,[...nodes].reverse()]){
+    const rows=stackLayers(new Map(order.map(n=>[n.id,n])))
+    expect(rows.map(row=>row.map(n=>n.id).sort())).toEqual([['e','u','v','w'],['b','c'],['d']])
+  }
+})
+
+it('collapses only containers and projects a concrete edge onto visible siblings',()=>{
+  const x=snapshot()
+  const files=['client/core/a.cj','lib/b.cj','common.h','lib/other.txt']
+  const facts=x.architecture.map((f,i)=>({...f,attrs:{...f.attrs,members:JSON.stringify([files[i],'common.h'])},
+    evidence:[{...f.evidence[0],file:{...f.evidence[0].file,path:files[i],config:'cfg'}}]}))
+  const hierarchy=[{schema:1,repo,commit,config:'cfg',rules:commit.padEnd(64,'a'),revision:'b'.repeat(64),nodes:[
+    {kind:'subsystem',path:'client',sample:files[0],parent:null},
+    {kind:'group',path:'client/core',sample:files[0],parent:0},
+    {kind:'package',path:'client/core',fact:'scope0',parent:1},
+    {kind:'subsystem',path:'lib',sample:files[1],parent:null},
+    {kind:'package',path:'lib',fact:'scope1',parent:3},
+  ],shared:[['common.h',[2,4]]]}]
+  const s={...x,architecture:facts,hierarchy,repositories:[{repo,commit,files}],
+    links:[{...x.links[0],from:files[0],to:files[1]}],
+    texts:{[[repo,commit,files[0]].join('/')]: 'package name0\nimport name1.*',[[repo,commit,files[1]].join('/')]: 'package name1'}}
+  const m=stackModel(readKnowledge(s),repo)
+  expect(m.layers.map(row=>row.map(n=>n.name))).toEqual([['client'],['lib']])
+  const h=m.hierarchy!
+  expect(h.shared.get('common.h')).toEqual(['scope0','scope1'])
+  expect(h.nodes.get('scope1')?.directFiles).toEqual(['lib/b.cj'])
+  expect(h.nodes.get(h.roots[1])?.directoryFiles).toEqual(['lib/other.txt'])
+  expect(h.nodes.get('scope0')?.dependencies).toEqual(['scope1'])
+  expect(stackLevel(m,h.roots[0]).layers.flat().map(n=>[n.id,n.dependencies])).toEqual([['scope0',[]]])
+  expect(stackLevel(stackLevel(m,h.roots[0])).layers).toEqual(m.layers)
+  const independent=stackModel(readKnowledge({...s,links:[]}),repo)
+  expect(independent.layers).toHaveLength(1)
+  expect(independent.layers.flat().every(n=>!n.dependencies.length)).toBe(true)
+})
+
+it('keeps old source-only trees navigable without forging component identity',()=>{
+  const snap={repositories:[{repo,commit,files:['a/src/foo','b/src/bar']}],release:'x',links:[],warnings:[]}
+  const m=stackModel(snap,repo)
+  expect(m.layers.flat().map(x=>x.name)).toEqual(['a','b'])
+  expect([...m.hierarchy!.nodes.values()].every(n=>!n.directFiles.length&&!n.shared.length)).toBe(true)
+  expect(stackModel(snap,'absent').layers).toEqual([])
+})

@@ -1,0 +1,15 @@
+.git-source .related-only:empty {display:none}
+.repo-atlas .manual:has(>.related-only:empty)>.file-view>.pages {grid-column:2/-1}
+.git-source .source-usages .related-knowledge {
+  display:flex;flex-direction:column;gap:3px;min-width:0;max-height:24vh;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:none
+}
+.git-source .source-usages .related-knowledge h4 {
+  display:flex;align-items:center;gap:5px;font-size:12px;font-weight:550;
+  color:#657184;margin:4px 0
+}
+.git-source .source-usages .related-knowledge .document-chip {
+  display:block;min-width:0;max-width:100%;width:100%;padding:5px 4px;
+  flex:none;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:#255f9a;font:inherit
+}

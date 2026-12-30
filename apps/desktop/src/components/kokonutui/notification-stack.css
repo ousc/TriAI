@@ -1,0 +1,63 @@
+.tri-notifications {
+  width: 100%;
+  min-width: 0;
+  isolation: isolate;
+  overflow-x: clip;
+  overflow-clip-margin: 6px;
+}
+.tri-notifications > ol {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tri-notifications > ol > li {
+  position: absolute;
+  inset: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  transform-origin: top center;
+}
+.tri-notifications .tri-swipe { touch-action: pan-y; }
+.tri-notifications .tri-notification {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 76px;
+  width: 100%;
+  padding: 10px 44px 10px 14px;
+  border-radius: 18px;
+  border: 1px solid #d3e4ff26;
+  background: linear-gradient(140deg, #b1d8ff14, #b1d8ff00 52%, #ffedbe09), #101f36ee;
+  box-shadow: inset 0 1px #f8fbff20, inset 1px 0 #bbd6ff0c, 0 6px 18px #010a191a;
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tri-notifications .tri-notification:focus-visible { outline: var(--focus); outline-offset: -2px; }
+.tri-notifications .tri-notification-body { min-width: 0; width: 100%; }
+.tri-notification > button.tri-notification-dismiss {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--dim);
+  background: #d4e3ff0b;
+}
+.tri-notification > button.tri-notification-dismiss:is(:hover,:focus-visible) {
+  background: #ffe1a31a;
+  color: var(--gold);
+}
+.tri-notification-dismiss svg { width: 15px; height: 15px; }
+.tri-notifications li[data-muted="true"] .tri-notification > * { visibility: hidden; }
+@media (pointer: coarse) {
+  .tri-notification > button.tri-notification-dismiss { width: 38px; height: 38px; right: 4px; }
+}

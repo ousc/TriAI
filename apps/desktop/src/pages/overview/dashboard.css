@@ -1,0 +1,71 @@
+.workspace-shell .dashboard,.workspace-shell .dashboard-stats {display:grid;gap:28px;grid-template-columns:minmax(0,1fr);min-width:0}
+.dashboard .summaryGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:clamp(32px,5vw,72px)}
+.dashboard .plot{min-width:0;position:relative}
+main.workspace-shell[data-glass]>section .dashboard h2{display:flex;align-items:center;font-size:15px;letter-spacing:-.18px;gap:8px;margin:0 0 10px}
+.dashboard h2>svg{width:16px;height:16px;color:#697486}
+.dashboard .plot h2 button,.dashboard .key button,.live-query>button{color:#687281;font-size:12px;background:transparent;height:28px;padding:0 8px;gap:5px}
+.dashboard .plot h2 button{margin-left:auto}
+.dashboard .big{font-size:44px;letter-spacing:-1.9px;font-weight:600;line-height:1.25;display:flex;align-items:baseline;gap:10px}
+.dashboard .big small{font-size:16px;letter-spacing:0;color:#707784;font-weight:400}
+.dashboard .key{display:flex;justify-content:space-between;margin:5px -6px 0;flex-wrap:wrap}
+.dashboard .key button{padding:0 6px;gap:5px}
+.dashboard .s0{--mark:#53ac93}.dashboard .s1{--mark:#e89f38}.dashboard .s2{--mark:#cd6458}.dashboard .s3{--mark:#b2bbc8}
+.dashboard .badge{color:#606b7b;font-size:12px;gap:7px;white-space:nowrap;display:flex;align-items:center;font-weight:450}
+.dashboard .badge i{width:6px;height:6px;border-radius:50%;background:var(--mark);flex:none}
+.dashboard .repoLine{display:flex;align-items:center;gap:13px;min-height:43px;padding:4px 7px;border-radius:8px}
+.dashboard .repoLine:hover{background:#f6f8fb}
+.dashboard .repoLine bdi,.dashboard .repoLine>.mono{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dashboard .repoLine .mono,.dashboard .repoLine>.branch{color:#707a89;font-size:12px}
+.dashboard .repoLine>.branch{display:flex;align-items:center;gap:10px;width:17%;overflow:hidden}
+.dashboard .branch svg{width:14px}
+.dashboard .mono{font:12px ui-monospace,monospace;min-width:14%}
+.dashboard .repoLine>.badge{width:19%;overflow:hidden}
+.dashboard .repoLine button{min-height:32px;height:32px;gap:8px;background:transparent;font-size:13px}
+.dashboard .repoLine button:first-child{min-width:0;flex:1;justify-content:flex-start;overflow:hidden;color:inherit;padding:0}
+.dashboard .repoLine button:first-child svg{color:#6380ac}
+.dashboard .repoLine button:last-child{color:#97a3af;width:32px;padding:0;justify-content:center}
+.dashboard .recent .head{display:flex;align-items:center;gap:10px;margin-bottom:14px;justify-content:space-between}
+.dashboard .recent h1,.dashboard-stats>h1{font-size:19px;font-weight:620;letter-spacing:-.45px;margin:0}
+.dashboard .recent [role=combobox]{border:0;box-shadow:none;background:#f4f6f9;height:32px;min-width:0;width:auto;padding:0 10px;gap:6px}
+.dashboard .live,.live-query{min-width:0;position:relative;z-index:3;height:208px}
+.live-query .liveStack{max-width:none;width:100%}
+.live-query .liveStack>div:first-child{padding-right:108px}
+.live-query .liveStack>div:first-child p{font-size:15px;font-weight:580}
+.live-query .liveStack>div:first-child p span{display:none}
+.live-query .liveStack li{animation:dashboard-land .42s cubic-bezier(.22,1,.36,1)}
+.live-query .liveStack article{border:0;box-shadow:0 2px 8px #1a314413,0 0 0 1px #233c590b;cursor:pointer;border-radius:8px}
+.live-query .liveStack article span.tabular-nums{color:#567595}
+.live-query .liveStack ol{background:transparent;margin:0;padding:0}
+.live-query .liveStack:has(ol:hover) ol{filter:drop-shadow(0 10px 17px #1d2e4410)}
+.live-query .liveStack .logo{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;background:#f3f6fa}
+.live-query>button{position:absolute;right:0;top:0;color:var(--dim)}
+.live-query .liveStack li:first-child article .logo{animation:dashboard-glow 1.4s ease-out}
+.live-query .liveStack p{margin:0}
+.live-query .liveStack :is(ol,li){list-style:none}
+.live-query .liveStack button,.dashboard-stats .widget button{all:revert-layer;cursor:pointer}
+.dashboard-stats .stats{width:100%;max-width:none}
+.dashboard-stats .stats svg{max-width:100%}
+.dashboard-stats .stats [aria-hidden=true]>svg{width:16px;height:16px}
+.dashboard-stats .widget{height:100%;overflow:auto;scrollbar-width:thin}
+.dashboard-stats .widget>div{margin:auto;max-width:none;border:none;box-shadow:none}
+.dashboard-stats .widget.terrain>div{max-width:710px;--terrain-0:#eef3f3;--terrain-1:#bfdfd5;--terrain-2:#8bc7b8;--terrain-3:#51a99a;--terrain-4:#287c70;--terrain-accent:#d39343}
+.dashboard-stats .widget.terrain canvas{height:210px}
+.dashboard-stats .stats .widget.terrain{overflow:visible}
+@keyframes dashboard-land{from{opacity:0;transform:translateY(-8px)}}
+@keyframes dashboard-glow{from{box-shadow:0 0 0 4px #6a97cf40}to{box-shadow:0 0 0 12px #6a97cf00}}
+@media(prefers-reduced-motion:reduce){.live-query .liveStack li,.live-query .liveStack article .logo{animation:none!important}}
+[data-reduce-motion] .live-query .liveStack :is(li,.logo){animation:none!important}
+@media(max-width:950px){.dashboard .summaryGrid{gap:22px}.dashboard .key button{font-size:11px}}
+@media(max-width:780px){.dashboard .summaryGrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:690px){.dashboard .repoLine .mono,.dashboard .repoLine>.branch{display:none}.dashboard .repoLine{gap:6px}.dashboard .repoLine>.badge{width:auto}}
+
+.dashboard-stats .widget.query-widget{overflow:visible}
+.dashboard-stats .query-widget>div{padding:6px 4px 0}
+.dashboard-stats .status-widget>.home-atlas{min-height:100%;align-content:center}
+.dashboard-stats .status-widget .home-counts{display:flex;flex-direction:column;justify-content:space-evenly;min-height:245px;padding:0 6%;margin:0}
+.dashboard-stats .status-widget .home-counts>div{flex-direction:row;align-items:center;justify-content:space-between}
+.dashboard-stats .status-widget .home-counts dt{display:flex;align-items:center;gap:9px;font-size:14px}
+.dashboard-stats .status-widget .home-counts dd{font-size:clamp(24px,9cqw,38px);line-height:1.15}
+.dashboard-stats .status-widget .repo-totals dt:before{content:'';border-radius:50%;width:9px;height:9px;background:#54ad98}
+.dashboard-stats .status-widget .repo-totals div:nth-child(2) dt:before{background:#db9b36}
+.dashboard-stats .status-widget .repo-totals div:nth-child(3) dt:before{background:#d96a5d}

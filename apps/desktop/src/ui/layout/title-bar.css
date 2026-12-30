@@ -1,0 +1,115 @@
+/* A single, unbroken title-bar drag surface spans both panes. Only buttons
+   and links consume presses. The brand stays in the sidebar below it. */
+.rail-titlebar {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  flex:none;
+  color:#66686d;
+}
+.rail-titlebar .preview-fold {margin-right:auto}
+.rail-titlebar button:disabled {opacity:.34}
+main.workspace-shell[data-glass]:not(:where([data-browser]))>.preview-toolbar .preview-path [data-slot=breadcrumb-page] {
+  color:#202124;
+  font-size:14px;
+  font-weight:600;
+}
+@media(min-width:691px) {
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side) {
+    --title-h:46px;
+    --rail-bg:#f9f9fa;
+    grid-template-rows:var(--title-h) minmax(0,1fr);
+    background:var(--rail-bg);
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side)>header.preview-toolbar {
+    grid-area:1 / 1 / 2 / -1;
+    height:var(--title-h);
+    min-height:var(--title-h);
+    position:relative;
+    padding:0 12px;
+    gap:6px;
+    background:var(--panel);
+    box-shadow:inset 0 -1px #16191c0e;
+    -webkit-user-select:none;
+    user-select:none;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side)>header.preview-toolbar>.window-controls[data-platform=mac] {
+    position:static;
+    margin:0 6px 0 1px;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side)>header.preview-toolbar .window-controls[data-platform=mac] button {
+    width:20px;height:26px;min-width:20px;min-height:26px;padding:0
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>.workspace-side.preview-side {
+    grid-area:2 / 1;
+    height:100%;
+    background:var(--rail-bg);
+    padding-top:6px;
+    border-right:1px solid #16191c10;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>header.preview-toolbar .preview-path {margin-left:10px}
+}
+@media(min-width:951px) {
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false]) {
+    --side-width:min(36vw,var(--workspace-navigation,clamp(212px,19vw,240px)));
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar {
+    background:var(--rail-bg);
+    box-shadow:none;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar::before {
+    content:"";
+    position:absolute;
+    inset:0 0 0 var(--side-width);
+    border-radius:12px 0 0;
+    background:var(--panel);
+    box-shadow:-1px 0 #16191c10,inset 0 -1px #16191c0e;
+    z-index:-1;
+    pointer-events:none;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar .rail-titlebar {
+    position:absolute;
+    inset:0 auto 0 10px;
+    width:calc(var(--side-width) - 16px);
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar:has(.window-controls[data-platform=mac]) .rail-titlebar {
+    left:88px;
+    width:calc(var(--side-width) - 94px);
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar .preview-path {
+    margin-left:calc(var(--side-width) + 4px);
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar:has(.window-controls[data-platform=mac]) .preview-path {
+    margin-left:calc(var(--side-width) - 69px);
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser])):has(>.preview-side[data-compact=false])>header.preview-toolbar :is(.top-add,.preview-quick) {display:none}
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>.workspace-side.preview-side[data-compact=false] .tri-mark {
+    position:sticky;
+    top:-6px;
+    z-index:2;
+    background:var(--rail-bg);
+    padding:0;
+    height:36px;
+    gap:4px;
+    justify-content:flex-start;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>.preview-side .tri-mark button:first-child {
+    padding-inline:5px;
+    margin-right:auto;
+    color:#343537;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>.preview-side .tri-mark b {
+    font:700 20px -apple-system,BlinkMacSystemFont,sans-serif;
+    letter-spacing:-.65px;
+  }
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>.preview-side .tri-mark button svg {
+    color:#67696b;
+    width:16px;
+    height:16px;
+  }
+}
+main.workspace-shell[data-glass]:not(:where([data-browser]))>.preview-side[data-compact=true] .tri-mark{display:none}
+@media(max-width:950px) {
+  main.workspace-shell[data-glass]:not(:where([data-browser]))>.preview-side .tri-mark,
+  main.workspace-shell[data-glass]:not(:where([data-browser])) .rail-titlebar button:not(.preview-fold) {display:none}
+}

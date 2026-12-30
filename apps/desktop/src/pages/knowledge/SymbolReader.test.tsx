@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test } from 'vitest'
 import { App } from '../../App'
@@ -26,7 +27,7 @@ test('same name and declaration across two targets requires explicit choice', as
   await screen.findByText('请按目标选择声明')
   expect(screen.getByRole('group',{name:'声明列表'})).toBeTruthy()
   expect(screen.getAllByText('receive()')).toHaveLength(2)
-  fireEvent.change(screen.getByLabelText('构建目标'),{target:{value:'b'}})
+  selectChoice(screen.getByLabelText('构建目标'),'b')
   fireEvent.click(screen.getByText('receive()'))
   expect(screen.getByText('b · receiver:100')).toBeTruthy()
   expect(screen.getByText('已绑定 · 77')).toBeTruthy()

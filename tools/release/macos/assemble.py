@@ -40,7 +40,7 @@ def _native(target):
 def _inputs(host, stage, target, info, metadata, resources, host_hash):
     sidecars = verify_complete(stage, target, info["commit"], info["version"], metadata, resources)
     config = load(PROJECT / "tauri.conf.json")
-    require(config["version"] == info["version"] and config["productName"] == "triAI"
+    require(config["version"] == info["version"] and config["productName"] == "TriAI"
             and "beforeBundleCommand" not in config["build"]
             and not any(PROJECT.glob("tauri.macos.conf.*"))
             and not (PROJECT / "Tauri.macos.toml").exists(), "unexpected macOS host configuration")

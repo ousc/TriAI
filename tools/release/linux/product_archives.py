@@ -55,7 +55,7 @@ def _deb(tree, work, out, version):
     control.parent.mkdir()
     control.parent.chmod(0o755)
     control.write_text(f"Package: triai\nVersion: {version}\nArchitecture: amd64\n"
-                       f"Maintainer: triAI\nDepends: {deps}\nDescription: triAI desktop and local service\n")
+                       f"Maintainer: TriAI\nDepends: {deps}\nDescription: TriAI desktop and local service\n")
     control.chmod(0o644)
     subprocess.run(["/usr/bin/dpkg-deb", "--root-owner-group", "--build", tree, out],
                    check=True, env=ENV, timeout=600)

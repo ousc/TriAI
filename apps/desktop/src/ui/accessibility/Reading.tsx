@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useEffect,useId,useState,type ReactNode} from 'react'
 
 // Every update replaces the single live region. Equal text needs no new
@@ -18,7 +19,7 @@ export function TextAlternative({label,children}:{label:string;children:ReactNod
   const [expanded,show]=useState(false)
   const id=useId()
   return <div>
-    <button type="button" aria-expanded={expanded} aria-controls={expanded?id:undefined} onClick={()=>show(!expanded)}>{label}</button>
+    <UiButton type="button" aria-expanded={expanded} aria-controls={expanded?id:undefined} onClick={()=>show(!expanded)}>{label}</UiButton>
     {expanded && <div id={id} role="region" aria-label={label}>{children}</div>}
   </div>
 }

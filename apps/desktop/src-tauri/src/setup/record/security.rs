@@ -82,8 +82,17 @@ pub(super) struct Private {
 
 impl Private {
     pub(super) fn new() -> Reply<Self> {
+        Self::owner(false)
+    }
+
+    pub(super) fn imports() -> Reply<Self> {
+        Self::owner(true)
+    }
+
+    fn owner(inherit: bool) -> Reply<Self> {
         let sid = current_sid()?;
-        let sddl: Vec<u16> = format!("O:{sid}D:P(A;;FA;;;{sid})").encode_utf16().chain([0]).collect();
+        let flags = if inherit { "OICI" } else { "" };
+        let sddl: Vec<u16> = format!("O:{sid}D:P(A;{flags};FA;;;{sid})").encode_utf16().chain([0]).collect();
         let mut raw = null_mut();
         // SAFETY: sddl is terminated and contains only a system-generated SID.
         if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(

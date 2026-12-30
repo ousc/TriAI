@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useMemo,useSyncExternalStore,type ReactNode} from 'react'
 import {Code2,Layers} from 'lucide-react'
 import {ServiceError,type Release} from '../../api/contracts'
@@ -32,8 +33,8 @@ export function SearchWorkspace({context,read,repositories,grant,children}:{
   if(!host)return <>{children}</>
   return <>
     <div className="lookup-switch" role="group" aria-label="检索范围">
-      <button aria-pressed={!cross} onClick={()=>setCross(false)}><Code2 aria-hidden/>代码检索</button>
-      <button aria-pressed={cross} onClick={()=>setCross(true)}><Layers aria-hidden/>跨来源检索</button>
+      <UiButton aria-pressed={!cross} onClick={()=>setCross(false)}><Code2 aria-hidden/>代码检索</UiButton>
+      <UiButton aria-pressed={cross} onClick={()=>setCross(true)}><Layers aria-hidden/>跨来源检索</UiButton>
     </div>
     {cross?<SearchPage context={context} host={host}/>:children}
   </>

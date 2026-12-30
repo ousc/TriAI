@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {ChevronDown,ClipboardCheck,RefreshCw,Send,X} from 'lucide-react'
 import {ServiceError,type ErrorCode,type Release} from '../../api/contracts'
@@ -208,9 +210,9 @@ function Queue({context,management,read}:{context:Release;management:Management;
   return <section className="aux" aria-label="审核队列">
     <div className="workspace-line">
       <h2><ClipboardCheck aria-hidden="true" size={18}/> 审核队列</h2>
-      <button onClick={reload} disabled={!!sending||page.busy||seeking}>
+      <UiButton onClick={reload} disabled={!!sending||page.busy||seeking}>
         <RefreshCw aria-hidden="true" size={16}/>{failure||receipt||draft?'重新核对':'刷新队列'}
-      </button>
+      </UiButton>
     </div>
     <p>发布 · {release}{page.rows.length>0&&' · 修订 '+page.rows[0].revision}</p>
     {!management.reviewDecide&&<Notice>只读 · 未获裁定授权</Notice>}
@@ -235,8 +237,8 @@ function Queue({context,management,read}:{context:Release;management:Management;
         <Notice tone="error">{pending?'当前状态 · '+states[pending.status].text+' · 裁定条件已变化':'当前队列未找到原提议'}</Notice>:
         selection?.detail&&<ReviewHunk original={selection.detail.original} proposal={selection.detail.proposed}/>}
       <div className="aux-line">
-        <button disabled={blocked||!ready||!!page.cursor} onClick={decide}><Send size={16} aria-hidden="true"/>提交裁定</button>
-        <button disabled={!!sending} onClick={()=>stage(undefined)}><X size={16} aria-hidden="true"/>放弃草稿</button>
+        <UiButton disabled={blocked||!ready||!!page.cursor} onClick={decide}><Send size={16} aria-hidden="true"/>提交裁定</UiButton>
+        <UiButton disabled={!!sending} onClick={()=>stage(undefined)}><X size={16} aria-hidden="true"/>放弃草稿</UiButton>
       </div>
     </section>}
     {!seeking&&page.busy&&<Notice>读取审核队列…</Notice>}
@@ -265,11 +267,10 @@ function Queue({context,management,read}:{context:Release;management:Management;
         {binding&&<NativeHistory release={release} records={binding.history}/>}
         {binding?.detail?<ReviewHunk original={binding.detail.original} proposal={binding.detail.proposed}/>:
           !page.cursor&&<p>原文对照不可用</p>}
-        <details>
-          <summary>提议详情</summary>
+        <Disclosure label="提议详情">
           <p>提议 · {row.proposal}</p>
           <DiffPages type="context" label="任务" text={'任务 · '+row.task}/>
-        </details>
+        </Disclosure>
         {writable?<ReviewActions allowed={withdrawal?['withdraw']:['confirm','reject']} disabled={blocked||!!draft||!!page.cursor}
           onDecision={action=>{
             if((action==='withdraw')!==withdrawal||draft||blocked||page.cursor)return
@@ -280,9 +281,9 @@ function Queue({context,management,read}:{context:Release;management:Management;
       </article>
       })}
     </section>)}
-    {page.cursor&&!seeking&&<button disabled={blocked} onClick={page.more}>
+    {page.cursor&&!seeking&&<UiButton disabled={blocked} onClick={page.more}>
       <ChevronDown aria-hidden="true"/>更多审核项
-    </button>}
+    </UiButton>}
   </section>
 }
 

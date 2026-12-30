@@ -2,7 +2,7 @@ import type { Release } from '../api/contracts'
 import { useSyncExternalStore } from 'react'
 
 export const pages = {
-  overview: '概览', repositories: '仓库', knowledge: '知识库', search: '搜索',
+  overview: '概览', repositories: '仓库', pulls: '提交请求', knowledge: '知识库', search: '搜索',
   calls: '调用层级', impact: '影响分析', compare: '版本差异', honey: '蜜',
   review: '审核', integrations: '集成', tasks: '任务', settings: '设置',
 } as const

@@ -1,3 +1,6 @@
+import {InlineCitations,useInlineSources} from './InlineCitations'
+import type {OpenSource} from './inlineSources'
+import type {ManualLink} from './linkStore'
 import {useCode} from './Code'
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Ask } from '../assistant/Ask'
@@ -24,6 +27,7 @@ type Props = {
   onShowOutline?: () => void
   find?: (symbol: string, line?:number, column?:number) => void
   usagePin?: UsagePin
+  onAtlasOpen?: OpenSource
   visitUsage?: (hit: Usage, symbol: string) => void
   inline?: boolean
   resume?: Reading
@@ -46,6 +50,7 @@ export default function Documents({
   onShowOutline,
   find,
   usagePin,
+  onAtlasOpen,
   visitUsage,
   inline,
   resume,
@@ -115,6 +120,10 @@ export default function Documents({
   const readyKey=useDeferredValue(fileKey)
   const firstScreen=!!code && !focus && !resume && readyKey!==fileKey
   const tokens = useCode(!firstScreen && source && file ? file.name : "", lines, !!onFind && !code?.pendingSymbols, code?.symbols)
+  const [manual,updateManual]=useState<ManualLink[]>([])
+  const localLinks=useMemo(()=>manual.filter(row=>row.scope===scope),[manual,scope])
+  const {sources,failed}=useInlineSources(usagePin,message?undefined:file,localLinks)
+  const navigation=useMemo(()=>({load,open,cross:onAtlasOpen}),[load,open,onAtlasOpen])
   const renderedLines=useMemo(()=>source ? (firstScreen ? lines.slice(0,80) : lines).map((s, i) => (
     <div
       key={i}
@@ -124,9 +133,10 @@ export default function Documents({
     >
       <small aria-hidden="true">{i + 1}</small>
       <span data-source-text="">{tokens[i] ?? s}</span>
+      {sources.has(i+1)&&<InlineCitations items={sources.get(i+1)!} jump={navigation}/>}
     </div>
   )) : null,
-    [source,lines,tokens,exact,site?.line,firstScreen])
+    [source,lines,tokens,exact,site?.line,firstScreen,sources,navigation])
   useLayoutEffect(() => {
     go(previous=>previous.length?[]:previous)
     show(!focus && !!resume?.raw)
@@ -279,6 +289,7 @@ export default function Documents({
         </span>
         {!message && file && (
           <>
+            {failed&&<span role="status">来源暂时不可用</span>}
             {linkMessage && <span role="status">{linkMessage}</span>}
             <CopySource key={fileKey} text={file.md}/>
             <Ask
@@ -307,7 +318,7 @@ export default function Documents({
       ) : (
         file && (
           <>
-            <ManualLinks
+            <ManualLinks onLinks={updateManual}
               key={JSON.stringify([file.name, section?.id, range.start, range.end])}
               cite={cite}
               file={file}
@@ -340,7 +351,7 @@ export default function Documents({
                     {renderedLines}
                   </pre>
                 ) : doc && section ? (
-                  <Body paths={paths} onOpenDocument={openDocument} onReferences={setReferences} restore={()=>!!view.current && restorePosition(view.current)} doc={doc} all={all} jump={jump} body={body} section={section.id} />
+                  <Body sources={sources} navigation={navigation} line={exact?.start} paths={paths} onOpenDocument={openDocument} onReferences={setReferences} restore={()=>!!view.current && restorePosition(view.current)} doc={doc} all={all} jump={jump} body={body} section={section.id} />
                 ) : null}
               </AIInlineEdit>
             </div>

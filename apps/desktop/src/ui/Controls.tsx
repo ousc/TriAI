@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, Info } from 'lucide-react'
-import { useId, type ComponentProps, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
+import { Select, type SelectProps } from '../components/ui/Select'
 
 export function Notice({ tone = 'info', children, id }: {
   tone?: 'info' | 'error' | 'success'
@@ -16,14 +17,17 @@ export function Field({ label, error, children, ...props }: {
   label: string
   error?: string
   children: ReactNode
-} & Omit<ComponentProps<'select'>, 'className' | 'id'>) {
+} & Omit<SelectProps, 'id'>) {
   const id = useId()
   return <>
     <label htmlFor={id}>{label}
-      <select {...props} id={id} className="field" aria-invalid={!!error} aria-describedby={error ? id + '-error' : undefined}>
+      <Select {...props} id={id} aria-label={label} aria-invalid={!!error} aria-describedby={error ? id + '-error' : undefined}>
         {children}
-      </select>
+      </Select>
     </label>
     {error && <Notice id={id + '-error'} tone="error">{error}</Notice>}
   </>
 }
+
+Field.Option = Select.Option
+Field.Group = Select.Group

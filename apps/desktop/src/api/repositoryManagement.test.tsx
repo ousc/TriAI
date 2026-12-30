@@ -1,4 +1,5 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import { selectChoice } from '@/components/ui/selectChoice'
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {DesktopApp} from '../App'
 import {navigate,parseRoute} from '../navigation/routes'
@@ -64,15 +65,26 @@ test('management before the first release uses its own capability and exact auth
   expect(parseRoute(location.hash)?.context).toBeUndefined()
 })
 
-test('switching repository drops the old result, ignores link selection and retires management independently',async()=>{
+async function openVersions() {
+  const trigger=await screen.findByRole('button',{name:'版本与依赖'})
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText('555')).toBeNull()
+  fireEvent.click(trigger)
+  await screen.findByText('555')
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+}
+
+test('switching repository drops the old result, ignores ungranted selection and retires management independently',async()=>{
   const {send,managementEvents,reader,read}=setup()
   navigate({page:'repositories',context:scope,selection:'333'})
   let finish!:()=>void
   send.mockImplementationOnce(({id})=>new Promise(resolve=>{finish=()=>resolve({id,result:{...state('alpha'),interval_seconds:123}})}))
   render(<DesktopApp/>)
-  await screen.findByText('555')
   await waitFor(()=>expect(send).toHaveBeenCalledOnce())
-  fireEvent.change(screen.getByLabelText('管理仓库'),{target:{value:'beta'}})
+  expect(send.mock.calls[0][0].args.repository).toBe('alpha')
+  expect(read.mock.calls.map(([f])=>f.op)).toEqual(['context'])
+  await openVersions()
+  selectChoice(screen.getByLabelText('管理仓库'),'beta')
   await screen.findByText(/已启用 · 50 秒/)
   await act(async()=>finish())
   expect(send.mock.calls.map(([frame])=>frame.args.repository)).toEqual(['alpha','beta'])
@@ -80,11 +92,16 @@ test('switching repository drops the old result, ignores link selection and reti
   expect(reader.cancel).not.toHaveBeenCalled()
   act(()=>managementEvents.forEach(fn=>fn('revoked')))
   expect(screen.queryByLabelText('管理仓库')).toBeNull()
-  expect(screen.getByText('555')).toBeTruthy()
+  // Losing the management grant remounts the read-only projection outside
+  // the disclosure. It can still read the same pinned release.
+  await screen.findByText('555')
+  expect(screen.queryByRole('button',{name:'版本与依赖'})).toBeNull()
+  expect(read.mock.calls.map(([frame])=>frame.op)).toEqual(['context','query','query'])
   expect(managementEvents.size).toBe(0)
   fireEvent.click(screen.getByRole('button',{name:'概览'}))
   await screen.findByText('搜索代码')
-  expect(read.mock.calls.map(([frame])=>frame.op)).toEqual(['context','query','context'])
+  expect(parseRoute(location.hash)).toEqual({page:'overview',context:scope})
+  expect(read.mock.calls.map(([frame])=>frame.op)).toEqual(['context','query','query'])
 })
 
 test('an old status cannot authorize a write after rollback or reconnect and only declared requests cross the boundary',async()=>{
@@ -154,10 +171,12 @@ test.each([true,false])('authorized window identifies tracked refs, changes peri
   const control=(name:string)=>screen.getByRole('button',{name})
   const policy=(name:string)=>screen.findByRole('group',{name:'定时同步 · '+name})
   const panel=await screen.findByRole('region',{name:'当前仓库 · alpha'})
-  expect((screen.getByRole('combobox',{name:'管理仓库'}) as HTMLSelectElement).value).toBe('alpha')
+  expect(within(panel).getByRole('heading',{name:'alpha'})).toBeTruthy()
+  expect(within(panel).queryByRole('combobox',{name:'管理仓库'})).toBeNull()
+  expect(within(panel).queryByLabelText('搜索仓库')).toBeNull()
   await policy('已关闭 · 50 秒')
-  expect(screen.getByRole('rowheader',{name:'跟踪分支 · feature/open · primary · 默认'})).toBeTruthy()
-  expect(screen.getByRole('rowheader',{name:'固定提交 · '+'c'.repeat(40)+' · fixed'})).toBeTruthy()
+  expect(screen.getByRole('treeitem',{name:'分支 · feature/open · primary · 默认'})).toBeTruthy()
+  expect(screen.getByRole('treeitem',{name:'固定提交 · '+'c'.repeat(40)+' · fixed'})).toBeTruthy()
   fireEvent.click(control('启用定时同步'))
   await policy('已启用 · 50 秒')
   const input=screen.getByRole('textbox',{name:'周期（秒）'})
@@ -185,46 +204,56 @@ test.each([true,false])('authorized window identifies tracked refs, changes peri
   expect(send.mock.calls.slice(1).map(([frame])=>frame.args)).toEqual(
     [['5',false,50],['6',false,120],['7',true,120],['8',false,120]].map(([revision,paused,interval_seconds])=>
       ({workspace:'w',repository:'alpha',action:'configure',enabled:true,revision,paused,interval_seconds})))
-  expect(read.mock.calls.map(([f])=>f.op)).toEqual(unpublished?['context']:['context','query'])
+  expect(read.mock.calls.map(([f])=>f.op)).toEqual(['context'])
+  if(!unpublished){
+    await openVersions()
+    expect(read.mock.calls.map(([f])=>f.op)).toEqual(['context','query'])
+  }else expect(screen.queryByRole('button',{name:'版本与依赖'})).toBeNull()
   expect(parseRoute(location.hash)?.context).toEqual(unpublished?undefined:scope)
   act(()=>managementEvents.forEach(notify=>notify('revoked')))
   expect(panel.isConnected).toBe(false)
-  expect(screen.queryByRole('rowheader')).toBeNull()
+  expect(screen.queryByRole('treeitem')).toBeNull()
   expect(screen.queryByRole('button',{name:'暂停定时同步'})).toBeNull()
 },10000)
 
 test('DesktopApp tracks and selects a default branch then confirms removal against the intended repository',async()=>{
-  const {send}=setup()
+  const {send,read}=setup()
+  navigate({page:'overview',context:scope})
   const branch={tracking:'docs',selection:{branch:'feature/doc'},profile:'release',dependencies:'frozen'}
   const original={...branch,tracking:'stable',selection:{branch:'main'},generation:'1',remote_commit:null,
     published_commit:null,release:null,last_success:null,failure:null,missing:false}
-  const start:SyncStatus={...state('alpha'),default_tracking:'stable',branches:[original]}
+  const start:SyncStatus={...state('beta'),default_tracking:'stable',branches:[original]}
   const saved:SyncStatus={...start,revision:'6',branches:[original,{...original,...branch}]}
   send.mockImplementationOnce(async({id})=>({id,result:start}))
     .mockImplementationOnce(async({id})=>({id,result:saved}))
     .mockImplementationOnce(async({id})=>({id,result:{...saved,revision:'7',default_tracking:'docs'}}))
     .mockImplementationOnce(async({id})=>({id,result:{...start,revision:'8',default_tracking:null}}))
   render(<DesktopApp/>)
-  fireEvent.click(await screen.findByRole('button',{name:'添加跟踪'}))
+  fireEvent.click(await screen.findByRole('button',{name:'beta'}))
+  expect(parseRoute(location.hash)).toEqual({page:'repositories',context:scope,selection:'beta'})
+  const panel=await screen.findByRole('region',{name:'当前仓库 · beta'})
+  fireEvent.click(await within(panel).findByRole('button',{name:'添加跟踪'}))
   for(const [name,value] of [['跟踪标识','docs'],['分支短名','feature/doc'],['构建配置标识','release'],['依赖快照标识','frozen']]){
     fireEvent.change(screen.getByRole('textbox',{name}),{target:{value}})
   }
   fireEvent.click(screen.getByRole('button',{name:'确认添加跟踪'}))
-  await screen.findByRole('rowheader',{name:'跟踪分支 · feature/doc · docs'})
+  await screen.findByRole('treeitem',{name:'分支 · feature/doc · docs'})
   fireEvent.click(screen.getByRole('button',{name:'设为默认 docs'}))
-  await screen.findByRole('rowheader',{name:'跟踪分支 · feature/doc · docs · 默认'})
+  await screen.findByRole('treeitem',{name:'分支 · feature/doc · docs · 默认'})
   fireEvent.click(screen.getByRole('button',{name:'取消跟踪 docs'}))
   expect(send).toHaveBeenCalledTimes(3)
   fireEvent.click(screen.getByRole('button',{name:'确认取消跟踪'}))
-  await screen.findByRole('rowheader',{name:'跟踪分支 · main · stable'})
-  expect(screen.queryByRole('rowheader',{name:/feature\/doc/})).toBeNull()
-  const target={workspace:'w',repository:'alpha'}
+  await screen.findByRole('treeitem',{name:'分支 · main · stable'})
+  expect(screen.queryByRole('treeitem',{name:/feature\/doc/})).toBeNull()
+  const target={workspace:'w',repository:'beta'}
   expect(send.mock.calls.map(([f])=>f.args)).toEqual([
     {...target,action:'status'},
     {...target,revision:'5',action:'track',...branch},
     {...target,revision:'6',action:'set_default',tracking:'docs'},
     {...target,revision:'7',action:'untrack',tracking:'docs'},
   ])
-  expect(screen.getByText('555')).toBeTruthy()
+  expect(read.mock.calls.map(([frame])=>frame.op)).toEqual(['context'])
+  await openVersions()
+  expect(read.mock.calls.map(([frame])=>frame.op)).toEqual(['context','query'])
   expect(parseRoute(location.hash)?.context).toEqual(scope)
 })

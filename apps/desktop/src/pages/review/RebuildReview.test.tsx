@@ -130,8 +130,8 @@ test('a queued denial stays pending until publication and historical releases re
   render(<Page/>)
   async function reject(item:string,reason:string){
     const summary=await screen.findByText(new RegExp('待审 · '+item))
-    const details=summary.closest('details')!
-    if(!details.open)fireEvent.click(summary)
+    const details=summary.closest<HTMLElement>('[data-disclosure]')!
+    if(summary.getAttribute('aria-expanded')!=='true')fireEvent.click(summary)
     const form=within(details)
     fireEvent.change(form.getByLabelText('审核理由'),{target:{value:reason}})
     fireEvent.click(form.getByRole('button',{name:'否决'}))
@@ -178,7 +178,9 @@ test.each(['missing','foreign'] as const)('a %s review_queue release blocks both
   expect(f.asked).toEqual([])
   f.fault(undefined)
   fireEvent.click(screen.getByRole('button',{name:'重试'}))
-  const form=within((await screen.findByText(/待审 · 101/)).closest('details')!)
+  const trigger=await screen.findByText(/待审 · 101/)
+  if(trigger.getAttribute('aria-expanded')!=='true')fireEvent.click(trigger)
+  const form=within(trigger.closest<HTMLElement>('[data-disclosure]')!)
   fireEvent.change(form.getByLabelText('审核理由'),{target:{value:'保留草稿'}})
   f.fault(fault)
   fireEvent.click(form.getByRole('button',{name:'否决'}))

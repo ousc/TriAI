@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import {useState} from 'react'
 import {BookOpen,History,ListFilter} from 'lucide-react'
 import type {ReviewEvent} from '../../api/publication'
@@ -35,13 +37,12 @@ function Event({record,release}:{record:ReviewEvent;release:string}){
       </>}
     </dl>
     {record.reconsider&&<Notice>待复议 · 假设失效 {record.assumptions.join('、')} · R74</Notice>}
-    {citation?<details>
-      <summary><BookOpen size={15} aria-hidden="true"/> 查看引文 · 片段 {fragment}</summary>
+    {citation?<Disclosure label={<><BookOpen size={15} aria-hidden="true"/> 查看引文 · 片段 {fragment}</>}>
       <p>发布 {release} · 文档 {citation.doc} · 字节 [{citation.start}, {citation.end})</p>
       <blockquote><DiffPages label="原版引文" type="before" text={citation.text}/></blockquote>
       <p>蜜 {evidence} · R80({record.args.join(', ')})</p>
       <DiffPages label="引文摘要" type="context" text={'SHA-256 · '+citation.digest}/>
-    </details>:<p>片段 {fragment} · {record.valid?'引文原文不可用':'未核验为有效引文'}</p>}
+    </Disclosure>:<p>片段 {fragment} · {record.valid?'引文原文不可用':'未核验为有效引文'}</p>}
   </li>
 }
 
@@ -50,13 +51,12 @@ export function NativeHistory({records,release}:{records:ReviewEvent[];release:s
   const count=records.filter(entry=>entry.reconsider).length
   const ordered=records.filter(entry=>!count||!pending||entry.reconsider).sort(order)
   if(!records.length)return null
-  return <details>
-    <summary><History size={16} aria-hidden="true"/> 决定历史 · {records.length} 条
-      {count>0&&' · 待复议 '+count+' 条'}</summary>
-    {count>0&&<button type="button" aria-pressed={pending} onClick={()=>filter(!pending)}>
+  return <Disclosure label={<><History size={16} aria-hidden="true"/> 决定历史 · {records.length} 条
+      {count>0&&' · 待复议 '+count+' 条'}</>}>
+    {count>0&&<UiButton type="button" aria-pressed={pending} onClick={()=>filter(!pending)}>
       <ListFilter size={16} aria-hidden="true"/>{pending?'查看全部记录':'只看待复议'}
-    </button>}
+    </UiButton>}
     <ol>{ordered.map((record,i)=><Event key={JSON.stringify([record.args,record.citation?.digest,i])}
       record={record} release={release}/>)}</ol>
-  </details>
+  </Disclosure>
 }

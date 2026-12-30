@@ -71,6 +71,7 @@ fn files(p: &Package) -> Option<Files<'_>> {
         let [tag]: [String; 1] = serde_json::from_str(keys.get(path)?).ok()?;
         let (slot, path) = serde_json::from_str(&tag).ok()?;
         let file = File { slot, path };
+        if super::document(&file){continue}
         language(&file)?;
         let bytes = objects.get(&ObjectId::Number(blob.clone()))?.as_slice();
         let digest = keys.get(blob)?.as_str();
@@ -241,7 +242,7 @@ impl Builder {
         let symbols = if self.syntax_matches(verifier) {
             let inventory = Inventory {
                 producer: identity_key(&[super::NAME, verifier.tool.digest()]),
-                allowed: &|tag| verifier.allowed.contains_key(tag),
+                allowed: &|tag| verifier.allowed.contains_key(tag)||verifier.documents.contains(tag),
             };
             let projected = symbol_records(&package, &inventory, &stop);
             check(&stop)?;
@@ -266,7 +267,7 @@ fn approved_symbols(p: &Package, cancelled: &dyn Fn() -> bool) -> Option<Vec<Sym
     if p.schema != "triai/1" { return None; }
     let producer = if inputs.producer == super::NAME {
         let [profile, grammar]: [String; 2] = serde_json::from_slice(&inputs.configuration).ok()?;
-        if profile != "default" || inputs.coverage.as_slice() != b"tracked-languages/1"
+        if profile != "default" || (inputs.coverage.as_slice() != b"tracked-languages/1" && !crate::workspace::capture::structural_profile(&inputs.coverage))
             || inputs.configuration != identity_key(&[&profile, &grammar]).as_bytes()
         { return None; }
         identity_key(&[super::NAME, &grammar])
@@ -289,7 +290,8 @@ fn approved_symbols(p: &Package, cancelled: &dyn Fn() -> bool) -> Option<Vec<Sym
         producer,
         allowed: &|tag| {
             serde_json::from_str::<(Option<String>, Vec<u8>)>(tag)
-                .is_ok_and(|(_, path)| path.ends_with(b".cj") || path.ends_with(b".ets"))
+                .is_ok_and(|(_, path)| path.ends_with(b".cj") || path.ends_with(b".ets") || path.ends_with(b".md")
+                    || (inputs.producer == super::TARGET || crate::workspace::capture::structural_profile(&inputs.coverage)) && crate::workspace::capture::structural_path(&path))
         },
     };
     symbol_records(p, &verifier, cancelled)

@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useId,type ComponentProps,type KeyboardEvent,type ReactNode} from 'react'
 import {ChevronDown,ChevronRight,CornerLeftUp,MoveRight} from 'lucide-react'
 import type {Outputs} from '../../api/contracts'
@@ -44,14 +45,14 @@ export function CallBranchRow({row,description,ancestors,next,expanded,toggle,tr
   }
   return <>
     <p id={description}>{row.caller+' → '+row.callee+(row.site?' '+row.site:'')}</p>
-    <button type="button" id={anchor} data-branch-anchor={ancestors[0].anchor}
+    <UiButton type="button" id={anchor} data-branch-anchor={ancestors[0].anchor}
       aria-describedby={description} aria-controls={loop?.anchor??(shown?panel:undefined)}
       aria-expanded={loop?undefined:shown} aria-label={loop?'递归至 '+next:(shown?'折叠 ':'展开 ')+next}
       onKeyDown={key} onClick={activate}>
       {loop?<><CornerLeftUp aria-hidden/>递归至 {next}</>:shown?
         <><ChevronDown aria-hidden/>折叠</>:<><ChevronRight aria-hidden/>展开</>}
-    </button>
-    {!loop&&<button {...trace} onClick={follow}><MoveRight aria-hidden/>继续追踪</button>}
+    </UiButton>
+    {!loop&&<UiButton {...trace} onClick={follow}><MoveRight aria-hidden/>继续追踪</UiButton>}
     {honey}
     {shown&&<div id={panel} style={{flex:'1 1 100%',minWidth:0,
       marginInlineStart:ancestors.length<=4?'var(--space-sm)':'calc(-1 * var(--space-sm))',

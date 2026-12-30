@@ -4,9 +4,9 @@ button {
   cursor: pointer; padding: 7px 10px; border-radius: var(--radius); color: #b8c6da;
   transition: color var(--motion), background-color var(--motion);
 }
-button:hover:not(:disabled) { background: var(--hover); color: white }
-button.primary { background: var(--gold); color: #181c25; padding: 10px var(--space-lg); font-weight: 600 }
-button.primary:hover:not(:disabled) { background: #ffda95; color: #181c25 }
+button:not(:where(.honey-action)):hover:not(:disabled) { background: var(--hover); color: white }
+button.primary:not(.honey-action) { background: var(--gold); color: #181c25; padding: 10px var(--space-lg); font-weight: 600 }
+button.primary:not(.honey-action):hover:not(:disabled) { background: #ffda95; color: #181c25 }
 button:disabled,input:disabled,select:disabled { opacity: .55; cursor: not-allowed }
 :focus-visible,.search:focus-within { outline: var(--focus); outline-offset: -2px }
 /* Keep the gold ring clear of filled buttons and invalid field borders. */
@@ -26,3 +26,18 @@ button.primary:focus-visible,
 .notice svg { margin-top: 2px }
 .notice[role=alert] { color: var(--danger) }
 .notice[data-tone=success] { color: var(--positive) }
+
+/* Let the registry component own its border, gradient layers and press motion. */
+button.honey-action {
+  all: revert-layer;
+  display:inline-flex;
+  justify-content:center;
+  align-items:center;
+  cursor:pointer;
+  font-family:inherit;
+  white-space:nowrap;
+  border-style:solid;
+  box-sizing:border-box;
+}
+button.honey-action:disabled {opacity:.55;cursor:not-allowed}
+button.honey-action:focus-visible {outline:var(--focus);outline-offset:3px}

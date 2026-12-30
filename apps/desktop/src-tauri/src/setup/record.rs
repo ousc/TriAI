@@ -16,6 +16,13 @@ pub(super) fn load(dir: &Path) -> Reply<Option<Value>> {
     storage::load(dir)
 }
 
+pub(super) fn with_imports<T>(dir: &Path, action: impl FnOnce() -> Reply<T>) -> Reply<T> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    { storage::with_imports(dir, action) }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    { let _ = (dir, action); Err("UNAVAILABLE") }
+}
+
 #[cfg(windows)]
 pub(super) fn unpublished(data: &Path) -> Reply<()> {
     storage::initial_target(data, false).map(|_| ())
@@ -131,6 +138,11 @@ mod storage {
     }
 
     struct Locked(File);
+
+    pub(super) fn with_imports<T>(path: &Path, action: impl FnOnce() -> Reply<T>) -> Reply<T> {
+        let _lock = directory(path, true)?.ok_or(IO)?;
+        action()
+    }
 
     impl Drop for Locked {
         fn drop(&mut self) {

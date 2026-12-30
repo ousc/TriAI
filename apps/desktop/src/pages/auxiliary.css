@@ -1,8 +1,8 @@
 .aux { margin-top:var(--space-lg); overflow-wrap:anywhere }
 .aux h2 { margin-block:var(--space-lg) var(--space-sm) }
 .aux small,.aux dt { color:var(--dim); font-size:var(--text-small) }
-.aux p + p,.aux details,.aux li { margin-top:var(--space-sm) }
-.aux summary { cursor:pointer; color:var(--gold); padding-block:var(--space-xs) }
+.aux p + p,.aux [data-disclosure],.aux li { margin-top:var(--space-sm) }
+.aux .disclosure-trigger { cursor:pointer; color:var(--gold); padding-block:var(--space-xs) }
 .aux input[type=checkbox] { accent-color:var(--gold) }
 .aux label { display:block; margin-block:var(--space-md) }
 .aux .aux-card,.aux pre { border:1px solid var(--line); border-radius:var(--radius); background:var(--panel); padding:var(--space-lg); margin-block:var(--space-md); min-width:0 }
