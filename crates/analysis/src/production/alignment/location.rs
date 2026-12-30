@@ -438,7 +438,7 @@ pub fn anchor(d: &Duty, p: &Point, s: &Slice) -> Option<Value> {
     Some(
         json!({"kind":"source_location","subject":d.subject,"action":d.action,
         "witnesses":witnesses,"type_term":term,"origin":origin,"operation":operation,
-        "unresolved":{"point":p.unknown,"slice":s.unknown},
+        "unresolved":{"point":reason_kinds(&p.unknown),"slice":reason_kinds(&s.unknown)},
         "scope":"local syntax only; applicability and rule satisfaction unproven"}),
     )
 }
@@ -479,4 +479,30 @@ mod tests {
         assert!(!selected_type_arm("isa<Region>(v) || flag", "Region", true));
         assert!(!selected_type_arm("make<Region>(v)", "Region", true));
     }
+}
+
+// A location's identity must survive alpha-renaming and relocation. Keep the
+// complete offending projections and offsets on the linked point and slice;
+// the anchor describes the class of each open premise, in traversal order.
+fn reason_kinds(values: &[String]) -> Vec<&str> {
+    values
+        .iter()
+        .map(|s| s.split_once(':').map_or(s.as_str(), |(kind, _)| kind))
+        .collect()
+}
+#[test]
+fn open_reason_identity_is_alpha_invariant() {
+    let a = vec![
+        "origin-open:source.value".to_owned(),
+        "exit-budget:92".to_owned(),
+    ];
+    let b = vec![
+        "origin-open:replacement.value".to_owned(),
+        "exit-budget:103".to_owned(),
+    ];
+    assert_eq!(reason_kinds(&a), reason_kinds(&b));
+    assert_ne!(
+        reason_kinds(&a),
+        reason_kinds(&["target-binding".to_owned()])
+    );
 }
