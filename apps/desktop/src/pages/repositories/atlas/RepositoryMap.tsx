@@ -184,10 +184,6 @@ export function MapView({snapshot:source,onOpen,readFile,livePins}:{livePins?:re
           </Button>)}
         </div>}
       </div>
-      {!!options.length&&<Select value="" onValueChange={openStack}>
-        <SelectTrigger size="sm" className="map-stack-trigger" aria-label="选择仓库查看系统架构"><SelectValue placeholder="单仓架构"/></SelectTrigger>
-        <SelectContent>{options}</SelectContent>
-      </Select>}
       <div className="repo-map-actions">
         <Button variant="ghost" size="sm" title={grouped?'仓库地图':'分组视图'} aria-pressed={grouped}
           onClick={()=>{close();tooltip(null);showGroups(!grouped)}}>

@@ -75,5 +75,3 @@
 .stack-source-preview {position:sticky;top:0;z-index:4;padding:10px;background:var(--panel,#fff);border:1px solid #dfe7ef;border-radius:10px;overflow-wrap:anywhere}
 .stack-source-preview button {float:right}
 .stack-source-preview pre {max-height:140px;overflow:auto;white-space:pre-wrap}
-.repo-map-head .map-stack-trigger {pointer-events:auto;flex:none;background:var(--panel,#fff);font-size:13px}
-@container atlas (max-width:440px){.repo-map-head .map-stack-trigger{display:none}}

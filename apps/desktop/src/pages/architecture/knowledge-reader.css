@@ -1,0 +1,29 @@
+.knowledge-reader {display:flex;gap:12px;min-width:0;min-height:0}
+.knowledge-reader>.git-source:not(aside),.knowledge-reader>.git-source>.manual {
+  display:block;position:static;height:auto;min-width:0;min-height:0;overflow:visible;flex:1
+}
+.knowledge-map[data-embedded=true] {height:100%;display:flex;flex-direction:column;min-width:0}
+.knowledge-map[data-embedded=true]>.ar-row,.knowledge-tabs {
+  display:flex;align-items:center;gap:8px;padding:6px 12px;min-width:0;flex-wrap:wrap;border-bottom:1px solid var(--line,#e4e8ef)
+}
+.knowledge-tabs {font-size:14px}
+.knowledge-tabs strong,.knowledge-map[data-embedded=true]>.ar-row strong {
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550
+}
+.knowledge-tabs small,.knowledge-reader small {color:#697890}
+.knowledge-tabs button[aria-pressed=true] {background:#edf3ff;color:#285db8}
+.knowledge-map[data-embedded=true]>:is(.knowledge-reader,.knowledge-overview,.knowledge-stack) {flex:1;min-height:0;overflow:auto}
+.knowledge-map[data-embedded=true]>.knowledge-overview .repo-map:not([data-expanded=true]) {height:100%}
+.knowledge-map[data-embedded=true]>.knowledge-overview .map-architecture {max-height:100%}
+.knowledge-reader>aside.source-files {width:clamp(180px,21%,310px);padding:10px 0 10px 10px;gap:8px}
+.knowledge-reader>aside.source-files>.source-tree-scroll {flex:1;min-height:0}
+.knowledge-map[data-embedded=true] .knowledge-reader .manual,
+.knowledge-map[data-embedded=true] .knowledge-reader .manual :is(.knowledge-document.pages,.knowledge-lines) {
+  height:100%;min-height:0;margin:0
+}
+.knowledge-map[data-embedded=true] .knowledge-lines {padding-block:10px}
+.knowledge-map[data-embedded=true] .knowledge-document.pages {padding:12px 20px}
+@media(max-width:650px){
+  .knowledge-reader {flex-direction:column}
+  .knowledge-reader>aside.source-files {width:100%;max-height:32%;padding:8px;flex:1}
+}
