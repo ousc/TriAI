@@ -91,10 +91,9 @@ function Repository({repo}){
       if(!entry)return null
       const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(entry.payload):Uint8Array.from(atob(entry.payload),c=>c.charCodeAt(0))
       const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-      const value=await new Response(stream).json()
-      const h=value.hierarchy
-      if(!h)return value
-      return stackLevel({...value,hierarchy:{...h,nodes:new Map(h.nodes),shared:new Map(h.shared)}})
+      const json=await new Response(stream).text()
+      const value=JSON.parse(json,(_,v)=>Array.isArray(v?.__triMap)?new Map(v.__triMap):v)
+      return stackLevel(value)
     }
     decode().then(value=>{if(current)setModel(value)}).catch(()=>{if(current)setModel(null)})
     return ()=>{current=false}

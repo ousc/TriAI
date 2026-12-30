@@ -21,8 +21,9 @@ export async function embedPreview(client,html,snapshot){
     const {hierarchy:h}=model
     // Map keys are content identities. Preserve entries and reconstruct the
     // visible level on open instead of duplicating the root file inventory.
-    const value=h?{...model,layers:[],hierarchy:{...h,nodes:[...h.nodes],shared:[...h.shared]}}:model
-    return {repo,commit,web,payload:gzipSync(JSON.stringify(value)).toString('base64')}
+    const value=h?{...model,layers:[],unplaced:[]}:model
+    const json=JSON.stringify(value,(_,v)=>v instanceof Map?{__triMap:[...v]}:v)
+    return {repo,commit,web,payload:gzipSync(json).toString('base64')}
   })
   const entry=root+'src/atlas-preview.jsx'
   const source=readFileSync(new URL('./preview_client.jsx',import.meta.url),'utf8')

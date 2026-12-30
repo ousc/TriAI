@@ -1,3 +1,4 @@
+import {conditionalLinks} from './stackLinks'
 import {stackSamples} from './stackSamples'
 import type {Hierarchy,HierarchyNode} from './hierarchy'
 import {stackFeatures,type Role} from './stackFeatures'
@@ -5,7 +6,7 @@ import type {AtlasSnapshot} from '../../api/atlasData'
 import type {Fact,Snapshot} from './model'
 
 export type StackSource={repo:string;commit:string;path:string;line:number;endLine?:number;text:string;label?:string}
-export type StackItem={id:string;name:string;role:string;kind:string;files:string[];sources:StackSource[];dependencies:string[]}
+export type StackItem={dependencySources?:Map<string,StackSource[]>;levelLabel?:string;levelBasis?:'dependency'|'role'|'conditional';id:string;name:string;role:string;kind:string;files:string[];sources:StackSource[];dependencies:string[]}
 export type StackFeature={kind:string;name:string;sources:StackSource[]}
 export type StackNode=StackItem & {
   category:HierarchyNode['kind'];path:string;parent:string|null;children:string[]
@@ -15,7 +16,7 @@ export type StackHierarchy={
   nodes:Map<string,StackNode>;roots:string[];shared:Map<string,string[]>
   revision?:string
 }
-export type StackModel={samples?:StackFeature[];hierarchy?:StackHierarchy;libraries?:StackFeature[];summary?:string;summarySource?:StackSource;repo:string;commit:string;layers:StackItem[][];tools:StackFeature[];interfaces:StackFeature[]}
+export type StackModel={conditionalLinks?:{source:string;target:string;name:string;sources:StackSource[]}[];basis?:'dependency'|'role'|'unresolved'|'mixed'|'conditional';unplaced?:StackItem[];samples?:StackFeature[];hierarchy?:StackHierarchy;libraries?:StackFeature[];summary?:string;summarySource?:StackSource;repo:string;commit:string;layers:StackItem[][];tools:StackFeature[];interfaces:StackFeature[]}
 const names:Record<string,string>={package:'软件包',module:'模块',namespace:'命名空间',component:'组件清单',project:'构建项目',
   library:'库',executable:'可执行目标',custom:'自定义目标',static_library:'静态库',shared_library:'共享库',source_set:'源码集',
   group:'目标组',action:'构建动作',action_foreach:'逐文件构建',copy:'复制目标',loadable_module:'动态模块',generated_file:'生成文件'}
@@ -146,8 +147,12 @@ export function stackModel(snapshot:AtlasSnapshot|Snapshot,repo:string):StackMod
       if(trail.some(a=>a.condition&&trail.some(b=>b.condition==='!'+a.condition)))continue
     }
     add(src.dependencies,target.subject)
-    src.sources.push(...sources(f,'构建声明 → '+target.object))
-    for(const step of trail)src.sources.push(...sources(step,'构建目录'+(step.condition?' · '+step.condition:'')))
+    const refs=[...sources(f,'构建声明 → '+target.object),
+      ...trail.flatMap(step=>sources(step,'构建目录'+(step.condition?' · '+step.condition:''))),
+      ...sources(target,'目标声明 · '+target.object)]
+    src.sources.push(...refs)
+    const witnesses=src.dependencySources??=new Map<string,StackSource[]>()
+    witnesses.set(target.subject,[...witnesses.get(target.subject)??[],...refs])
   }
   const texts='texts' in snapshot?snapshot.texts as Record<string,string>:undefined
   const pins=new Map(snapshot.repositories.map(p=>[p.repo,p.commit]))
@@ -171,6 +176,8 @@ export function stackModel(snapshot:AtlasSnapshot|Snapshot,repo:string):StackMod
     if(src.id!==dst.id&&!src.dependencies.includes(dst.id)){
       src.dependencies.push(dst.id)
       src.sources.push(a,b)
+      const witnesses=src.dependencySources??=new Map<string,StackSource[]>()
+      witnesses.set(dst.id,[a,b])
     }
   }
   // Markdown headings describe documents. A file link or a shared directory
@@ -235,9 +242,17 @@ export function stackModel(snapshot:AtlasSnapshot|Snapshot,repo:string):StackMod
     }
   }
   const {roles,...intro}=stackFeatures(snapshot,repo,items,tools,interfaces)
+  for(const item of items.values()){
+    if(item.kind==='目录'||item.kind==='文档')continue
+    item.sources=item.sources.filter(e=>!e.label?.startsWith('目录说明'))
+    const declaration=item.sources[0]
+    if(item.role.startsWith('所在目录'))item.role=declaration?.label??item.kind
+    if(declaration&&(/(?:only|just)\s+for\s+(?:unit\s*)?tests?\b|\b(?:unit\s*)?tests?\s+only\b|仅(?:供|用于)测试/i.test(declaration.text)||/(?:^|\/)(?:(?:unit|integration|system)?tests?|examples?|samples?|fixtures|testdata|benchmarks?|mock)(?:\/|$)/i.test(declaration.path)||
+       /\b(?:BUILD|ENABLE|WITH)_(?:TESTING|TESTS?|EXAMPLES?|BENCHMARKS?)\b/i.test(declaration.label??'')))item.role='测试与示例 · '+item.role
+  }
   const archived=('hierarchy' in snapshot?snapshot.hierarchy:undefined)?.find(h=>h.repo===repo&&h.commit===commit)
   const hierarchy=projectHierarchy({repo,commit,items,paths,texts,roles,owners,archived})
-  return stackLevel({...intro,samples:stackSamples(repo,commit,paths,texts),repo,commit,hierarchy,layers:[],tools:[...tools.values()],interfaces:[...interfaces.values()]})
+  return stackLevel({...intro,conditionalLinks:conditionalLinks(repo,commit,texts,hierarchy),samples:stackSamples(repo,commit,paths,texts),repo,commit,hierarchy,layers:[],tools:[...tools.values()],interfaces:[...interfaces.values()]})
 }
 
 type TreeInput={
@@ -246,7 +261,7 @@ type TreeInput={
 }
 const parentPath=(path:string)=>path.slice(0,Math.max(0,path.lastIndexOf('/')))
 const leafName=(path:string)=>path.slice(path.lastIndexOf('/')+1)
-const groupKinds={subsystem:'子系统',group:'包组',package:'子包',component:'组件'}
+const groupKinds={subsystem:'子系统',group:'模块组',package:'子包',component:'组件'}
 
 // Navigation for older snapshots only. Paths give containment, never
 // dependencies, semantic ownership or a new declaration identity.
@@ -369,7 +384,7 @@ function projectHierarchy({repo,commit,items,paths,texts,roles,owners,archived}:
     if(parent.category==='component'||parent.category==='package'&&items.has(parent.id))continue
     while(parent.children.length===1){
       const only=nodes.get(parent.children[0])!
-      if(items.has(only.id)||!only.children.length||roles.has(only.path)||only.children.some(id=>nodes.get(id)?.kind==='软件包'))break
+      if(items.has(only.id)||!only.children.length||roles.has(only.path)||(only.children.length>1&&only.children.some(id=>nodes.get(id)?.kind==='软件包')))break
       parent.children=only.children
       for(const child of parent.children)nodes.get(child)!.parent=parent.id
       for(const path of only.directoryFiles)parent.directoryFiles.push(path)
@@ -398,7 +413,14 @@ function projectHierarchy({repo,commit,items,paths,texts,roles,owners,archived}:
       const b=lineage(dep)
       let n=0
       while(n<a.length&&a[n]===b[n])n++
-      if(n<a.length&&n<b.length)add(nodes.get(a[n])!.dependencies,b[n])
+      if(n===a.length||n===b.length)continue
+      const source=nodes.get(a[n])!
+      add(source.dependencies,b[n])
+      const refs=item.dependencySources?.get(dep)
+      if(!refs?.length)continue
+      const witnesses=source.dependencySources??=new Map<string,StackSource[]>()
+      if(!witnesses.has(b[n]))witnesses.set(b[n],[])
+      witnesses.get(b[n])!.push(...refs)
     }
   }
   for(const id of queue.reverse()){
@@ -411,6 +433,12 @@ function projectHierarchy({repo,commit,items,paths,texts,roles,owners,archived}:
       for(const p of sub.shared)common.add(p)
       if(sub.sources.length&&(!node.sources.length||node.sources[0].label==='目录内文件'&&sub.sources[0].label!=='目录内文件')){
         node.sources.unshift(sub.sources[0])
+      }
+    }
+    if(node.dependencySources){
+      const seen=new Set(node.sources)
+      for(const refs of node.dependencySources.values())for(const ref of refs){
+        if(!seen.has(ref)){node.sources.push(ref);seen.add(ref)}
       }
     }
     node.files=[...files];node.shared=[...common]
@@ -507,7 +535,77 @@ export function stackLevel(model:StackModel,id?:string):StackModel{
   const visible=new Map<string,StackItem>()
   for(const key of shown){
     const n=h.nodes.get(key)!
-    visible.set(key,{...n,dependencies:n.dependencies.filter(k=>shown.has(k))})
+    visible.set(key,{...n,dependencies:n.dependencies.filter(k=>shown.has(k)),
+      dependencySources:n.dependencySources&&new Map([...n.dependencySources].filter(([id])=>shown.has(id)))})
   }
-  return {...model,layers:stackLayers(visible)}
+  return displayLayers(model,visible)
+}
+
+// This ordering is a presentation convention, never a dependency or a call.
+// Use the actual role sentence or declaration kind, not a word in a directory.
+function explicitRole(item:StackItem):[number,string]|undefined{
+  if(item.role.startsWith('词法范围'))return
+  if(item.kind==='组件清单')return [1,'组件声明']
+  if(item.kind==='文档')return [0,'文档主题']
+  if(item.kind==='可执行目标')return [0,'程序入口']
+  if(item.kind==='包组'||item.kind==='软件包')return [2,'包声明']
+  if(['静态库','共享库','库'].includes(item.kind))return [3,'库声明']
+  const role=item.sources.find(s=>s.label?.startsWith('目录说明'))?.text
+  if(!role)return
+  if(/基础引擎|核心组件|底层支撑|基础设施|基础能力|基础组件|low.level infrastructure/i.test(role))return [3,'基础支撑']
+  if(/命令行|流程驱动|用户入口|command.line/i.test(role))return [0,'程序入口']
+  if(/提供.{0,8}服务|service provider/i.test(role))return [1,'服务职责']
+  if(/标准库|核心库|公共包|standard library|public package/i.test(role))return [2,'公共库']
+  if(/代码生成|语义分析|词法分析|语法分析|中间层|抽象语法树|内存管理|线程管理|code generation|semantic analysis/i.test(role))return [1,'处理模块']
+}
+function displayLayers(model:StackModel,visible:Map<string,StackItem>):StackModel{
+  const active=new Set<string>()
+  const auxiliary=(n:StackItem)=>n.kind==='辅助材料'||n.role.startsWith('测试与示例')
+  for(const n of visible.values())if(!auxiliary(n))for(const dep of n.dependencies){
+    if(auxiliary(visible.get(dep)!))continue
+    active.add(n.id);active.add(dep)
+  }
+  const conditions=new Map<string,string[]>()
+  // Never merge conditional links with confirmed edges or use them to reverse
+  // a known direction. Only order otherwise isolated sibling pairs.
+  for(const link of model.conditionalLinks??[]){
+    const a=visible.get(link.source),b=visible.get(link.target)
+    if(!a||!b||a===b||auxiliary(a)||auxiliary(b)||active.has(a.id)||active.has(b.id))continue
+    if(!conditions.has(a.id))conditions.set(a.id,[])
+    if(!conditions.has(b.id))conditions.set(b.id,[])
+    add(conditions.get(a.id)!,b.id)
+  }
+  const graph=new Map<string,StackItem>(),isolates:StackItem[]=[],roles:StackItem[][]=[]
+  for(const n of visible.values()){
+    if(active.has(n.id)){
+      graph.set(n.id,{...n,dependencies:n.dependencies.filter(id=>active.has(id)),levelBasis:'dependency',levelLabel:'依赖关系'})
+      continue
+    }
+    if(conditions.has(n.id)){
+      graph.set(n.id,{...n,dependencies:conditions.get(n.id)!,levelBasis:'conditional',levelLabel:'条件链接声明'})
+      continue
+    }
+    const role=!auxiliary(n)&&explicitRole(n)
+    if(role)(roles[role[0]]??=[]).push({...n,levelBasis:'role',levelLabel:role[1]})
+    else isolates.push(n)
+  }
+  const layers=stackLayers(graph).map(row=>row.map(n=>n.levelBasis==='conditional'?{...n,dependencies:visible.get(n.id)!.dependencies}:n))
+  const known=roles.filter(Boolean)
+
+  if(!layers.length&&!known.length){
+    const list=[...isolates].sort((a,b)=>Number(auxiliary(a))-Number(auxiliary(b)))
+    return {...model,basis:'unresolved',unplaced:[],layers:list.length?[list]:[]}
+  }
+  if(!layers.length)return {...model,basis:'role',layers:known,unplaced:isolates}
+  // Isolated roles cannot lengthen an observed chain. Show entry points at
+  // the top and support at the bottom. Intermediate roles require a free row.
+  for(const [rank,row] of roles.entries()){
+    if(!row?.length)continue
+    if(rank===0)layers[0].unshift(...row)
+    else if(rank===3)layers[layers.length-1].push(...row)
+    else if(layers.length>2)layers[Math.max(1,Math.min(layers.length-2,Math.round((layers.length-1)*rank/3)))].push(...row)
+    else isolates.push(...row)
+  }
+  const basis=known.length||active.size&&conditions.size?'mixed':active.size?'dependency':'conditional'
+  return {...model,basis,layers,unplaced:isolates}
 }

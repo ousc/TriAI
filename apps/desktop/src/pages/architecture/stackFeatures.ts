@@ -28,7 +28,7 @@ function firstSentence(s:string){
 }
 // Keep line numbers stable. Mask multiline comments and literal content,
 // retaining only a real C linkage prefix. Skip statements after continuations.
-function codeLines(lines:string[],ext:string){
+export function codeLines(lines:string[],ext:string){
   let close='',continued=false
   const py=ext==='py'
   return lines.map(raw=>{
@@ -61,7 +61,21 @@ function codeLines(lines:string[],ext:string){
   })
 }
 type Cite=(i:number,text:string,label:string)=>StackSource
-const ancillary=/(?:^|\/)(?:docs?|tests?|(?:unit|fuzz|system|integration|module|benchmark|performance)_?tests?|examples?|samples?|demos?|mocks?|benchmarks?|third[_-]party|vendor|fixtures?|testdata)(?:\/|$)|(?:^|[\/_.-])(?:tests?|samples?|examples?|mocks?|fuzztests?|unittests?|demos?|benchmarks?)(?:[_.-]|$)/i
+const ancillary=/(?:^|\/)(?:docs?|test[_-]?suites?|tests?|(?:unit|fuzz|system|integration|module|benchmark|performance)_?tests?|examples?|samples?|demos?|mocks?|benchmarks?|third[_-]party|vendor|fixtures?|testdata)(?:\/|$)|(?:^|[\/_.-])(?:tests?|samples?|examples?|mocks?|fuzztests?|unittests?|demos?|benchmarks?)(?:[_.-]|$)/i
+
+function excluded(path:string){
+  return ancillary.test(path)||/(?:^|\/)I?Mock[A-Z][^/]*$/.test(path)
+}
+
+// Keep self-identification separate from downstream consumers, feature
+// lists and a directory merely called "frameworks".
+function frameworkName(line:string){
+  const text=plain(line)
+  const subject=text.match(/^([A-Za-z][\w.+-]{1,48})(?:（[^）]+）)?(?:开发)?框架(?:组件)?(?:是|提供|支持|负责)/)
+    ??text.match(/^([A-Za-z][\w.+-]{1,48})(?:（[^）]+）)?(?:组件|项目)?是(?:一套|一个|一种)?[^，。；]{2,90}框架[。；，]/)
+    ??text.match(/^(?:The )?([A-Z][\w.+-]*(?: [A-Z][\w.+-]*){0,3}) [Ff]ramework (?:provides|supports|implements)\b/)
+  return subject?.[1]
+}
 
 // Use the component's own published kit list. A dependency, test target or
 // mention of the same GN label outside inner_kits cannot witness an export.
@@ -74,7 +88,7 @@ function componentKits(body:string,lines:string[],cite:Cite,interfaces:Features)
   const names=new Set<string>()
   for(const kit of kits){
     const name=kit?.name
-    if(typeof name==='string'&&/^\/\/[\w./-]+:[\w.+-]+$/.test(name)&&!ancillary.test(name.replace(':','/')))names.add(name)
+    if(typeof name==='string'&&/^\/\/[\w./-]+:[\w.+-]+$/.test(name)&&!ancillary.test(name.replace(/^\/\/(?:third[_-]party|vendor)\//i,'').replace(':','/')))names.add(name)
   }
   let depth=0,opened=false
   for(let i=starts[0];i<lines.length;i++){
@@ -92,7 +106,10 @@ function componentKits(body:string,lines:string[],cite:Cite,interfaces:Features)
 // Require an actual install rule for CMake. For GN a binary must be
 // explicitly installable, with tests and prebuilt tools kept out.
 function commandTargets(lines:string[],gn:boolean,cite:Cite,interfaces:Features){
-  const commands=new Map<string,number>(),installed=new Map<string,number>()
+  const commands=new Map<string,{line:number;variable:number}>(),installed=new Map<string,number>()
+  const bindings=new Map<string,{name:string;line:number}>(),generated=new Map<string,number>()
+  const resolve=(token:string)=>token.startsWith('${')?bindings.get(token.slice(2,-1)):
+    /^[\w.+-]+$/.test(token)?{name:token,line:-1}:undefined
   let close=''
   for(let i=0;i<lines.length;i++){
     const raw=lines[i]
@@ -102,31 +119,64 @@ function commandTargets(lines:string[],gn:boolean,cite:Cite,interfaces:Features)
     if(gn){
       const m=raw.match(/^\s*(?:ohos_)?executable\s*\(\s*"([\w.+-]+)"\s*\)\s*\{/)
       if(!m||ancillary.test(m[1]))continue
-      let depth=0,ok=false,test=false
+      let depth=0,install=-1,test=false
       for(let j=i;j<lines.length;j++){
         const row=lines[j].replace(/"(?:[^"\\]|\\.)*"|#.*/g,'')
         if(/^\s*testonly\s*=/.test(row))test=true
-        if(depth===1&&/^\s*install_enable\s*=\s*true\s*$/.test(row))ok=true
+        if(/^\s*install_enable\s*=/.test(row)){
+          if(depth!==1||install>=0||!/^\s*install_enable\s*=\s*true\s*$/.test(row))test=true
+          else install=j
+        }
         for(const ch of row)if(ch==='{')depth++;else if(ch==='}')depth--
-        if(depth<=0){if(ok&&!test)add(interfaces,'可执行目标',m[1],cite(i,raw,'可安装程序声明'));break}
+        if(depth<=0){
+          if(depth===0&&install>=0&&!test){
+            add(interfaces,'可执行目标',m[1],cite(i,raw,'可执行目标声明'))
+            add(interfaces,'可执行目标',m[1],cite(install,lines[install],'安装声明'))
+          }
+          break
+        }
       }
       continue
     }
-    if(!/^\s*(?:add_executable|install)\s*\(/i.test(raw))continue
+    const assign=raw.match(/^\s*set\s*\(\s*([A-Za-z_]\w*)\s+"?([\w.+-]+)"?\s*\)\s*(?:#.*)?$/i)
+    if(assign){
+      bindings.set(assign[1],{name:assign[2],line:i})
+      continue
+    }
+    const mutation=raw.match(/^\s*(?:set|unset|option)\s*\(\s*([A-Za-z_]\w*)\b/i)
+    if(mutation){bindings.delete(mutation[1]);continue}
+    if(!/^\s*(?:add_executable|install|configure_file)\s*\(/i.test(raw))continue
     let call=raw.replace(/#.*/,'')
     for(let j=i+1;j<Math.min(i+32,lines.length)&&!call.includes(')');j++)call+=' '+lines[j].replace(/#.*/,'')
-    const decl=call.match(/^\s*add_executable\s*\(\s*"?([\w.+-]+)"?\s+([^)]*)\)/i)
-    if(decl&&!ancillary.test(decl[1])&&!/\b(?:ALIAS|IMPORTED)\b/i.test(decl[2]))commands.set(decl[1],i)
+    // Pair a generated pkg-config file with its exact installed path.
+    const output=call.match(/^\s*configure_file\s*\(\s*\S+\s+"?([^"\s)]+\.pc)"?(?=\s|\))/i)?.[1]
+    if(output)generated.set(output,i)
+    const file=call.match(/^\s*install\s*\(\s*FILES\s+"?([^"\s)]+\.pc)"?\s+DESTINATION\s+"?(?:[^"\s)]+\/)?pkgconfig\b[^)]*\)/i)?.[1]
+    if(file&&generated.has(file)){
+      const pkg=file.split('/').pop()?.match(/^([\w.+-]+)\.pc$/)?.[1]
+      if(pkg&&!ancillary.test(pkg)){
+        const start=generated.get(file)!
+        add(interfaces,'pkg-config 接口',pkg,cite(i,raw,'安装 pkg-config 声明'))
+        add(interfaces,'pkg-config 接口',pkg,cite(start,lines[start],'生成 pkg-config 声明'))
+      }
+    }
+    const decl=call.match(/^\s*add_executable\s*\(\s*"?([\w.+-]+|\$\{\w+\})"?\s+([^)]*)\)/i)
+    if(decl&&!/\b(?:ALIAS|IMPORTED|EXCLUDE_FROM_ALL)\b/i.test(decl[2])){
+      const binding=resolve(decl[1])
+      if(binding&&!ancillary.test(binding.name))commands.set(binding.name,{line:i,variable:binding.line})
+    }
     const install=call.match(/^\s*install\s*\(\s*TARGETS\s+([^)]*)\)/i)
-    if(install)for(const name of install[1].trim().split(/\s+/)){
-      if(/^(?:ARCHIVE|LIBRARY|RUNTIME|DESTINATION|EXPORT|COMPONENT|PERMISSIONS|CONFIGURATIONS|INCLUDES|BUNDLE|FRAMEWORK|OPTIONAL|OBJECTS|PUBLIC_HEADER|PRIVATE_HEADER|RESOURCE)$/i.test(name))break
-      installed.set(name.replace(/^"|"$/g,''),i)
+    if(install)for(const token of install[1].trim().split(/\s+/)){
+      if(/^(?:ARCHIVE|LIBRARY|RUNTIME|DESTINATION|EXPORT|COMPONENT|PERMISSIONS|CONFIGURATIONS|INCLUDES|BUNDLE|FRAMEWORK|OPTIONAL|OBJECTS|PUBLIC_HEADER|PRIVATE_HEADER|RESOURCE)$/i.test(token))break
+      const binding=resolve(token.replace(/^"|"$/g,''))
+      if(binding)installed.set(binding.name,i)
     }
   }
-  for(const [name,line] of commands){
+  for(const [name,{line,variable}] of commands){
     const install=installed.get(name)
-    if(install===undefined)continue
+    if(install===undefined||install<line)continue
     add(interfaces,'可执行目标',name,cite(line,lines[line],'可执行目标声明'))
+    if(variable>=0)add(interfaces,'可执行目标',name,cite(variable,lines[variable],'目标名称'))
     add(interfaces,'可执行目标',name,cite(install,lines[install],'安装声明'))
   }
 }
@@ -167,6 +217,12 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
   const pin=snapshot.repositories.find(r=>r.repo===repo)
   if(!pin||!('files' in pin)||!('texts' in snapshot)||!snapshot.texts)return {roles:new Map()}
   const {files,commit}=pin
+  // Incoming imports may also resolve to test-only packages in the index.
+  // Filter their view copies only; the source graph stays intact.
+  for(const [key,feature] of interfaces){
+    // Paired importer/declaration witnesses cannot be shown as a single endpoint.
+    if(feature.sources.some(s=>excluded(s.path)))interfaces.delete(key)
+  }
   const texts=snapshot.texts as Record<string,string>
   const read=(path:string)=>texts[repo+'/'+commit+'/'+path]
   const dirs=new Set<string>(),roles=new Map<string,Role>(),counts=new Map<string,number>()
@@ -192,20 +248,25 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
     const leaf=path.slice(path.lastIndexOf('/')+1)
     const ext=leaf.slice(leaf.lastIndexOf('.')+1)
     const isReadme=path===readme
-    const examplePath=ancillary.test(path)
+    const examplePath=excluded(path)
     const guide=isReadme||/^docs?\/[^/]+\.md$/i.test(path)
     const lang=languages.get(ext)
     const manifest=['BUILD.gn','CMakeLists.txt','Cargo.toml','cjpm.toml','package.json'].includes(leaf)
     if(!guide&&examplePath)continue
     if(!guide&&!manifest&&!lang&&!/^(?:h|hpp|idl|aidl)$/.test(ext)&&leaf!=='bundle.json')continue
     const source=(i:number,text:string,label:string):StackSource=>({repo,commit,path,line:i+1,text,label})
-    const lines=guide||manifest?body.split('\n'):body.slice(0,32768).split('\n')
     if(leaf==='bundle.json'){componentKits(body,body.split('\n'),source,interfaces);continue}
+    const named=/\.d\.(?:ts|ets)$/.test(path)||/^(?:idl|aidl|proto)$/.test(ext)
+    const native=/^(?:c|cpp|cc|cxx|h|hpp|cj)$/.test(ext)
+    const exported=native&&/_(?:EXPORT|EXTERN|API)\b/.test(body)
+    const protocol=/^(?:cj|java|kt|swift|cs|rs)$/.test(ext)&&/^(?:public\s+(?:interface|protocol)|pub\s+trait)\s+/m.test(body)
+    if(!guide&&!manifest&&!named&&!protocol&&lang&&tools.has('源码语言\0'+lang[0])
+        &&(!native||!exported&&!/(?:extern\s+"C"|\bforeign\b)/.test(body)))continue
+    // A cheap whole-file probe selects files needing declaration scans.
+    // Process from the start to preserve block comment and literal state.
+    const lines=(guide||manifest||named||exported||protocol?body:body.slice(0,32768)).split('\n')
     if(leaf==='BUILD.gn'||leaf==='CMakeLists.txt')commandTargets(lines,leaf==='BUILD.gn',source,interfaces)
     if(isReadme)sectionRoles(lines,dirs,roles,repo,commit,path)
-    const named=/(?:^|\.)d\.(?:ts|ets)$/.test(path)||/^(?:idl|aidl|proto)$/.test(ext)
-    const native=/^(?:c|cpp|cc|cxx|h|hpp|cj)$/.test(ext)
-    if(!named&&!guide&&!manifest&&lang&&tools.has('源码语言\0'+lang[0])&&(!native||!/(?:extern\s+"C"|\bforeign\b|_(?:EXPORT|EXTERN|API)\b)/.test(body)))continue
     const visible=guide||manifest?lines:codeLines(lines,ext)
     if(leaf==='package.json'&&!examplePath){
       try{
@@ -252,6 +313,8 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
           if(tool)add(requirements,'构建依赖',tool[1],source(i,raw,'构建依赖表'))
         }
         if(!isReadme)continue
+        const framework=i<40&&frameworkName(line)
+        if(framework)add(tools,'框架',framework,source(i,raw,'框架说明'))
         const required=line.match(/(?:需安装|依赖于|requires? )\s*\[([a-zA-Z][\w.+-]*)\]\([^)]+\)/i)
         if(required&&!/(?:不|无)需安装/.test(line))add(requirements,'构建依赖',required[1],source(i,raw,'安装要求'))
         const endpoint=line.match(/^[-*]\s+([\w-]+-API)[:：]\s*(?:提供|调用|用于)/i)
@@ -290,6 +353,10 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
         add(tools,'源码语言',lang[0],source(i,raw,'源码声明'));foundLanguage=true
       }
       if(examplePath)continue
+      if(protocol){
+        const api=visible[i].match(/^(?:public\s+(?:interface|protocol)|pub\s+trait)\s+([A-Za-z_]\w*)\b/)
+        if(api)add(interfaces,'公开接口声明',api[1],source(i,raw,'公开接口声明'))
+      }
       if(named){
         const iface=ext==='proto'?line.match(/^service\s+(\w+)\s*\{/):
           /^(?:aidl|idl)$/.test(ext)?line.match(/^(?:oneway\s+)?interface\s+([\w.]+)\s*(?:extends\s+[\w.]+\s*)?(?:\{|$)/):
@@ -301,7 +368,7 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
           ??line.match(/^(?:extern\s+"C"\s+)?[A-Z][A-Z0-9_]*_(?:EXPORT|EXTERN|API)\s+(?:[\w:*&]+\s+)+[*&]?([A-Za-z_]\w*)\s*\(/)
         if(api)add(interfaces,'导出声明',api[1],source(i,raw,'源码导出标记'))
       }
-      if(ext==='cj' &&/^(?:(?:public|private|internal|protected)\s+)?foreign\s+(?:\{|func\s+\w+\s*\()/.test(line)){
+      if(ext==='cj'&&/^(?:(?:public|private|internal|protected)\s+)?foreign\s+(?:\{|func\s+\w+\s*\()/.test(line)){
         add(interfaces,'外部函数声明','foreign',source(i,raw,'外部函数声明'))
       }
       if(/^(?:cpp|cc|cxx|h|hpp)$/.test(ext)&&/^extern\s+"C"\s*(?:\{|[\w\s*]+\s+\w+\s*\()/.test(line)){
@@ -332,5 +399,12 @@ export function stackFeatures(snapshot:AtlasSnapshot|Snapshot,repo:string,items:
     (a.kind==='源码语言'?(counts.get(b.name)??0)-(counts.get(a.name)??0):0))
   tools.clear()
   for(const [key,value]of ordered)tools.set(key,value)
+  // Keep component and executable entry points visible above individual
+  // declarations, without discarding the latter from the expanded list.
+  const priority=(f:StackFeature)=>f.kind==='pkg-config 接口'?0:f.kind==='可执行目标'?1:
+    f.kind==='组件接口'?2:f.kind==='语言链接'||f.kind==='外部函数声明'?4:3
+  const entries=[...interfaces].sort(([,a],[,b])=>priority(a)-priority(b))
+  interfaces.clear()
+  for(const [key,item] of entries)interfaces.set(key,item)
   return {...intro,libraries:[...requirements.values()]}
 }

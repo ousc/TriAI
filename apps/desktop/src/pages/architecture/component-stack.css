@@ -139,3 +139,38 @@
 @container (width>=1000px) {
  .cs-sheet .cs-track[data-pair=true] .cs-panel .cs-system[data-slot=button] {width:55%}
 }
+
+/* One rail per model layer. A connector belongs to one unit and its caption;
+   neighboring rails never invent edges between components. */
+.cs-sheet .cs-track[data-layout=tiers] {padding:8px 0;gap:0;scrollbar-width:none;scroll-padding:0}
+.cs-sheet .cs-track[data-layout=tiers] .cs-panel {width:50%;min-width:min(100%,430px);flex-direction:row;align-items:center;gap:0;padding:0}
+.cs-track[data-layout=tiers] .cs-panel:nth-child(even) {scroll-snap-align:none}
+.cs-sheet .cs-track[data-layout=tiers] .cs-panel[data-right=false] {flex-direction:row-reverse}
+.cs-sheet .cs-track[data-layout=tiers] .cs-panel .cs-system[data-slot=button] {width:51%;z-index:1}
+.cs-track[data-layout=tiers] .cs-notes {width:42%;margin:0 auto 30px 0;z-index:1}
+.cs-track[data-layout=tiers] .cs-panel[data-right=true] .cs-notes {margin:30px 0 0 auto}
+.cs-track[data-layout=tiers] .cs-panel .cs-leader {position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
+.cs-track[data-layout=tiers] .cs-panel[data-right=true] .cs-leader {transform:rotate(180deg)}
+.cs-sheet .cs-track[data-layout=tiers][data-solo=true] .cs-panel {width:100%}
+.cs-sheet .cs-track[data-layout=tiers][data-solo=true] .cs-panel .cs-system[data-slot=button] {width:25.5%;margin-inline-start:37.25%}
+.cs-sheet .cs-track[data-layout=tiers][data-solo=true] .cs-panel[data-right=false] .cs-system[data-slot=button] {margin-inline:0 37.25%}
+.cs-track[data-layout=tiers][data-solo=true] .cs-notes {width:21%}
+.cs-track[data-layout=tiers] .cs-caption div {-webkit-line-clamp:2}
+.cs-extra {display:flex;flex-wrap:wrap;margin-top:12px;gap:10px}
+.cs-extra button[data-slot=button] {width:auto;background:#fff8}
+@container (width<875px){
+ .cs-sheet .cs-track[data-layout=tiers] .cs-panel {width:100%;scroll-snap-align:start}
+ .cs-sheet .cs-track[data-layout=tiers][data-solo=true] .cs-panel .cs-system[data-slot=button] {margin-inline:0!important;width:51%}
+ .cs-track[data-layout=tiers][data-solo=true] .cs-notes {width:42%}
+}
+.cs-sheet .cs-panel .cs-other[data-slot=button] {position:absolute;right:0;top:60%;transform:translateY(-50%);max-height:80%;overflow:auto;width:21%;display:block;background:white;border:1.4px solid var(--cs-ink);padding:12px;white-space:normal;z-index:1}
+.cs-sheet .cs-panel[data-right=true] .cs-other[data-slot=button] {left:0;right:auto;top:40%}
+.cs-sheet .cs-panel .cs-other[data-slot=button]:hover {box-shadow:3px 3px #333}
+.cs-sheet .cs-scene[data-basis=mixed] .cs-rail[data-level=dependency]+.cs-rail[data-level=role] {border-top:1px solid #d6cdc2;margin-top:10px;padding-top:10px}
+@container (width<875px){
+ .cs-sheet .cs-panel .cs-other[data-slot=button],.cs-track[data-solo=true] .cs-leader path:nth-child(2) {display:none}
+}
+.cs-sheet details.cs-links {max-width:100%;margin:4px 0;color:var(--cs-ink);font-size:13px}
+.cs-links[open] {padding:10px;background:white;border:1px solid #393939}
+.cs-links[open] section {margin-top:8px}
+.cs-links[open] button[data-slot=button] {white-space:normal;text-align:left}
