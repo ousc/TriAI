@@ -3823,6 +3823,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "triai-core",
  "triai-store",
  "windows-sys 0.61.2",
@@ -3833,6 +3834,8 @@ name = "triai-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
+ "getrandom 0.3.4",
  "gio",
  "png 0.17.16",
  "rfd",

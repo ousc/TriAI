@@ -1,0 +1,28 @@
+.web-login {
+  display:grid;
+  grid-template-rows:1fr auto;
+  padding:24px;
+  height:100dvh;
+  overflow:auto;
+  background:#f7f9fc;
+  color:#202d40;
+}
+.web-login > div {margin:auto;width:min(100%,380px)}
+.web-login h1 {display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 24px;font-size:23px}
+.web-login .aux-card {padding:24px;background:white;border:1px solid #dde3ed;border-radius:15px;box-shadow:0 6px 24px #2745660a}
+.web-login h2 {display:flex;align-items:center;gap:8px;margin:0 0 20px;font-size:16px}
+.web-login h2 svg {width:18px}
+.web-login .pr-settings {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.web-login .pr-settings :is(input,button) {height:38px;width:100%}
+.web-login input[readonly] {background:#f7f9fc;color:#5e6b80}
+.web-login button[type=submit] {background:#296bd3;color:white;border:none}
+.web-login [role=alert] {display:block;margin-top:12px;color:#a33b22}
+.web-login footer {padding-top:20px}
+.web-connection {margin-inline-start:auto;display:flex;align-items:center;gap:12px;min-width:0}
+.web-connection bdi {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main.workspace-shell[data-browser]:has(>.preview-side) {--bar-clearance:0px}
+
+.web-login .web-offline {display:grid;justify-items:center;gap:12px;margin-top:16px}
+.web-login .web-offline[data-standalone=true] button {height:38px;padding-inline:22px;border:0;background:#296bd3;color:white;gap:8px}
+.web-login .web-offline[data-standalone=true] button:hover {background:#225cb9}
+.web-login .web-offline p {margin:0;color:#5e6b80;font-size:13px}

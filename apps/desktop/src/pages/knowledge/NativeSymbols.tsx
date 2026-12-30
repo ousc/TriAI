@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import {useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {BookOpen,ChevronDown,Droplet,GitBranch} from 'lucide-react'
 import {ServiceError,type ErrorCode,type Release,type Service} from '../../api/contracts'
@@ -82,9 +84,9 @@ function HoneyLink({service,context,relation,args,button}:{
     }
   }
   if(failure)return <Feedback code={failure} retry={open}/>
-  return <button {...(button??focus(JSON.stringify([relation,args])))} onClick={open} disabled={busy}>
+  return <UiButton {...(button??focus(JSON.stringify([relation,args])))} onClick={open} disabled={busy}>
     <Droplet size={15} aria-hidden/>{relation==='R07'?'作用域蜜':relation==='R10'?'绑定蜜':'候选蜜'}
-  </button>
+  </UiButton>
 }
 
 export function NativeSymbols(props:Props){
@@ -106,10 +108,9 @@ function SymbolPanel(props:Props){
   ]),false)
   // A default build target alone is not a request for the scope inventory.
   // Mounting Rows starts R07 or R09/R10, so defer it until explicit expansion.
-  return <details className="aux-card" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary><BookOpen size={16} aria-hidden/> {selection?'候选绑定':'声明与引用'}</summary>
+  return <Disclosure className="aux-card" open={open} onOpenChange={setOpen} label={<><BookOpen size={16} aria-hidden/> {selection?'候选绑定':'声明与引用'}</>}>
     {open&&<Rows {...props}/>}
-  </details>
+  </Disclosure>
 }
 
 function Rows(props:Props){
@@ -167,13 +168,13 @@ function Rows(props:Props){
   return <section aria-label={selection?'候选绑定':'作用域中的符号'} className="aux">
     {selection&&<NativeDocuments {...props} selection={selection}/>}
     <div className="workspace-line">
-      <Field label="模块" value={module} onChange={event=>setModule(event.target.value)}>
-        <option value="">全部</option>
-        {[...modules].map(id=><option key={id} value={id}>{id}</option>)}
+      <Field label="模块" value={module} onValueChange={nextValue=>setModule(nextValue)}>
+        <Field.Option value="">全部</Field.Option>
+        {[...modules].map(id=><Field.Option key={id} value={id}>{id}</Field.Option>)}
       </Field>
-      {!selection&&<Field label="类型" value={kind} onChange={event=>setKind(event.target.value)}>
-        <option value="">全部</option><option value="declaration">声明</option>
-        <option value="reference">引用</option><option value="unknown">未标注</option>
+      {!selection&&<Field label="类型" value={kind} onValueChange={nextValue=>setKind(nextValue)}>
+        <Field.Option value="">全部</Field.Option><Field.Option value="declaration">声明</Field.Option>
+        <Field.Option value="reference">引用</Field.Option><Field.Option value="unknown">未标注</Field.Option>
       </Field>}
     </div>
     {selection&&(unique.data===false?<Feedback code={unique.failure??'UNAVAILABLE'} retry={unique.reload}/>:
@@ -195,15 +196,15 @@ function Rows(props:Props){
           declaration&&<small>签名未提供</small>}
         {pos&&<p>文件 {pos.file} · 字节 {pos.start}–{pos.end}</p>}
         <div className="workspace-line">
-          <button {...action('read'+id)} onClick={()=>visit('knowledge',entity)}><BookOpen size={15} aria-hidden/>
-            {declaration?'查看声明':'查看符号'}</button>
-          {declaration&&<button {...action('calls'+id)} onClick={()=>visit('calls',entity)}><GitBranch size={15} aria-hidden/>查看调用</button>}
+          <UiButton {...action('read'+id)} onClick={()=>visit('knowledge',entity)}><BookOpen size={15} aria-hidden/>
+            {declaration?'查看声明':'查看符号'}</UiButton>
+          {declaration&&<UiButton {...action('calls'+id)} onClick={()=>visit('calls',entity)}><GitBranch size={15} aria-hidden/>查看调用</UiButton>}
           <HoneyLink service={service} context={context} relation={relation} args={args} button={action('honey'+id)}/>
         </div>
       </article>
     })}
     {page.busy?<Notice>正在读取符号…</Notice>:page.cursor?
-      <button onClick={page.more}><ChevronDown size={15} aria-hidden/>继续读取</button>:
+      <UiButton onClick={page.more}><ChevronDown size={15} aria-hidden/>继续读取</UiButton>:
       !visible.length&&<Notice>{module||kind?'当前筛选无匹配项':selection?'暂无名称候选':'暂无符号'}</Notice>}
   </section>
 }

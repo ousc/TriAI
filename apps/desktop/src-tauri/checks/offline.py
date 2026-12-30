@@ -40,7 +40,7 @@ def policy(host):
     require(build["frontendDist"] == "../dist" and build["devUrl"] == "http://127.0.0.1:5173",
             "asset source")
     app = config["app"]
-    require(set(app) == {"windows", "security"} and app.get("windows") == [], "unexpected window or API")
+    require(set(app) == {"windows", "security", "macOSPrivateApi"} and app["macOSPrivateApi"] is True and app.get("windows") == [], "unexpected window or API")
     security = app["security"]
     require(set(security) == {"csp","devCsp","capabilities"}, "unreviewed security setting")
     require(security["capabilities"] == ["main-local"], "unexpected capability")
@@ -51,7 +51,7 @@ def policy(host):
     require(set(cap) == {"identifier","description","local","webviews","permissions"}
             and cap["identifier"] == "main-local" and cap["local"] is True
             and cap["webviews"] == ["main"] and
-            cap["permissions"] == ["allow-triai-read", "allow-triai-cancel"], "unreviewed grant")
+            cap["permissions"] == ["allow-triai-acp", "allow-triai-clauses", "allow-triai-model", "allow-triai-remote", "allow-triai-pulls", "allow-triai-browse-source", "allow-triai-atlas", "allow-triai-usages", "allow-triai-changes", "allow-triai-open-source-file", "allow-triai-manifest", "allow-triai-bundle", "allow-triai-read", "allow-triai-cancel", "allow-triai-intro-frame", "allow-triai-window", "allow-triai-query-approval", "core:event:allow-listen", "core:event:allow-unlisten"], "unreviewed grant")
     manager = read(host/"src/repositories-capability.json")
     require(set(manager) == {"identifier","description","local","webviews","permissions"}
             and manager["identifier"] == "repositories-local" and manager["local"] is True
@@ -87,10 +87,10 @@ def policy(host):
                                          "allow-triai-setup-build", "allow-triai-setup-open"],
             "unreviewed setup grant")
     expected = {
-        "default-src":["'none'"],"script-src":["'self'"],"style-src":["'self'","'unsafe-inline'"],
-        "font-src":["'self'"],"img-src":["'self'","data:"],"object-src":["'none'"],
+        "default-src":["'none'"],"script-src":["'self'","'wasm-unsafe-eval'"],"style-src":["'self'","'unsafe-inline'"],
+        "font-src":["'self'"],"img-src":["'self'","data:","blob:"],"object-src":["'none'"],
         "connect-src":["'self'","ipc:","http://ipc.localhost"],"frame-src":["'none'"],"base-uri":["'none'"],
-        "script-src-attr":["'none'"],"worker-src":["'none'"],"form-action":["'none'"],
+        "script-src-attr":["'none'"],"worker-src":["'self'"],"form-action":["'none'"],
     }
     for field in ("csp","devCsp"):
         parts = [s.split() for s in security[field].split(";") if s.strip()]
@@ -154,6 +154,12 @@ def resources(dist):
                     and name.split("/")[-1] not in (".",".."), "invalid path")
             require((dist/name).is_file() and (dist/name).stat().st_size>0, "missing resource")
             expected.add(name)
+            for asset, meta in manifest.items():
+                if asset != key and meta.get("file") == name and name in item.get("assets", []):
+                    if meta.get("isWorker"):
+                        require(meta["src"] in {"src/pages/documents/render.worker.ts","src/pages/documents/navigation.worker.ts"} and
+                                meta.get("isWorkerEntry") is True, "unknown worker")
+                    todo.append(asset)
         if key=="index.html":
             require(page.scripts == ["./"+item["file"]] and item["file"].endswith(".js")
                     and page.styles == {"./"+css for css in item.get("css",[])}, "entry mismatch")

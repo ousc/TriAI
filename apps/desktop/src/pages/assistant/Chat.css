@@ -1,0 +1,40 @@
+.dialoguePage{height:100%;min-height:0;padding:0 20px}
+.design-chat{position:relative;height:100%;max-width:824px;margin:auto;padding:40px 0 12px}
+.conversation-actions{position:absolute;right:12px;top:6px;display:flex;align-items:center;gap:8px;z-index:4}
+.design-chat [data-empty=true]{justify-content:center;padding-bottom:7vh}
+.design-chat [data-empty=true]>div:first-child{flex:none}
+.design-chat [data-empty=true]>div:first-child>div{mask-image:none;overflow:visible}
+.design-chat [data-empty=true] [class*="group/sugg"]{align-items:center;gap:18px}
+.design-chat [class*="group/sugg"]>p:first-child{font-size:23px;font-weight:600;letter-spacing:-.6px}
+.design-chat [data-composer]>div>div{display:flex;flex-wrap:wrap;align-items:center;padding:12px;gap:8px}
+.design-chat [data-composer] textarea{order:-1;flex:0 0 100%;box-shadow:none;outline:0;border:0;min-height:48px;padding:3px 5px;background:white}
+.design-chat .draft-actions{display:flex;flex:1;min-width:0;align-items:center;gap:8px;flex-wrap:wrap}
+.draft-actions .ta-files{order:-1;flex-basis:100%}
+.design-chat [data-composer] button[aria-label="发送消息"],.design-chat [data-composer] button[aria-label="停止回复"]{border-radius:50%!important;padding:0;width:32px;height:32px}
+.design-chat [data-composer] button[aria-label="发送消息"]:enabled{background:#2769df;color:white}
+.design-chat .turn-body{display:grid;gap:14px;min-width:0;font-size:14px}
+.design-chat [data-empty=true] [class*="group/sugg"] ul{justify-content:center}
+body .design-chat .trust-chat{font-size:12px;background:transparent;box-shadow:none;border:none;height:28px;gap:5px;padding:0 6px;color:#536071}
+body .design-chat .trust-chat[data-trusted=true]{color:#ac4d1c;background:#fff4e8}
+main.workspace-shell[data-glass]:has(>.workspace-side)>section:has(>.dialoguePage:not([hidden])) {
+  padding: 0;
+  overflow: hidden;
+}
+.design-chat :is(.ask-chat,.conversation-actions) button:not([data-slot],.mdCite button,.ask-answer button),
+.design-chat :is(.ask-chat,.conversation-actions) button:not([data-slot],.mdCite button,.ask-answer button):hover:not(:disabled) {
+  all: revert-layer;
+  cursor: pointer;
+  font-family: inherit;
+}
+.design-chat .ask-chat button[hidden] { display:none }
+.design-chat .ask-chat :is(ol,ul):not(.markdown *) { margin:0; padding:0; list-style:none }
+.design-chat .ask-chat :is(.ta-draft,.ta-sent) .ta-name small { display:block }
+.ask-answer { min-width:0; overflow-wrap:anywhere; user-select:text }
+.ask-answer .markdown { overflow:auto; font-size:14px; line-height:1.8 }
+.ask-answer .markdown :is(h1,h2,h3,h4):first-child { font-size:18px }
+.ask-answer .markdown pre { overflow:auto }
+.ask-stream { white-space:pre-wrap; font-size:14px; line-height:1.8 }
+.ask-answer small[role=alert] { color:#a34430 }
+.design-chat.ask-mini{height:min(550px,66vh);min-height:290px}
+.ta-lightbox[data-slot='dialog-content']{z-index:1401}
+[data-slot='dialog-overlay']:has(+.ta-lightbox){z-index:1400}

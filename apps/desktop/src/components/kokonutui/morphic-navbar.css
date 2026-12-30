@@ -1,0 +1,93 @@
+/* The header and the navigation share a row until the workspace narrows. */
+.workspace-shell[data-glass] > .page-nav.morphic-nav {
+  grid-area:1 / 1;
+  z-index:3;
+  place-self:center;
+  position:relative;
+  display:block;
+  width:max-content;
+  min-width:0;
+  max-width:calc(100% - 390px);
+  max-height:none;
+  margin:0;
+  padding:9px 14px;
+  background:none;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scrollbar-width:none;
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+.page-nav.morphic-nav::-webkit-scrollbar {display:none}
+.morphic-nav .morph-track {
+  position:relative;
+  display:flex;
+  width:max-content;
+  align-items:center;
+  user-select:none;
+  -webkit-user-select:none;
+  touch-action:pan-y;
+}
+.morphic-nav .morph-piece {
+  position:relative;
+  isolation:isolate;
+  flex:none;
+  background:#18181b;
+}
+.morphic-nav .morph-piece > button[data-workspace-page] {
+  position:relative;
+  isolation:isolate;
+  min-height:40px;
+  padding:8px clamp(13px,1.38vw,22px);
+  color:#bfcee3;
+  gap:8px;
+  font-size:var(--text-body);
+  line-height:1.4;
+  font-weight:500;
+  white-space:nowrap;
+  border-radius:inherit;
+  background:none;
+  box-shadow:none;
+}
+.morphic-nav .morph-piece > button > svg {
+  width:17px;
+  height:17px;
+  stroke-width:1.75;
+}
+.morphic-nav .morph-piece > button:is(:hover,[data-lit],[aria-current]) {
+  color:#fafafa;
+  background:transparent;
+}
+.morphic-nav .morph-piece > button::before {
+  position:absolute;
+  content:"";
+  bottom:5px;
+  left:calc(50% - 6px);
+  width:12px;
+  height:2px;
+  border-radius:1px;
+  background:var(--gold);
+  opacity:0;
+}
+.morphic-nav .morph-piece > button[aria-current]::before {opacity:1}
+.morphic-nav .morph-piece > button:focus-visible {
+  outline:var(--focus);
+  outline-offset:2px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-reduce-motion]) .morphic-nav .morph-piece > button::before {transition:opacity .2s}
+}
+@media (max-width:1050px) {
+  .workspace-shell[data-glass] > .page-nav.morphic-nav {
+    grid-area:2 / 1;
+    max-width:100%;
+    padding-block:5px 9px;
+  }
+}
+@media (max-width:540px) {
+  .morphic-nav .morph-piece > button[data-workspace-page] {padding-inline:10px;gap:5px}
+  .morphic-nav .morph-track {touch-action:pan-x pan-y}
+}

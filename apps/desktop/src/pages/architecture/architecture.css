@@ -54,3 +54,22 @@
 .ar-view svg.ar-diagram g[role=button]:focus-visible>rect:first-of-type{stroke:#124999;stroke-width:3px}
 .ar-inspector .ar-meta svg{display:inline;vertical-align:middle}
 .ar-inspector summary small{display:block;font-weight:400;color:var(--dim,#667a8a);margin-left:16px}
+.knowledge-map {min-height:0;overflow:auto}
+.knowledge-map .repo-map {height:68vh}
+.knowledge-map>.git-source,.knowledge-map>.git-source>.manual {display:block;position:static;height:auto;overflow:visible}
+.knowledge-lines {height:60vh;overflow:auto;margin-top:10px;font:13px/1.75 ui-monospace,monospace;user-select:text}
+.knowledge-lines>div {display:grid;grid-template-columns:54px minmax(0,1fr);white-space:pre-wrap;overflow-wrap:anywhere}
+.knowledge-lines>div>small {text-align:right;margin-right:14px;color:#8090aa;user-select:none}
+.knowledge-lines [data-hit] {background:#ffefb955}
+.knowledge-map .manual .knowledge-document.pages {display:block;height:60vh;overflow:auto;margin-top:10px;user-select:text}
+[data-slot=dialog-content].ar-dialog:has(.knowledge-map>div:not([hidden])>.repo-map[data-expanded=true]) {
+  animation:none;
+  width:100vw;height:100dvh;max-height:100dvh;padding:0;border-radius:0;overflow:hidden
+}
+.knowledge-map .repo-map[data-expanded=true] {height:100dvh}
+.atlas-shelf {display:grid;gap:4px;overflow:auto}
+.atlas-shelf>div {display:flex;align-items:center;gap:8px;min-width:0}
+.atlas-shelf>div>button:first-child {justify-content:space-between;flex:1;min-width:0}
+.atlas-shelf span {overflow:hidden;text-overflow:ellipsis}
+.atlas-shelf small {color:var(--dim,#64738b)}
+.web-offline {display:flex;justify-content:center;margin-top:16px}

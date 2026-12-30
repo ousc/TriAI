@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import { Input } from '../../components/ui/Fields'
 import {useId,useLayoutEffect,useRef,useState,useSyncExternalStore,type ReactNode} from 'react'
 import {ArrowUp,Folder,FolderOpen,LocateFixed,RefreshCw,X} from 'lucide-react'
 import {ServiceError} from '../../api/contracts'
@@ -31,10 +33,10 @@ export function DirectoryBrowser({host,release}:Props){
   if(revoked)return null
   const Icon=open?FolderOpen:Folder
   return <div className="directory-browser">
-    <button type="button" aria-expanded={open} aria-controls={open?id:undefined}
+    <UiButton type="button" aria-expanded={open} aria-controls={open?id:undefined}
       onClick={()=>setOpened(open?undefined:{host,release})}>
       <Icon aria-hidden="true"/>{open?'收起文件':'浏览文件'}
-    </button>
+    </UiButton>
     {!open&&<span className="directory-version">当前发布 · <bdi>{release}</bdi></span>}
     {open&&<div id={id}><Contents key={JSON.stringify([host.workspace,host.repository,release,attempt])} host={host} release={release}
       retry={()=>{if(!host.grant.aborted)restart(n=>n+1)}}/></div>}
@@ -214,21 +216,21 @@ function Contents({host,release,retry}:Props & {retry:()=>void}){
       })}
       {folder.loading&&<li role="none"><Notice>正在读取目录…</Notice></li>}
       {!folder.loading&&!folder.entries.length&&!folder.next&&<li role="none"><Notice>目录为空</Notice></li>}
-      {folder.next&&<li role="none"><button type="button" disabled={folder.loading}
+      {folder.next&&<li role="none"><UiButton type="button" disabled={folder.loading}
         onClick={event=>{
           event.stopPropagation()
           stopLookup()
           const last=event.currentTarget.parentElement?.previousElementSibling
           if(last instanceof HTMLElement&&last.hasAttribute('data-row'))last.focus()
           void read(path,folder)
-        }}>加载更多</button></li>}
+        }}>加载更多</UiButton></li>}
     </>
   }
   if(failed)return <>
     <div className="directory-scope"><span>发布 · {release}</span></div>
     {failed==='unbound'?<Notice>当前连接未绑定此发布的目录。</Notice>:<>
       <Notice tone="error">目录不可用</Notice>
-      <button type="button" onClick={retry}><RefreshCw aria-hidden size={16}/>重新读取目录</button>
+      <UiButton type="button" onClick={retry}><RefreshCw aria-hidden size={16}/>重新读取目录</UiButton>
     </>}
   </>
   return <>
@@ -248,21 +250,21 @@ function Contents({host,release,retry}:Props & {retry:()=>void}){
         if(event.key==='Escape'&&target){event.preventDefault();stopLookup()}
       }}>
       <label>仓库相对路径
-        <input className="field" value={draft} autoComplete="off" autoCapitalize="none" spellCheck={false}
+        <Input className="field" value={draft} autoComplete="off" autoCapitalize="none" spellCheck={false}
           onCompositionStart={()=>{composing.current=true}}
           onCompositionEnd={()=>{composing.current=false}}
           onChange={event=>{stopLookup();setDraft(event.target.value)}}/>
       </label>
-      <button type="submit" disabled={!draft}>
+      <UiButton type="submit" disabled={!draft}>
         {target?<X aria-hidden/>:<LocateFixed aria-hidden/>}
         {target?'取消定位':message===morePages?'继续定位':'定位'}
-      </button>
-      {selected.includes('/')&&!target&&<button type="button" onClick={event=>{
+      </UiButton>
+      {selected.includes('/')&&!target&&<UiButton type="button" onClick={event=>{
         event.currentTarget.form?.querySelector('input')?.focus({preventScroll:true})
         const parent=selected.slice(0,selected.lastIndexOf('/'))
         setDraft(parent)
         locate(parent)
-      }}><ArrowUp aria-hidden/>上级目录</button>}
+      }}><ArrowUp aria-hidden/>上级目录</UiButton>}
     </form>}
     {message&&<Notice>{message}</Notice>}
     <div ref={tree}><DirectoryTree description={description}>{rows('',0)}</DirectoryTree></div>

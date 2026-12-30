@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import { Textarea } from '../../components/ui/Fields'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ServiceError, type Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
@@ -111,17 +113,17 @@ function DecisionSession({target,allowed:options,host,original,proposal,readback
     <small>任务 {target.task} · 候选 {target.item} · 修订 {target.revision}
       {target.previous && ' · 原决定 '+target.previous}</small>
     {host && options.length ? <>
-      <label>审核理由<textarea className="field" value={reason} readOnly={busy||locked}
+      <label>审核理由<Textarea className="field" value={reason} readOnly={busy||locked}
         onChange={event=>setReason(event.target.value)}/></label>
       <ReviewActions allowed={options} disabled={busy||locked||!reason.trim()}
         onDecision={action=>void submit(action)}/>
-      {retry && options.includes(retry) && <button disabled={busy} onClick={()=>void submit(retry,true)}>复核版本与权限</button>}
+      {retry && options.includes(retry) && <UiButton disabled={busy} onClick={()=>void submit(retry,true)}>复核版本与权限</UiButton>}
     </> : <Notice>只读</Notice>}
     {(busy||status) && <p role="status" className={receipt&&!busy?'tri-review-receipt':undefined}>{busy?'处理中':status}</p>}
     {receipt&&!busy&&readback&&<>
-      <button type="button" aria-expanded={reading} onClick={()=>setReading(!reading)}>
+      <UiButton type="button" aria-expanded={reading} onClick={()=>setReading(!reading)}>
         {reading?'收起裁定':'核对新发布'}
-      </button>
+      </UiButton>
       {reading&&readback(receipt)}
     </>}
   </div>

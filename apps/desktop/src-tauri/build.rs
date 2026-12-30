@@ -59,9 +59,35 @@ fn assets() {
                         pending.push(name);
                     } else {
                         check(name, field == "css");
+                        if field == "assets" {
+                            for (src, asset) in items {
+                                if asset["file"] != name { continue; }
+                                match asset["src"].as_str() {
+                                    Some("src/pages/documents/render.worker.ts") | Some("src/pages/documents/navigation.worker.ts") => {
+                                        assert!(asset["isWorkerEntry"] == true && name.ends_with(".js"));
+                                        pending.push(src.as_str());
+                                    }
+                                    Some("src/pages/documents/engine/markit.wasm") => {
+                                        assert!(name.ends_with(".wasm"));
+                                        assert_eq!(fs::read(root.join(name)).unwrap(), fs::read("../src/pages/documents/engine/markit.wasm").unwrap());
+                                        pending.push(src.as_str());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+    // Vite lists referenced artwork both as an output path and as a source entry.
+    for (key, asset) in items {
+        if matches!(key.as_str(), "src/ui/brand/delphi.webp" | "src/ui/brand/prophets.webp") {
+            assert_eq!(asset["src"], key.as_str());
+            let path = asset["file"].as_str().expect("缺少插画文件名");
+            assert!(path.ends_with(".webp") && expected.contains(&root.join(path)), "插画未被引用");
+            reachable.insert(key.as_str());
         }
     }
     assert_eq!(reachable.len(), items.len(), "存在未从入口引用的模块");
@@ -164,13 +190,13 @@ fn main() {
     // Opt application commands into Tauri's ACL. Neither plugins nor a global
     // native API are needed to forward pinned reads and cancellation.
     let manifest = tauri_build::AppManifest::new().commands(&[
-        "triai_read", "triai_cancel", "triai_repository_sync", "triai_repository_task",
+        "triai_read", "triai_cancel", "triai_intro_frame", "triai_window", "triai_query_approval", "triai_repository_sync", "triai_repository_task",
         "triai_revoke", "triai_mcp_check",
         "triai_repository_source", "triai_repository_directory", "triai_publication",
         "triai_repository_bindings",
-        "triai_setup_pick", "triai_setup_clear",
+        "triai_acp", "triai_clauses", "triai_model", "triai_remote", "triai_pulls", "triai_browse_source", "triai_atlas", "triai_usages", "triai_changes", "triai_open_source_file", "triai_manifest", "triai_bundle", "triai_setup_pick", "triai_setup_clear",
         "triai_setup_save", "triai_setup_saved", "triai_setup_build",
-        "triai_setup_open",
+        "triai_setup_open", "triai_setup_extend",
         "triai_position_source",
         "triai_honey_file",
     ]);

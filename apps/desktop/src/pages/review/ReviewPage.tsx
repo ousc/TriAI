@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import type { Release, Service } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
 import { usePinned } from '../pinned'
@@ -30,7 +32,7 @@ function DecisionReadback({receipt,host,group,candidate}:{
 }) {
   const {data,reload}=usePinned(receipt,host.read)
   if(data===undefined)return <Notice>正在核对新发布…</Notice>
-  if(!data)return <><Notice tone="error">新发布读取失败</Notice><button onClick={reload}>重新核对</button></>
+  if(!data)return <><Notice tone="error">新发布读取失败</Notice><UiButton onClick={reload}>重新核对</UiButton></>
   const groups=data.groups.filter(g=>scope(g)===scope(group))
   const rows=groups.length===1?groups[0].candidates.filter(c=>c.id===candidate.id):[]
   const item=rows.length===1?rows[0]:undefined
@@ -65,20 +67,19 @@ function ReviewGroup({context,revision,group,host,selection}:{
       {!group.applicable && ' · 文档不适用'}</p>
     {excluded && <Notice>已排除全部候选 · R69</Notice>}
     {!ids.size && <Notice>冻结清单为空</Notice>}
-    {candidates.map(c=><details key={c.id} open={selection===c.id || undefined}>
-      <summary>{states[c.status]} · {c.id} · {diffPreview(c.proposal)}
-        {c.r68 && c.status==='rejected' && c.task && ' · R68'}</summary>
+    {candidates.map(c=><Disclosure key={c.id} defaultOpen={selection===c.id} label={<>{states[c.status]} · {c.id} · {diffPreview(c.proposal)}
+        {c.r68 && c.status==='rejected' && c.task && ' · R68'}</>}>
       <DecisionForm original={group.original} proposal={c.proposal} host={host.decisions}
         readback={receipt=><DecisionReadback receipt={receipt} host={host} group={group} candidate={c}/>}
         allowed={c.status==='invalid'||!c.task?[]:c.allowed}
         target={{...context,revision,snapshot,fragment,claim,item:c.id,task:c.task,previous:c.previous}}/>
       <DecisionHistory context={context} entries={c.history} locate={host.locate} service={host.service}/>
-    </details>)}
+    </Disclosure>)}
   </article>
 }
 export function ReviewPage({context,host,selection}:{context:Release;host:ReviewHost;selection?:string}) {
   const {data,reload}=usePinned(context,host.read)
-  if (data===false) return <><Notice tone="error">清单加载失败</Notice><button onClick={reload}>重试</button></>
+  if (data===false) return <><Notice tone="error">清单加载失败</Notice><UiButton onClick={reload}>重试</UiButton></>
   if (!data) return <Notice>正在加载清单…</Notice>
   if (new Set(data.groups.map(scope)).size!==data.groups.length ||
       data.groups.some(g=>new Set(g.candidates.map(c=>c.id)).size!==g.candidates.length))

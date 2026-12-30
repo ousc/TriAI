@@ -6,9 +6,9 @@
   to { opacity: 1 }
 }
 @media screen and (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion]) details[open] .tri-diff-fragment > [data-diff],
+  :root:not([data-reduce-motion]) [data-disclosure][data-state="open"] .tri-diff-fragment > [data-diff],
   :root:not([data-reduce-motion]) .tri-diff-summary,
-  :root:not([data-reduce-motion]) .workspace-table tr[data-read-row] details[open] > summary + .workspace-line,
+  :root:not([data-reduce-motion]) .workspace-table tr[data-read-row] [data-disclosure][data-state="open"] > .disclosure-content > .workspace-line:first-child,
   :root:not([data-reduce-motion]) .tri-review-receipt + button[aria-expanded="true"] + .aux-card > strong {
     animation: tri-diff-reveal var(--motion, 120ms) ease-out;
   }

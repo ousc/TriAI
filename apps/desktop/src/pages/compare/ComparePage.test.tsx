@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {afterEach,expect,test,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {ComparePage,type CompareHost,type Difference} from './ComparePage'
@@ -41,7 +42,7 @@ test('selecting the baseline as target disables swapping and clears the matrix',
   render(<ComparePage context={context} host={{releases:()=>['old','new'],read}}/>)
   await screen.findByText('新增')
   expect(screen.getByRole('combobox',{name:'基线'})).toBeTruthy()
-  fireEvent.change(screen.getByRole('combobox',{name:'目标'}),{target:{value:context.release}})
+  selectChoice(screen.getByRole('combobox',{name:'目标'}),context.release)
   expect(screen.getByText('版本相同')).toBeTruthy()
   expect(screen.queryByText('新增')).toBeNull()
   expect(screen.getByRole('button',{name:'交换版本'}).hasAttribute('disabled')).toBe(true)

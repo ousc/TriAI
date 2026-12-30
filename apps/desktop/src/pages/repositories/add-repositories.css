@@ -1,0 +1,41 @@
+[data-slot=dialog-content]:has(.sheet){max-width:min(730px,94vw);gap:14px}
+.sheet{min-width:0;outline:none;user-select:none}
+.sheet .strip{font-size:12px;color:var(--muted);background:#f7f8fa;border-radius:8px 8px 0 0;padding:2px 8px}
+.sheet .strip code{min-width:36px;text-align:center;color:#2761aa;font-weight:600}
+.sheetScroll{overflow:auto;height:min(309px,45vh);border-radius:0 0 8px 8px}
+.sheet table{table-layout:fixed;width:100%;border-collapse:collapse}
+.sheet thead{position:sticky;top:0;z-index:2;background:#f5f7fa}
+.sheet th,.sheet td{height:34px;font-size:13px;cursor:cell;border:1px solid #e3e7ed}
+.sheet th,.sheet td:first-child{color:#57667a;cursor:pointer;font-size:12px}
+.sheet td[aria-selected=true]{background:#eaf3ff;box-shadow:inset 0 0 0 1px #4887df}
+.sheet td input{width:100%;padding:0 8px;height:32px;user-select:text}
+.sheet .badRow td:first-child{color:#b54d34;background:#fff3ec}
+.sheet-rail{position:relative;overflow:hidden}
+.sheet-rail .sheetScroll>div{display:block!important}
+.sheet-rail [data-radix-scroll-area-scrollbar]{display:flex;user-select:none;touch-action:none;width:10px;padding:2px;z-index:4}
+.sheet-rail [data-radix-scroll-area-thumb]{flex:1;border-radius:12px;background:#65758d66}
+.sheet-rail [data-radix-scroll-area-thumb]:hover{background:#65758d99}
+.sheet-rail{padding-right:13px;background:#f1f3f6;border-radius:0 0 8px 8px}
+.sheet-rail .sheetScroll{background:white}
+.sheet-rail .sheet-track{display:flex;touch-action:none;user-select:none;z-index:5;width:13px;background:#edf0f5;padding:9px 3px}
+.sheet-rail .sheet-track .sheet-thumb{position:relative;flex:1;border-radius:99px;background:#8d99ac}
+.sheet-thumb:after{content:'';position:absolute;inset:-6px 0;border-radius:99px;background:inherit}
+.sheet-rail .sheet-track .sheet-thumb:hover,.sheet-rail .sheet-track .sheet-thumb:active{background:#62718a}
+.repository-sheet .strip{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.repository-sheet .strip .grow{flex:1}
+.repository-sheet .sheetScroll{overscroll-behavior:contain}
+.repository-sheet :is(td,th){box-sizing:border-box;overflow:hidden;white-space:nowrap;padding-inline:8px}
+.repository-sheet td span{display:block;overflow:hidden;text-overflow:ellipsis}
+.repository-sheet td input{position:absolute;inset:0;height:100%;color:inherit;background:white;min-width:0;border:none;outline:0;box-shadow:none}
+.repository-sheet .strip svg{width:15px;height:15px}
+.repo-import [data-slot=button]{font-size:13px}
+.repo-import [data-slot=button][data-variant=outline]{background:#677b9610;border-color:transparent}
+.repo-import [data-slot=button][data-variant=outline]:hover{background:#63799722}
+.repo-import .import-tools,.repo-import .import-end{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.repo-import .import-end{justify-content:flex-end;padding-top:12px}
+.repo-import .import-tools .grow{flex:1}
+.repo-import .import-problem{color:#b94635;overflow-wrap:anywhere}
+.repo-import .import-tools .import-help,.repo-import .import-notice{color:#57667a;font-size:12px;line-height:1.65}
+.repo-import .import-help code{font-weight:600;color:#2761aa}
+.repo-import button.import-problem{justify-self:start;height:auto;white-space:normal;text-align:left;padding:0;font-size:12px}
+.repo-import [data-slot=dialog-title]{font-size:15px;line-height:1.5;margin:0 0 10px}

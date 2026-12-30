@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties} from 'react'
 import {BrandArt, type BrandVariant} from './BrandArt'
 import './brand.css'
@@ -37,7 +38,7 @@ export function BrandScene(props:BrandSceneProps) {
 }
 
 function Scene({variant='welcome', className='', style, paused=false, staticFrame=false,
-  controls=variant==='welcome', label=variant==='welcome' ? 'triAI · 金月下，三位宁芙围拢在一滴蜜旁' : '',
+  controls=variant==='welcome', label=variant==='welcome' ? 'TriAI · 金月下，三位宁芙围拢在一滴蜜旁' : '',
 }:BrandSceneProps) {
   const root=useRef<HTMLSpanElement>(null)
   const [stopped,setStopped]=useState(false)
@@ -109,11 +110,11 @@ function Scene({variant='welcome', className='', style, paused=false, staticFram
       }}>
       <BrandArt variant={variant}/>
     </span>
-    {controls && !still && !paused && <button type="button" className="tri-scene-toggle"
+    {controls && !still && !paused && <UiButton type="button" className="tri-scene-toggle"
       aria-label={action} title={action} onClick={()=>{setStopped(!finished&&!stopped);setFinished(false)}}>
       <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
         <path d={stopped||finished?'M4 2L14 8L4 14Z':'M3 2H6V14H3ZM10 2H13V14H10Z'}/>
       </svg>
-    </button>}
+    </UiButton>}
   </span>
 }

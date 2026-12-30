@@ -82,9 +82,10 @@ fn open_publication(
         .env("TRIAI_OWNER_PID", std::process::id().to_string())
         .env("TRIAI_STORE", &host.store)
         .env("TRIAI_WORKSPACE", &host.workspace);
+    super::super::clause_host(&mut command);
     let sources = required_mode.is_none()
         && super::super::grant::enable(&mut command, &host.workspace, &host.release, host.api_slot);
-    let mut worker = Worker(Some(launch(command, &active, Duration::from_secs(45), sources)?));
+    let mut worker = Worker(Some(launch(command, &active, Duration::from_secs(180), sources)?));
     if !current() { return Err(STALE); }
     Ok((host.store, host.workspace, host.release, worker.0.take().ok_or(IO)?))
 }

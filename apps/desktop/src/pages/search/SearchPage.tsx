@@ -1,3 +1,6 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import { Select } from '@/components/ui/Select'
+import { Input } from '../../components/ui/Fields'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowUpRight, Search, X } from 'lucide-react'
 import AISources from '../../components/kokonutui/ai-sources'
@@ -53,10 +56,10 @@ function Fragment({hit,text}:{hit:SearchHit;text:string}){
   return <>
     <div className="lookup-line">
       <small>{hit.repository} · {labels[hit.channel]} · {hit.reason} · 相关度 {hit.score.toLocaleString('zh-CN',{maximumSignificantDigits:4})}</small>
-      <button type="button" ref={trigger} aria-expanded={open} aria-controls={open?id:undefined}
+      <UiButton type="button" ref={trigger} aria-expanded={open} aria-controls={open?id:undefined}
         aria-label={(open?'收起片段 ':'定位片段 ')+hit.label} onClick={()=>setOpen(value=>!value)}>
         {open?'收起片段':'定位片段'}<ArrowUpRight aria-hidden/>
-      </button>
+      </UiButton>
     </div>
     {!open&&<pre>{left.length>40?'…':''}{left.slice(-40).join('')}{highlight}
       {right.slice(0,64).join('')}{right.length>64?'…':''}</pre>}
@@ -65,7 +68,7 @@ function Fragment({hit,text}:{hit:SearchHit;text:string}){
       onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();close()}}}>
       <small>{hit.repository} · {hit.reason} · {hit.release}</small>
       <pre>{left.join('')}{highlight}{right.join('')}</pre>
-      <button onClick={close}><X aria-hidden/>收起</button>
+      <UiButton onClick={close}><X aria-hidden/>收起</UiButton>
     </div>}
   </>
 }
@@ -165,11 +168,11 @@ function Results({host,request,restart,reset}:{
   return <div aria-label="搜索结果" role="region">
     {page && <ChannelStatus channels={page.channels} onlyExact={request.mode==='exact'} busy={busy} retry={restart}/>}
     {busy && <div className="lookup-line"><span role="status">检索中…</span>
-      <button onClick={cancel}><X aria-hidden="true"/>取消</button></div>}
-    {state === 'cancelled' && <div className="lookup-line">已取消检索<button onClick={restart}>重新搜索</button></div>}
+      <UiButton onClick={cancel}><X aria-hidden="true"/>取消</UiButton></div>}
+    {state === 'cancelled' && <div className="lookup-line">已取消检索<UiButton onClick={restart}>重新搜索</UiButton></div>}
     {state!=='busy' && state!=='ready' && state!=='cancelled' && <div className="lookup-line">
       <Notice tone="error">{errors[state]}</Notice>
-      {state!=='denied' && <button onClick={restart}>重新搜索</button>}
+      {state!=='denied' && <UiButton onClick={restart}>重新搜索</UiButton>}
     </div>}
     {page && <>
       {page.excluded && <Notice>已排除不匹配项</Notice>}
@@ -179,7 +182,7 @@ function Results({host,request,restart,reset}:{
         {page.coverage==='complete' && !page.excluded && <span role="status">无匹配结果</span>}
         {host.inline && page.coverage==='partial' && !page.excluded && <span>已检索片段中无命中</span>}
         {host.inline && page.coverage==='unknown' && <span>当前范围没有可检索片段</span>}
-        {reset && <button onClick={reset}>清除筛选</button>}
+        {reset && <UiButton onClick={reset}>清除筛选</UiButton>}
       </div>}
       {Object.entries(groups).map(([origin,label]) => {
         const hits = page.items.filter(hit=>hit.origin===origin)
@@ -194,19 +197,19 @@ function Results({host,request,restart,reset}:{
           <ul>{hits.map(hit => <li key={JSON.stringify(locationOf(hit))}>
             <div className="lookup-line">
               <strong>{hit.label}</strong><span>{hit.repository}</span>
-              <button {...restore(JSON.stringify(locationOf(hit)))} onClick={()=>{
+              <UiButton {...restore(JSON.stringify(locationOf(hit)))} onClick={()=>{
                 const location = locationOf(hit)
                 const detail = host.locate(location)
                 setPreview(detail ? {...detail,key:JSON.stringify(location)} : undefined)
               }} aria-label={'定位片段 '+hit.label}>
                 定位片段<ArrowUpRight aria-hidden="true"/>
-              </button>
+              </UiButton>
             </div>
             <pre>{hit.excerpt}</pre>
             {preview && preview.key===JSON.stringify(locationOf(hit)) && <div role="region" aria-label={preview.title}>
               <div className="lookup-line">
                 <strong>{preview.title}</strong>
-                <button aria-label="收起片段" onClick={()=>setPreview(undefined)}>收起</button>
+                <UiButton aria-label="收起片段" onClick={()=>setPreview(undefined)}>收起</UiButton>
               </div>
               <pre>{preview.text}</pre>
             </div>}
@@ -215,12 +218,12 @@ function Results({host,request,restart,reset}:{
         </div>
       })}
       {page.next_cursor && state==='ready' &&
-        <button onClick={()=>{
+        <UiButton onClick={()=>{
           active.current?.abort()
           const controller = new AbortController()
           active.current = controller
           void load(controller,page)
-        }}>加载更多</button>}
+        }}>加载更多</UiButton>}
     </>}
   </div>
 }
@@ -242,22 +245,22 @@ function SearchForm({context,host}:Props) {
     <p>发布 <code>{context.release}</code></p>
     <form role="search" aria-label="跨来源检索" className={host.inline?'lookup-inline':undefined}
       onSubmit={event=>{event.preventDefault(); if (!composing) restart()}}>
-      <label>检索内容<input className="field" type="search" value={text}
+      <label>检索内容<Input className="field" type="search" value={text}
         onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
         onChange={e=>setText(e.target.value)}/></label>
-      <label>仓库<select className="field" value={repository} onChange={e=>setRepository(e.target.value)}>
-        <option value="">所有仓库</option>
-        {unavailable&&<option value={repository} disabled>仓库不可用</option>}
-        {host.repositories.map(id=><option key={id} value={id}>{id}</option>)}
-      </select></label>
-      <label>来源<select className="field" value={origin} onChange={e=>setOrigin(e.target.value as Origin|'')}>
-        <option value="">全部来源</option>
-        {Object.entries(groups).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-      </select></label>
-      <label>方式<select className="field" value={mode} onChange={e=>setMode(e.target.value as Mode)}>
-        <option value="hybrid">混合</option><option value="exact">精确</option>
-      </select></label>
-      <button className="primary" disabled={!request.text || composing || unavailable}><Search aria-hidden="true"/>搜索</button>
+      <label>仓库<Select aria-label="仓库" value={repository} onValueChange={nextValue=>setRepository(nextValue)}>
+        <Select.Option value="">所有仓库</Select.Option>
+        {unavailable&&<Select.Option value={repository} disabled>仓库不可用</Select.Option>}
+        {host.repositories.map(id=><Select.Option key={id} value={id}>{id}</Select.Option>)}
+      </Select></label>
+      <label>来源<Select aria-label="来源" value={origin} onValueChange={nextValue=>setOrigin(nextValue as Origin|'')}>
+        <Select.Option value="">全部来源</Select.Option>
+        {Object.entries(groups).map(([id,label])=><Select.Option key={id} value={id}>{label}</Select.Option>)}
+      </Select></label>
+      <label>方式<Select aria-label="方式" value={mode} onValueChange={nextValue=>setMode(nextValue as Mode)}>
+        <Select.Option value="hybrid">混合</Select.Option><Select.Option value="exact">精确</Select.Option>
+      </Select></label>
+      <UiButton className="primary" disabled={!request.text || composing || unavailable}><Search aria-hidden="true"/>搜索</UiButton>
     </form>
     {unavailable&&<Notice>请选择可访问的仓库</Notice>}
     {request.text && !composing && !unavailable && <Results key={JSON.stringify([request,attempt])} request={request}

@@ -1,0 +1,14 @@
+.triai-model-choice {flex:0 0 auto; min-width:0; color:#394454}
+.triai-model-choice button[aria-expanded] {height:28px; gap:6px; font-size:12px; font-weight:500; padding-inline:8px; border-radius:8px; color:inherit}
+.triai-model-choice [role=radio] {height:34px; gap:9px}
+.triai-model-choice [role=radio] .text-sm {font-size:13px}
+.triai-model-choice [role=radio][aria-checked=true] {background:#f1f4f8}
+.triai-model-choice button img {display:block; max-width:none}
+.mc-toolbar {display:flex;align-items:center;gap:2px;min-width:0;max-width:100%}
+.mc-toolbar .triai-model-choice{flex:0 1 auto;min-width:0}
+.mc-toolbar .triai-model-choice button[aria-expanded]{max-width:min(220px,38vw)}
+.mc-toolbar .mc-options{max-height:min(324px,38vh);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.mc-toolbar .mc-caption{font-size:11px;font-weight:550;color:#667184;padding:8px 10px 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mc-toolbar .mc-manage{width:100%;justify-content:flex-start;gap:8px;font-size:12px;margin-top:4px}
+.mc-toolbar .mc-manage svg{width:14px;height:14px}
+.mc-toolbar >button{height:28px;font-size:12px}

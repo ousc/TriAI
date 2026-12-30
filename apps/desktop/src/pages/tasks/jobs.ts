@@ -4,11 +4,11 @@ import type {JobPort} from '../../api/repositoryManagement'
 import type {SyncScope} from '../repositories/sync'
 
 export const phases={
-  queued:'排队中',capturing:'采集修订',analyzing:'分析中',merging:'合并中',
-  committing:'提交中',indexing:'更新索引',completed:'已完成',failed:'失败',cancelled:'已取消',
+  queued:'排队中',capturing:'读取提交',analyzing:'分析中',merging:'合并中',
+  committing:'保存中',indexing:'更新索引',completed:'已完成',failed:'失败',cancelled:'已取消',
 }
 export type Phase=keyof typeof phases
-export type Job={id:string;phase:Phase;sequence:string;revision:string;reset:boolean}
+export type Job={history?:Phase[];id:string;phase:Phase;sequence:string;revision:string;reset:boolean}
 export type JobAction='cancel'|'retry'
 const order=Object.keys(phases)
 const natural=(text:unknown):text is string=>typeof text==='string'&&/^(0|[1-9][0-9]{0,19})$/.test(text)&&BigInt(text)<=18446744073709551615n
@@ -43,7 +43,7 @@ export function advance(id:string,prior:Job|undefined,page:LocalOutput['job_even
     if(current&&(current.revision!==event.revision||terminal(current.phase)||
       order.indexOf(event.phase)<=order.indexOf(current.phase)))return fail()
     if(!current&&!page.gap&&event.phase!=='queued')return fail()
-    current={id,phase:event.phase,sequence:event.sequence,revision:event.revision,reset:event.reset}
+    current={id,history:[...(current?.history??[]),event.phase],phase:event.phase,sequence:event.sequence,revision:event.revision,reset:event.reset}
   }
   if(!current||current.sequence!==page.sequence)return fail()
   return current

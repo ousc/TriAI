@@ -1,11 +1,46 @@
-@layer theme, utilities;
+@layer theme, base, legacy, controls-reset, utilities;
+@import "tailwindcss/preflight.css" layer(base);
+@import "./style.css" layer(legacy);
+@import "./ui/layout/desktop.css" layer(legacy);
+@import "./ui/layout/glass.css" layer(legacy);
+@import "./workspace-light.css" layer(legacy);
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 @source "./components/kokonutui";
+@source "./preview";
+@source "./ui/layout";
+@source "./pages";
+@source "./browser-dev";
 @custom-variant dark (&:where(.dark, .dark *));
 @theme inline {
-  --color-primary: var(--gold);
+  --color-primary: var(--accent-blue, #296bd3);
   --color-background: var(--night);
   --color-foreground: var(--ink);
   --color-muted-foreground: var(--dim);
 }
+@theme {
+ --color-primary-foreground:white;
+ --color-secondary:#1f304712;
+ --color-secondary-foreground:#191f28;
+ --color-popover:white;
+ --color-popover-foreground:#202936;
+ --color-muted:#f3f5f8;
+ --color-accent:#eaf0f7;
+ --color-accent-foreground:#1b2535;
+ --color-border:#e6e8ed;
+ --color-input:#dce0e6;
+ --color-ring:#6c9be1;
+ --color-destructive:#ba4a39;
+}
+
+@layer controls-reset {
+  body:has(.workspace-shell[data-glass]) :is(button[data-slot],input[data-slot],textarea[data-slot],[data-slot=select-trigger],.design-chat button:not(.markdown *)) {
+    font:inherit; color:inherit; background:transparent; border:0 solid transparent; padding:0; margin:0; min-height:0; min-width:0; box-shadow:none; border-radius:0; gap:normal; justify-content:normal; width:auto; height:auto; display:inline-block;
+  }
+  .workspace-shell[data-glass] :is(.design-chat,.preview-side,.preview-toolbar) .flex {justify-content:normal;gap:normal;align-items:normal}
+}
+@custom-variant data-checked (&[data-state=checked]);
+@custom-variant data-unchecked (&[data-state=unchecked]);
+@custom-variant data-open (&[data-state=open]);
+@custom-variant data-closed (&[data-state=closed]);
+@custom-variant data-highlighted (&[data-highlighted]);

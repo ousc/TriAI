@@ -324,6 +324,42 @@ test.each(['pagehide','replacement','reader'])('an in-flight build excludes othe
   await expect(picker.build!()).rejects.toThrow('FORBIDDEN')
 })
 
+test('batch imports and saved profiles retain all 1000 validated entries in order',async()=>{
+  const pickMany=vi.fn().mockResolvedValueOnce([repo,null]).mockResolvedValueOnce([repo])
+  const remote=Array.from({length:999},(_,i)=>({...repo,name:'lib'+i}))
+  const urls=remote.map(({name})=>'https://host/org/'+name+'.git')
+  const importGit=vi.fn().mockResolvedValueOnce(remote.slice(1)).mockResolvedValueOnce(remote)
+  const receipt={repositories:[repo,...remote].map(({name})=>({name,...selection}))}
+  const save=vi.fn().mockResolvedValue(receipt)
+  vi.stubGlobal('triAISetup',{pick:vi.fn(),clear:vi.fn(),save,saved:vi.fn().mockResolvedValue(receipt),pickMany,importGit})
+  const picker=setupPicker()!
+  await expect(picker.pickMany!()).rejects.toThrow('BAD_FRAME')
+  await expect(picker.pickMany!()).resolves.toEqual([repo])
+  await expect(picker.importGit!(urls)).rejects.toThrow('BAD_FRAME')
+  await expect(picker.importGit!(urls)).resolves.toEqual(remote)
+  await expect(picker.save!(receipt.repositories.map(()=>selection))).resolves.toEqual(receipt)
+  await expect(picker.saved!()).resolves.toEqual(receipt)
+  await expect(picker.pickMany!()).rejects.toThrow('STALE')
+  expect(pickMany).toHaveBeenCalledTimes(2)
+  expect(importGit).toHaveBeenCalledTimes(2)
+})
+
+test('remote imports reject credentials, unsafe paths, duplicates and grant replacement',async()=>{
+  const importGit=vi.fn()
+  const bridge={pick:vi.fn(),clear:vi.fn(),importGit}
+  vi.stubGlobal('triAISetup',bridge)
+  const picker=setupPicker()!
+  for(const url of ['file:///app','https://user:token@host/path','ssh://git@host:0/lib',
+    'https://host/a/../b','git@host:-config','https://host/org/lib?token=abc']){
+    await expect(picker.importGit!([url])).rejects.toThrow('BAD_REPOSITORY')
+  }
+  await expect(picker.importGit!(['git@host:lib','git@host:lib'])).rejects.toThrow('DUPLICATE')
+  bridge.importGit=vi.fn()
+  await expect(picker.importGit!(['git@host:lib'])).rejects.toThrow('FORBIDDEN')
+  expect(importGit).not.toHaveBeenCalled()
+  expect(bridge.importGit).not.toHaveBeenCalled()
+})
+
 test('saving is offered only with the matching profile reader',()=>{
   for(const method of ['save','saved']){
     vi.stubGlobal('triAISetup',{pick:vi.fn(),clear:vi.fn(),[method]:vi.fn()})
@@ -337,7 +373,6 @@ test('save sends only the selected root and dependency tips, in order, on the sa
   await picker.pick()
   pick.mockResolvedValueOnce({name:'依赖',branches:[{name:second.branch,commit:second.commit}]})
   await picker.pick()
-  await expect(picker.pick()).rejects.toThrow('LIMIT')
   await expect(picker.save!([second,selection])).rejects.toThrow('STALE')
   await expect(picker.save!([selection])).rejects.toThrow('STALE')
   await expect(picker.save!([{...selection,commit:'c'.repeat(40)},second])).rejects.toThrow('STALE')
@@ -380,7 +415,7 @@ test('restoration reads only a redacted summary and a failed clear leaves it loc
 test('malformed summaries and unexpected receipt identities are rejected',async()=>{
   const {picker,saved,save}=profiles()
   for(const invalid of [
-    {schema:'triai-selection/1',...stored},{repositories:[]},{repositories:[savedRoot,savedRoot,savedRoot]},
+    {schema:'triai-selection/1',...stored},{repositories:[]},{repositories:[savedRoot,savedRoot,null]},
     ...[{path:'/private/root'},{inode:'1'},{device:'1'},{name:'x/y'},{branch:'refs/heads/main'},
       {commit:'0'.repeat(40)},{commit:'C'.repeat(40)}].map(patch=>({repositories:[{...savedRoot,...patch}]})),
   ]){
@@ -414,4 +449,18 @@ test.each(['save','saved'])('a late %s cannot disclose a receipt after the picke
   finish()
   await expect(request).rejects.toThrow('FORBIDDEN')
   await expect(picker.saved!()).rejects.toThrow('FORBIDDEN')
+})
+
+test('native scope is pinned to the selected branch and checked against the returned receipt',async()=>{
+  const row={branch:head.name,commit:head.commit,includeDirs:['llvm','lldb']}
+  const expected={repositories:[{name:repo.name,...row}]}
+  const save=vi.fn().mockResolvedValueOnce({repositories:[{name:repo.name,branch:head.name,commit:head.commit}]}).mockResolvedValueOnce(expected)
+  vi.stubGlobal('triAISetup',Object.freeze({pick:async()=>repo,clear:async()=>true,save,saved:async()=>expected}))
+  const picker=setupPicker()!
+  await picker.pick()
+  await expect(picker.save!([{...row,includeDirs:['.git']}])).rejects.toThrow('BAD_FRAME')
+  await expect(picker.save!([row])).rejects.toThrow('BAD_FRAME')
+  expect(await picker.save!([row])).toEqual(expected)
+  expect(await picker.saved!()).toEqual(expected)
+  expect(save).toHaveBeenCalledWith([row])
 })

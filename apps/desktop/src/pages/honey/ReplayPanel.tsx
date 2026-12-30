@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Release } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
@@ -108,10 +109,10 @@ function Session({binding,tables,host}:Props) {
     <h2>导出与回放</h2>
     <p>规则 {binding.rule_version} · 读取表 {tables.join('、') || '无'}</p>
     <div className="aux-line">
-      {host.export && <button disabled={count!==undefined} onClick={()=>void start('export')}><Download aria-hidden/>导出蜜</button>}
-      {host.replay && <button disabled={count!==undefined} onClick={()=>void start('replay')}><RotateCcw aria-hidden/>离线回放</button>}
+      {host.export && <UiButton disabled={count!==undefined} onClick={()=>void start('export')}><Download aria-hidden/>导出蜜</UiButton>}
+      {host.replay && <UiButton disabled={count!==undefined} onClick={()=>void start('replay')}><RotateCcw aria-hidden/>离线回放</UiButton>}
       {!host.export && !host.replay && <small>仅限摘要</small>}
-      {count!==undefined && <>已接收 {count} 块<button onClick={cancel}><X aria-hidden/>取消</button></>}
+      {count!==undefined && <>已接收 {count} 块<UiButton onClick={cancel}><X aria-hidden/>取消</UiButton></>}
     </div>
     <p role="status">{status}</p>
     {report && <div>

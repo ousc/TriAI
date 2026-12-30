@@ -1,0 +1,26 @@
+.catalog-pagination,.catalog-pagination .repo-pages {
+  display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-xs);
+}
+.catalog-pagination {justify-content:space-between}
+.catalog-pagination .repo-pages {margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.catalog-pagination small {overflow-wrap:anywhere;color:var(--dim)}
+.managed-catalog .repository-cards .revision-tree {
+  max-height:24rem; grid-template-columns:repeat(auto-fill,minmax(min(100%,224px),1fr));
+  align-items:stretch; gap:var(--space-sm);
+}
+.managed-catalog .repository-cards .revision-tree:has(>li:only-child) {grid-template-columns:1fr}
+.managed-catalog .repository-cards .revision-tree>[role=treeitem] {
+  border-radius:var(--radius); background:var(--night); min-width:0;
+}
+.managed-catalog .repository-cards .revision-tree>[aria-expanded=true] {
+  grid-column:1/-1;
+}
+.managed-catalog .repository-cards .revision-tree [role=group] {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr)); gap:var(--space-xs);
+}
+.managed-catalog .repository-table th {position:sticky;top:0;background:var(--night);z-index:1}
+.managed-catalog .revision-detail {grid-column:1/-1}
+.managed-catalog .revision-detail dd:has(code) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-sm);
+}
+.managed-catalog .revision-detail code {min-width:0;overflow-wrap:anywhere}

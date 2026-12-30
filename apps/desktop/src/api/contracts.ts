@@ -81,14 +81,22 @@ type SourcePage=Extract<Outputs['query']['result'],{op:'source_symbols'}>
 export function orderedId(a:string,b:string){
   return a.length===b.length?a<b:a.length<b.length
 }
-export function checkSourcePage(request:SourceRequest,page:SourcePage){
+type DocumentRequest=Extract<Inputs['query']['request'],{op:'document_relations'}>
+type DocumentPage=Extract<Outputs['query']['result'],{op:'document_relations'}>
+function checkIndexedPage(request:SourceRequest|DocumentRequest,page:SourcePage|DocumentPage){
   const {rows,next_cursor}=page
   if(rows.length>(request.limit??10)||(!rows.length&&(request.cursor!==undefined||next_cursor!==null))||
     (next_cursor!==null&&(!next_cursor.trim()||next_cursor===request.cursor)))
     throw new ServiceError('BAD_FRAME')
-  for(const [i,row] of rows.entries()){
+  for(let i=1;i<rows.length;i++){
+    if(!orderedId(rows[i-1].site,rows[i].site))throw new ServiceError('BAD_FRAME')
+  }
+}
+export function checkSourcePage(request:SourceRequest,page:SourcePage){
+  checkIndexedPage(request,page)
+  for(const row of page.rows){
     const {site,reference,owner,target,candidates,truncated}=row
-    if(site===reference||(i>0&&!orderedId(rows[i-1].site,site))||
+    if(site===reference||
       (target!==null&&(owner===null||candidates.length!==0||truncated))||
       (truncated&&candidates.length!==32)||
       candidates.some((candidate,index)=>index>0&&!orderedId(candidates[index-1],candidate))||
@@ -124,6 +132,11 @@ export function createService(transport: Transport): Service {
         const {result}=value as Outputs['query']
         if(result.op!=='source_symbols')throw new ServiceError('BAD_FRAME')
         checkSourcePage(frame.args.request,result)
+      }
+      if(frame.op==='query'&&frame.args.request.op==='document_relations'){
+        const {result}=value as Outputs['query']
+        if(result.op!=='document_relations')throw new ServiceError('BAD_FRAME')
+        checkIndexedPage(frame.args.request,result)
       }
       return value as Outputs[K]
     }

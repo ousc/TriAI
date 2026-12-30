@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import type { ErrorCode } from '../../api/contracts'
 import {useId} from 'react'
 import { Notice } from '../Controls'
@@ -38,6 +39,6 @@ export function Feedback({code,retry}:{code:Problem;retry?:()=>void}) {
   return <>
     {code==='EMPTY'&&<span className="feedback-stars" aria-hidden="true"/>}
     <Notice id={description} tone={info?'info':'error'}>{message.text}</Notice>
-    {message.action && retry && <button aria-describedby={description} onClick={retry}>{message.action}</button>}
+    {message.action && retry && <UiButton aria-describedby={description} onClick={retry}>{message.action}</UiButton>}
   </>
 }

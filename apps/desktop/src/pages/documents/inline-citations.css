@@ -1,0 +1,44 @@
+.git-source .manual .inline-sources {
+  display:inline; white-space:normal; font:12px/1.6 system-ui;
+  margin-inline-start:.3em; user-select:none; color:var(--ink,#233045)
+}
+.git-source .manual .inline-sources .document-chip,
+.git-source .manual .inline-sources .source-more {
+  display:inline-flex; width:auto; max-width:min(420px,70vw); vertical-align:middle;
+  padding:1px 7px; gap:4px; font:500 11px/1.5 system-ui; margin:1px 2px;
+  border:0; border-radius:99px; white-space:normal; overflow-wrap:anywhere;
+  --gold:#275b9b; --hover:#dfeeff; background:#edf3fb; color:var(--gold)
+}
+.git-source .manual .inline-sources .document-chip svg {
+  width:11px; height:11px; flex-shrink:0
+}
+.git-source .manual .inline-sources .source-more {
+  max-width:none; background:none; color:#657489
+}
+.git-source .manual .inline-sources .source-pending {color:#8a581e; margin-left:4px}
+.git-source .manual .inline-sources .source-pending .document-chip {--gold:#885419; --hover:#ffedca; background:#fbf3e7}
+.git-source .manual .source-evidence {
+  position:relative; z-index:1; display:block; padding:10px 12px; margin:6px 0; border-radius:8px; background:#f0f4fa;
+  max-width:min(620px,65vw); overflow-wrap:anywhere; text-align:left;
+  color:#314058; font:13px/1.6 system-ui; white-space:normal
+}
+.git-source .manual .source-evidence button {font:500 12px system-ui; color:#265da2; padding:2px 0}
+.git-source .manual .source-evidence button:first-child {float:right; margin:0 6px; font-size:16px}
+.git-source .manual .source-evidence>span {display:block; color:#62748a; font:12px/1.7 system-ui}
+.git-source .manual .source-evidence .source-quote {
+  white-space:pre-wrap; max-height:190px; overflow:auto; color:#1d324f;
+  margin:6px 0; font:12px/1.7 ui-monospace,monospace; user-select:text
+}
+.git-source .manual .markdown :is(p,li,td):has(.inline-sources .document-chip:is(:hover,:focus)),
+.git-source .manual .rawdoc [data-line]:has(.inline-sources .document-chip:is(:hover,:focus)){
+  background:#fff4cc
+}
+/* Keep an expanded citation inside the visible pane even when the source
+   line is much wider. The line itself retains its own horizontal position. */
+.git-source .manual .pages:has(.rawdoc) {container-type:inline-size}
+.git-source .manual .rawdoc .source-evidence {
+  position:sticky;
+  left:8px;
+  box-sizing:border-box;
+  max-width:min(620px,calc(100cqw - 24px));
+}

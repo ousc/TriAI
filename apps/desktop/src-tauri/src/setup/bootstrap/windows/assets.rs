@@ -13,8 +13,6 @@ use triai_daemon::windows_policy::pin_resource;
 const DENY: &str = "FORBIDDEN";
 const PROGRAM_LIMIT: u64 = 1 << 30;
 const MANIFEST_LIMIT: u64 = 65536;
-const SYNTAX: &str = "grammar/triai-syntax.exe";
-const NOTICE: &str = "grammar/THIRD-PARTY-NOTICES.txt";
 
 #[derive(Deserialize)]
 struct Asset {
@@ -63,24 +61,15 @@ fn grammar(pins: &mut Vec<File>, stage: &Path, expected: &str) -> Result<(), &'s
     if bytes.len() as u64 > MANIFEST_LIMIT || format!("{:x}", Sha256::digest(&bytes)) != expected {
         return Err(DENY);
     }
-    let assets: Vec<Asset> = serde_json::from_slice(&bytes).map_err(|_| DENY)?;
     let validation = option_env!("TRIAI_VALIDATION_RESOURCES_SHA256");
-    if validation.is_some_and(|pin| pin != expected || assets.iter().any(|row| row.redistribute)
-        || option_env!("TRIAI_INSTALLED_MODEL_SHA256").is_some()) {
+    if validation.is_some_and(|pin| pin != expected || option_env!("TRIAI_INSTALLED_MODEL_SHA256").is_some()) {
         return Err(DENY);
     }
-    let mut entries = assets.iter().filter(|entry| entry.path.eq_ignore_ascii_case(SYNTAX));
-    let entry = entries.next().ok_or(DENY)?;
-    if entries.next().is_some() || entry.path != SYNTAX || entry.kind != "grammar"
-        || entry.license != NOTICE || entry.redistribute != validation.is_none()
-    {
-        return Err(DENY);
-    }
-    // Never open a manifest-supplied path. The producer independently checks
-    // the pinned manifest against its own language versions and source locks.
-    let dir = stage.join("assets").join("grammar");
-    verify(pins, &dir.join("triai-syntax.exe"), digest(Some(&entry.sha256))?, PROGRAM_LIMIT)?;
-    verify(pins, &dir.join("THIRD-PARTY-NOTICES.txt"), digest(Some(&entry.license_sha256))?, 16 << 20)
+    let assets = stage.join("assets");
+    super::super::resources::verify_inventory(&bytes, validation.is_none(), |path, hash, program| {
+        let limit = if program { PROGRAM_LIMIT } else { 16 << 20 };
+        verify(pins, &assets.join(path), digest(Some(hash))?, limit)
+    })
 }
 
 pub(super) fn pin(resources: &Path) -> Result<(PathBuf, PathBuf, String, Vec<File>), &'static str> {

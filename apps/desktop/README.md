@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 正式浏览器入口 | `pnpm dev` | 无服务时显示不可用，保留指定发布 |
 | 宿主可加载的静态文件 | `pnpm build` | `apps/desktop/dist/index.html`，资源相对寻址 |
+| [网页版部署](../../docs/install/web.md) | `pnpm build:web` | `apps/desktop/dist-web/`，连接同域的只读知识库 |
 | 内置样本 | `pnpm --filter @triai/desktop dev:sample` | 仅浏览内置数据，标题栏标明样本 |
 | 独立样本构建 | `pnpm --filter @triai/desktop build:sample` | `apps/desktop/node_modules/.cache/triai-sample`，与宿主资源分离 |
 

@@ -1,3 +1,6 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
+import { Checkbox } from '../../components/ui/Fields'
 import { useId,useMemo,useState } from 'react'
 import {ChevronDown,ChevronUp} from 'lucide-react'
 import type { LocalInput, LocalOutput } from '../../api/local.generated'
@@ -92,7 +95,7 @@ function Matrix({context,host,other,changesOnly}:{context:Release;host:CompareHo
       row.status==='withdrawn'&&column==='before'?'remove':'context'
     const preview=diffPreview(value.value)
     const label=row.relation+' · '+(column==='before'?'基线':'目标')+' '+release
-    return <><button aria-describedby={statusId+'-'+index}
+    return <><UiButton aria-describedby={statusId+'-'+index}
       data-read-index={index} data-column={column}
       onFocus={()=>setFocused(row.id)}
       aria-label={label+' · '+preview}
@@ -119,21 +122,20 @@ function Matrix({context,host,other,changesOnly}:{context:Release;host:CompareHo
         navigate({page:'honey',context:{workspace:context.workspace,release},selection:value.honey})
       }}>
       <AIDiffReview text={preview} type={type}/>
-    </button>
-    {preview!==value.value && <details>
-      <summary>全文</summary>
+    </UiButton>
+    {preview!==value.value && <Disclosure label="全文">
       <DiffPages label={label} type={type} text={value.value}/>
-    </details>}</>
+    </Disclosure>}</>
   }
   return <>
     {page.partial && <Notice>差异不完整</Notice>}
     {!!changes.length&&<div className="aux-line" role="group" aria-label="定位变更">
-      <button type="button" disabled={previous===undefined} onClick={()=>jump(previous)}>
+      <UiButton type="button" disabled={previous===undefined} onClick={()=>jump(previous)}>
         <ChevronUp aria-hidden="true"/>上一处变更
-      </button>
-      <button type="button" disabled={next===undefined} onClick={()=>jump(next)}>
+      </UiButton>
+      <UiButton type="button" disabled={next===undefined} onClick={()=>jump(next)}>
         <ChevronDown aria-hidden="true"/>下一处变更
-      </button>
+      </UiButton>
       <span>已加载 {changes.length} 处变更</span>
     </div>}
     <div {...windowed.frame} aria-label="差异阅读区"><div style={windowed.spacer}>
@@ -151,8 +153,8 @@ function Matrix({context,host,other,changesOnly}:{context:Release;host:CompareHo
     </div></div>
     {!ordered.length && page.cursor === null && !page.partial && <Notice>无匹配项</Notice>}
     {page.error && <Notice tone="error">{page.error}</Notice>}
-    {page.busy ? <><Notice>正在读取差异…</Notice><button onClick={page.cancel}>取消</button></> :
-      page.cursor !== null && (!page.failure || page.action) && <button onClick={page.more}>{page.action ?? '更多差异'}</button>}
+    {page.busy ? <><Notice>正在读取差异…</Notice><UiButton onClick={page.cancel}>取消</UiButton></> :
+      page.cursor !== null && (!page.failure || page.action) && <UiButton onClick={page.more}>{page.action ?? '更多差异'}</UiButton>}
   </>
 }
 export function ComparePage({context,host}:{context:Release;host:CompareHost}) {
@@ -163,16 +165,16 @@ export function ComparePage({context,host}:{context:Release;host:CompareHost}) {
   const valid = base !== target && releases.includes(base) && releases.includes(target)
   return <div className="workspace-content">
     <div className="workspace-line">
-      <Field label="基线" value={base} onChange={event=>setBase(event.target.value)}>
-        {!releases.includes(base) && <option value={base}>不可用 · {base}</option>}
-        {releases.map(item=><option key={item}>{item}</option>)}
+      <Field label="基线" value={base} onValueChange={nextValue=>setBase(nextValue)}>
+        {!releases.includes(base) && <Field.Option value={base}>不可用 · {base}</Field.Option>}
+        {releases.map(item=><Field.Option key={item}>{item}</Field.Option>)}
       </Field>
-      <button disabled={!valid} onClick={()=>{setBase(target);setTarget(base)}}>交换版本</button>
-      <Field label="目标" value={target} onChange={event=>setTarget(event.target.value)}>
-        {!releases.includes(target) && <option value={target}>未选择</option>}
-        {releases.map(item=><option key={item}>{item}</option>)}
+      <UiButton disabled={!valid} onClick={()=>{setBase(target);setTarget(base)}}>交换版本</UiButton>
+      <Field label="目标" value={target} onValueChange={nextValue=>setTarget(nextValue)}>
+        {!releases.includes(target) && <Field.Option value={target}>未选择</Field.Option>}
+        {releases.map(item=><Field.Option key={item}>{item}</Field.Option>)}
       </Field>
-      <label><input type="checkbox" checked={changesOnly} onChange={event=>filter(event.target.checked)}/>仅看变更</label>
+      <label><Checkbox checked={changesOnly} onCheckedChange={filter}/>仅看变更</label>
     </div>
     {valid ? <Matrix context={{workspace:context.workspace,release:base}} host={host} other={target}
       changesOnly={changesOnly} key={JSON.stringify([context.workspace,base,target])}/> :

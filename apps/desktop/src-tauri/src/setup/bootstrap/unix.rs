@@ -202,6 +202,17 @@ pub(super) fn enabled() -> bool {
     host_settings(None, None).and_then(|host| host.validate()).is_ok()
 }
 
+#[cfg(installed_bootstrap)]
+pub(super) fn extend(data: &Path, expected: &Value, roots: &[PathBuf], active: impl Fn() -> bool) -> Reply<Value> {
+    let host = installed::describe_at(expected, Some(roots), Some(data))?;
+    host.validate()?;
+    let receipt = host.run(&data.join("selection"), expected, &active)?;
+    let published = installed::describe_at(expected, None, Some(data))?;
+    published.validate_store()?;
+    if !active() || published.workspace != host.workspace { return Err("STALE"); }
+    Ok(receipt)
+}
+
 pub(super) fn configured(expected: &Value, roots: &[PathBuf]) -> Reply<Host> {
     let host = host_settings(Some(expected), Some(roots))?;
     host.validate()?;
@@ -368,10 +379,20 @@ impl Host {
     }
 
     fn valid_roots(&self) -> bool {
-        match self.allow.as_slice() {
-            [_] => !self.api_slot,
-            [primary, dependency] => primary != dependency,
-            _ => false,
+        !self.allow.is_empty()
+            && (!self.api_slot || self.allow.len() == 2)
+            && self.allow.iter().collect::<std::collections::HashSet<_>>().len() == self.allow.len()
+    }
+
+    // These two pinned manifests differ only in components.json and SKILL.md.
+    // The installed binaries and resource tree are always checked against their
+    // own pins. A prior manifest can only verify an existing publication.
+    #[cfg(all(installed_bootstrap, target_os = "macos"))]
+    fn compatible_receipt_manifest(&self) -> Option<&'static str> {
+        match self.sha256.as_str() {
+            "def102d24ebf60e8db9c35b6460d752c29b452514e767757714710734143ae25" =>
+                Some("5390d469f470a35533d6a7c6915d4857ecec698ddd95eaa1f86a9274ab51abc2"),
+            _ => None,
         }
     }
 
@@ -421,7 +442,17 @@ impl Host {
         let policy = private_bytes(&dir, "policy.json", MAX_POLICY)?;
         let actual = digest_for(expected, &self.workspace, &self.release, &self.sha256, &policy, self.api_slot)
             .map_err(|_| "STALE")?;
-        if bound != actual.as_bytes() { return Err("STALE"); }
+        if bound != actual.as_bytes() {
+            #[cfg(all(installed_bootstrap, target_os = "macos"))]
+            {
+                let prior = self.compatible_receipt_manifest().filter(|_| !_fresh).ok_or("STALE")?;
+                let prior_receipt = digest_for(expected, &self.workspace, &self.release, prior, &policy, self.api_slot)
+                    .map_err(|_| "STALE")?;
+                if bound != prior_receipt.as_bytes() { return Err("STALE"); }
+            }
+            #[cfg(not(all(installed_bootstrap, target_os = "macos")))]
+            return Err("STALE");
+        }
         #[cfg(target_os = "macos")]
         {
             let current = checked(&self.store, true).map_err(|_| "STALE")?;
@@ -546,6 +577,7 @@ impl Host {
         command.env_clear().current_dir("/")
             .env("TRIAI_OWNER_PID", std::process::id().to_string())
             .env("TRIAI_STORE", &self.store).env("TRIAI_WORKSPACE", &self.workspace);
+        super::clause_host(&mut command);
         if self.has_sources() {
             // Only a verified reopen may bind a host with a byte grant.
             self.expected.as_ref().ok_or(DENY)?;
@@ -595,7 +627,13 @@ impl Host {
             .arg("--sha256").arg(&self.sha256);
         #[cfg(target_os = "linux")]
         if let Some(path) = &self.libs { command.env("LD_LIBRARY_PATH", path); }
-        for path in &self.allow { command.arg("--allow").arg(path); }
+        if std::env::var("TRIAI_STRUCTURE").as_deref()==Ok("1") { command.env("TRIAI_STRUCTURE","1"); }
+        super::clause_host(&mut command);
+        if super::pipe_grants(&self.allow) {
+            command.arg("--grants-stdin");
+        } else {
+            for path in &self.allow { command.arg("--allow").arg(path); }
+        }
         if self.api_slot { command.arg("--api-slot"); }
         if self.staged { command.arg("--staged"); }
         command.arg("--expect-stdin");
@@ -621,7 +659,8 @@ impl Host {
             return Err(DENY);
         }
         let input = serde_json::to_vec(expected).map_err(|_| INVALID)?;
-        if !expected.is_object() || input.len() > MAX_INPUT { return Err(INVALID); }
+        if !expected.is_object() { return Err(INVALID); }
+        let input = super::build_input(&self.allow, &input)?;
         let command = self.command(&profile);
         #[cfg(all(target_os = "linux", feature = "local-grammar", not(feature = "offline-smoke")))]
         let command = {
@@ -631,7 +670,7 @@ impl Host {
             }
             command
         };
-        let bytes = exchange(command, &input, &active, Duration::from_secs(120))?;
+        let bytes = exchange(command, &input, &active, super::INDEX_TIMEOUT)?;
         if !active() { return Err("STALE"); }
         let receipt = self.receipt(&bytes)?;
         self.check_publication(expected, true)?;
@@ -699,24 +738,47 @@ fn launch(mut command: Command, active: &dyn Fn() -> bool, timeout: Duration, po
 
 // Never block the cancellation check behind a stuck stdin reader or an
 // unbounded stdout writer. Wait for both a successful exit and pipe EOF.
+// Only the final fixed-format line emitted by triai-bootstrap's error exit
+// is meaningful. Keep a bounded tail even when a dependency logs to stderr.
+fn bootstrap_error(tail: &[u8]) -> &'static str {
+    let Some(code) = tail.strip_suffix(b"\n")
+        .and_then(|s| s.rsplit(|b| *b == b'\n').next())
+        .and_then(|line| line.strip_prefix(b"triAI bootstrap: "))
+        .and_then(|s| std::str::from_utf8(s).ok())
+    else { return "BOOTSTRAP_EXIT"; };
+    match super::safe_error(code) {
+        "UNAVAILABLE" => "BOOTSTRAP_EXIT",
+        known => known,
+    }
+}
+
 fn exchange(mut command: Command, mut input: &[u8], active: &dyn Fn() -> bool, timeout: Duration) -> Reply<Vec<u8>> {
     if !active() { return Err("STALE"); }
     let start = Instant::now();
     let mut worker = Worker(Some(command.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped())
-        .stderr(Stdio::null()).spawn().map_err(|_| IO)?));
+        .stderr(Stdio::piped()).spawn().map_err(|_| "BOOTSTRAP_LAUNCH")?));
     let child = worker.0.as_mut().ok_or(IO)?;
     let mut output = child.stdout.take().ok_or(IO)?;
+    let mut errors = child.stderr.take().ok_or(IO)?;
     nonblocking(&output)?;
+    nonblocking(&errors)?;
     nonblocking(child.stdin.as_ref().ok_or(IO)?)?;
     let mut raw = Vec::new();
     let mut eof = false;
+    let mut stderr_eof = false;
+    let mut tail = Vec::new();
     loop {
         if !active() { return Err("STALE"); }
-        if start.elapsed() >= timeout { return Err(IO); }
-        if !input.is_empty() {
+        if start.elapsed() >= timeout {
+            return Err(if cfg!(target_os = "macos") { "BOOTSTRAP_TIMEOUT" } else { IO });
+        }
+        if !input.is_empty() && child.stdin.is_some() {
             match child.stdin.as_mut().ok_or(IO)?.write(input) {
                 Ok(0) => return Err(IO),
                 Ok(n) => input = &input[n..],
+                // Argument and profile validation can exit before the first
+                // read. Still collect the real error, never accept a receipt.
+                Err(e) if e.kind() == ErrorKind::BrokenPipe => { child.stdin.take(); }
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
                 Err(_) => return Err(IO),
             }
@@ -734,9 +796,24 @@ fn exchange(mut command: Command, mut input: &[u8], active: &dyn Fn() -> bool, t
                 Err(_) => return Err(IO),
             }
         }
-        if eof {
+        if !stderr_eof {
+            match errors.read(&mut block) {
+                Ok(0) => stderr_eof = true,
+                Ok(n) => {
+                    tail.extend_from_slice(&block[..n]);
+                    if tail.len() > 256 { tail.drain(..tail.len() - 256); }
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(_) => return Err(IO),
+            }
+        }
+        if eof && stderr_eof {
             if let Some(status) = child.try_wait().map_err(|_| IO)? {
-                if !status.success() || !input.is_empty() { return Err(IO); }
+                if !status.success() {
+                    return Err(if status.code() == Some(1) { bootstrap_error(&tail) }
+                               else { "BOOTSTRAP_EXIT" });
+                }
+                if !input.is_empty() { return Err(IO); }
                 return Ok(raw);
             }
         }

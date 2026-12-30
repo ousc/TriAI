@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import {useRef} from 'react'
 import {GitBranch,MoveRight,ChevronDown} from 'lucide-react'
 import {checkSourcePage,orderedId,ServiceError,type Outputs,type Release,type Service} from '../../api/contracts'
@@ -13,10 +15,9 @@ type Props={service:Service;context:Release;entity?:string;target:string}
 export function SourceSymbols(props:Props){
   const [open,setOpen]=useReadingFilter('static-calls.'+JSON.stringify([props.context.workspace,
     props.context.release,props.entity]),false)
-  return <details className="aux-card" open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary><GitBranch size={16} aria-hidden/> 静态调用</summary>
+  return <Disclosure className="aux-card" open={open} onOpenChange={setOpen} label={<><GitBranch size={16} aria-hidden/> 静态调用</>}>
     {open&&<SourceRows {...props}/>}
-  </details>
+  </Disclosure>
 }
 
 function SourceRows({service,context,entity,target}:Props){
@@ -40,10 +41,10 @@ function SourceRows({service,context,entity,target}:Props){
   },row=>row.site)
   function link(site:string,label:string,id:string){
     if(id===entity)return <span key={id}>{label} {id}</span>
-    return <button key={id} {...focus(JSON.stringify([entity,site,label,id]))} onClick={()=>{
+    return <UiButton key={id} {...focus(JSON.stringify([entity,site,label,id]))} onClick={()=>{
       pin('knowledge',id,target)
       navigate({page:'knowledge',context,selection:id})
-    }}><MoveRight size={14} aria-hidden/>{label} {id}</button>
+    }}><MoveRight size={14} aria-hidden/>{label} {id}</UiButton>
   }
   return <section aria-label="静态调用目标">
     {page.rows.map(({site,reference,owner,target:destination,candidates,truncated})=>
@@ -59,7 +60,7 @@ function SourceRows({service,context,entity,target}:Props){
       </article>)}
     {page.failure?<Feedback code={page.failure} retry={page.more}/>:page.busy?
       <Notice>正在读取静态调用…</Notice>:page.cursor?
-      <button onClick={page.more}><ChevronDown size={15} aria-hidden/>继续读取静态调用</button>:
+      <UiButton onClick={page.more}><ChevronDown size={15} aria-hidden/>继续读取静态调用</UiButton>:
       !page.rows.length&&<Notice>暂无静态调用记录</Notice>}
   </section>
 }

@@ -1,0 +1,68 @@
+.connection-layout {
+  display:grid;
+  grid-template-columns:200px minmax(0,1fr);
+  align-items:start;
+  gap:20px;
+  font-size:var(--text-body,14px);
+}
+.connection-menu,.connection-card {
+  min-width:0;
+  padding:18px 21px;
+  border:1px solid var(--line);
+  border-radius:17px;
+  background:linear-gradient(135deg,#d4e6ff08,#839bcc03),#121e30ca;
+}
+.connection-menu,.connection-detail { display:grid; gap:8px; min-width:0; }
+.connection-menu { padding:10px; }
+.connection-menu button { justify-content:flex-start; gap:12px; }
+.connection-menu [aria-pressed=true] { background:var(--hover);color:var(--gold); }
+.connection-icon {
+  display:grid;
+  place-items:center;
+  width:28px;
+  height:28px;
+  border-radius:9px;
+  background:#92bffc19;
+  color:#9bcaff;
+}
+.connection-icon.claude { color:#f39a74; background:#f39a741a; }
+.connection-heading,.connection-field,.connection-field>span,.connection-heading h2 {
+  display:flex;
+  gap:10px;
+  align-items:center;
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.connection-heading,.connection-field {
+  justify-content:space-between;
+  flex-wrap:wrap;
+  min-height:48px;
+}
+.connection-field { border-top:1px solid var(--line); padding-block:8px; }
+.connection-field>span:last-child,.connection-field .notice { color:var(--dim);margin:0; }
+.connection-heading h2 { margin:0; font-size:16px; }
+.connection-heading h2 svg,.connection-field svg,.connection-copy { color:var(--gold); }
+.connection-copy:empty { display:none; }
+.connection-panel pre {
+  margin:10px 0 16px;
+  padding:16px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:color-mix(in srgb,currentColor 6%,transparent);
+  color:inherit;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  user-select:text;
+  cursor:text;
+  font:13px/1.7 var(--mono,monospace);
+}
+.connection-modes>.tab-viewport { background:transparent; border:none; }
+.connection-modes>div:first-child { margin-inline:0 auto; }
+@media(max-width:1000px){ .connection-layout{grid-template-columns:165px minmax(0,1fr);gap:16px} }
+@media(max-width:800px){
+  .connection-layout{grid-template-columns:minmax(0,1fr)}
+  .connection-menu{display:flex;flex-wrap:wrap}
+  .connection-card{padding:14px}
+}
+
+.connection-panel pre code{background:transparent;color:inherit;font:inherit}

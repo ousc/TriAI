@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { App } from '../../App'
@@ -21,6 +22,7 @@ const matrix = {
   review:['无审核组','完整性证书缺失'],
   integrations:['未安装','尚未握手'],
   tasks:['无任务','部分失败'],
+  pulls:['无提交请求','权限不足'],
   settings:['无保存偏好','能力受限'],
 } satisfies Record<keyof typeof pages,[string,string]>
 const context={workspace:'fixture',release:'38ac91f'}
@@ -129,8 +131,8 @@ test('disconnected query retains pinned filters, distinguishes errors and empty 
   navigate({page:'search',context})
   const open=vi.fn(resolve)
   render(<App resolve={open} workspaceHost={host}/>)
-  fireEvent.change(await screen.findByLabelText('仓库'),{target:{value:'repo'}})
-  fireEvent.change(screen.getByLabelText('来源'),{target:{value:'document'}})
+  selectChoice(await screen.findByLabelText('仓库'),'repo')
+  selectChoice(screen.getByLabelText('来源'),'document')
   fireEvent.change(screen.getByLabelText('检索内容'),{target:{value:'doc'}})
   for (const message of ['指定发布不可用','检索条件无效','无法读取检索结果']) {
     expect((await screen.findByRole('alert')).textContent).toContain(message)

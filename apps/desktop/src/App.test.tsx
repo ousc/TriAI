@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import { afterEach, expect, test } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { SampleApp as App } from './SampleApp'
@@ -66,10 +67,10 @@ test('empty workspace, invalid binding and retry', () => {
   click('移除样本')
   expect(screen.getByText('工作区为空')).toBeTruthy()
   click('添加样本仓库')
-  fireEvent.change(screen.getByLabelText('分支'), { target: { value: 'release' } })
+  selectChoice(screen.getByLabelText('分支'),'release')
   click('打开工作区')
   expect(screen.getByRole('alert')).toBeTruthy()
-  fireEvent.change(screen.getByLabelText('依赖绑定'), { target: { value: 'event-bus@2.0' } })
+  selectChoice(screen.getByLabelText('依赖绑定'),'event-bus@2.0')
   click('重试')
   expect(screen.getByText('c41b02e')).toBeTruthy()
   expect(screen.queryByText('dispatch')).toBeNull()

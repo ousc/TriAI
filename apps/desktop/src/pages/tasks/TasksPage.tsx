@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import { useEffect, useRef, useState } from 'react'
 import { ServiceError, type Release } from '../../api/contracts'
 import { Feedback } from '../../ui/feedback/Feedback'
@@ -91,7 +93,7 @@ export function TasksPage({context,host,selection}:{context:Release;host:TasksHo
   return <div className="aux">
     <p>当前可查发布 · {context.release}</p>
     {syncing ? <Notice>正在核对状态…</Notice> : offline && <div className="aux-line"><Notice tone="error">{data?'连接中断 · 上次记录':'连接中断'}</Notice>
-      <button onClick={()=>reconnect.current?.()}>重新连接</button></div>}
+      <UiButton onClick={()=>reconnect.current?.()}>重新连接</UiButton></div>}
     {error && <Notice tone="error">操作失败</Notice>}
     {!data && !offline && !syncing && <Notice>加载中…</Notice>}
     {data && <>
@@ -101,11 +103,11 @@ export function TasksPage({context,host,selection}:{context:Release;host:TasksHo
         <strong>{task.id} · {task.target} · {task.stage} · {states[task.status]}</strong>
         {task.previous && <p>前序任务 · {task.previous}</p>}
         {task.status==='published' && task.published && <p>发布结果 · {task.published}</p>}
-        {task.diagnostics.length>0 && <details open={task.id===selection || undefined}><summary>任务诊断</summary>
-          {task.diagnostics.map((message,i)=><p key={i}>{message}</p>)}</details>}
+        {task.diagnostics.length>0 && <Disclosure defaultOpen={task.id===selection} label="任务诊断">
+          {task.diagnostics.map((message,i)=><p key={i}>{message}</p>)}</Disclosure>}
         {waiting?.id===task.id && <p role="status">{waiting.action==='cancel'?'等待取消确认':'等待重试确认'}</p>}
-        {host.request && task.allowed.map(action=><button key={action} disabled={!!waiting||offline}
-          onClick={()=>void request(task,action)}>{action==='cancel'?'取消任务':'重试任务'}</button>)}
+        {host.request && task.allowed.map(action=><UiButton key={action} disabled={!!waiting||offline}
+          onClick={()=>void request(task,action)}>{action==='cancel'?'取消任务':'重试任务'}</UiButton>)}
       </article>)}
     </>}
   </div>

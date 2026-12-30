@@ -1,0 +1,15 @@
+.atlas-runtime .strip {display:flex;align-items:center;gap:6px;min-width:0}
+.atlas-runtime .strip .grow {flex:1}
+.atlas-runtime .strip button {height:30px}
+.atlas-runtime .evidence {margin-top:10px;padding:12px;background:#fbf7ef;border-radius:8px;color:#775627;overflow-wrap:anywhere}
+.atlas-runtime .runtime {margin-top:10px;min-width:0}
+.atlas-runtime .runtime :is(.vis-timeline,.vis-panel,.vis-labelset .vis-label,.vis-foreground .vis-group){border:none}
+.atlas-runtime .runtime .vis-item {background:#dceaff;color:#264676;border:none;border-radius:8px;font-size:12px;overflow:hidden}
+.atlas-runtime .runtime .vis-item.vis-selected {background:#ffe3a8;color:#674821}
+.atlas-runtime .runtime :is(.vis-label,.vis-text){font-size:12px;color:var(--atlas-muted)}
+.atlas-runtime .runtime .vis-label .vis-inner {max-width:clamp(80px,18vw,200px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atlas-runtime .runtime .vis-time-axis .vis-grid.vis-minor {border-color:#f0f2f5}
+@media(prefers-reduced-motion:no-preference){
+  .atlas-runtime .runtime .vis-item {animation:trace-appear .3s}
+}
+@keyframes trace-appear {from{opacity:0}to{opacity:1}}

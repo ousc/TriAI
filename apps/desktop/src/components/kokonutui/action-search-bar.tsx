@@ -1,3 +1,7 @@
+import {GitPullRequest} from 'lucide-react'
+import CommandButton from './command-button'
+import {Input as ControlInput} from '@/components/ui/Fields'
+import {Button as ControlButton} from '@/components/ui/Button'
 "use client";
 
 /**
@@ -21,11 +25,13 @@ import {ServiceError, type Service, type ErrorCode} from '../../api/contracts'
 import {composing} from '../../navigation/keyboard'
 import {navigate, pages, type Context, type Route} from '../../navigation/routes'
 import {Feedback} from '../../ui/feedback/Feedback'
+import {flushSync} from 'react-dom'
+import {Modal} from '../ui/Modal'
 import Loader from './loader'
 
 type Page = Route['page']
 const icons = {
-  overview:LayoutDashboard, repositories:FolderGit2, knowledge:BookOpen, search:Search,
+  overview:LayoutDashboard,pulls:GitPullRequest, repositories:FolderGit2, knowledge:BookOpen, search:Search,
   calls:ListTree, impact:Activity, compare:GitCompare, honey:FileSearch, review:Check,
   integrations:Link2, tasks:ListChecks, settings:Settings,
 }
@@ -129,7 +135,7 @@ async function lookup(service:Service, context:Context, text:string, signal:Abor
 function Palette({available,current,workspace,context,service,repository,grant,close,pageLink}:Props & {close:(navigating?:boolean)=>void}) {
   const uid=useId()
   const input=useRef<HTMLInputElement>(null)
-  const dialog=useRef<HTMLDialogElement>(null)
+
   const [query,setQuery]=useState('')
   const [index,select]=useState(0)
   const [results,setResults]=useState<Results>()
@@ -138,14 +144,6 @@ function Palette({available,current,workspace,context,service,repository,grant,c
   const text=query.trim()
   const remote=Boolean(text && service && context && available.includes('calls') && available.includes('search') && !ime)
   const visible=remote && results?.text===text ? results : undefined
-
-  useLayoutEffect(()=>{
-    const node=dialog.current!
-    if (node.showModal) node.showModal()
-    else node.setAttribute('open','')
-    input.current?.focus()
-    return ()=>node.close?.()
-  },[])
 
   useEffect(()=>{
     if (!remote || !context || !service || grant?.aborted) return
@@ -169,7 +167,7 @@ function Palette({available,current,workspace,context,service,repository,grant,c
   },[remote,text,service,context,grant,attempt])
 
   const pagesInScope=context?available:available.filter(page=>
-    page==='overview'||page==='repositories'||(service&&(page==='tasks'||page==='settings'||page==='integrations')))
+    page==='pulls'||page==='overview'||page==='repositories'||(service&&(page==='tasks'||page==='settings'||page==='integrations')))
   const commands:CommandItem[]=pagesInScope.map(page=>({
     id:page, label:pages[page], icon:icons[page], route:{page,context},
     detail:page==='repositories'?repository:page==='overview'?workspace:undefined,
@@ -190,10 +188,12 @@ function Palette({available,current,workspace,context,service,repository,grant,c
     if (grant?.aborted) return
     // Navigation remounts the release reader (and therefore this trigger).
     // Put focus on the persistent navigation control for the destination.
-    dialog.current?.close?.()
-    close(true)
+    flushSync(()=>close(true))
     navigate(pageLink&&item.id===item.route.page?pageLink(item.route.page):item.route)
-    document.querySelector<HTMLButtonElement>('[data-workspace-page="'+item.route.page+'"]')?.focus()
+    const target=document.querySelector<HTMLButtonElement>('[data-workspace-page="'+item.route.page+'"]')
+    const fallback=['knowledge','calls','impact','honey'].includes(item.route.page)?'search':'overview'
+    const focus=target??document.querySelector<HTMLButtonElement>('[data-workspace-page="'+fallback+'"]')
+    focus?.focus()
   }
   function keydown(e:KeyboardEvent<HTMLInputElement>) {
     if (composing(e.nativeEvent) || ime || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !rows.length) return
@@ -208,17 +208,12 @@ function Palette({available,current,workspace,context,service,repository,grant,c
     e.preventDefault()
   }
 
-  return <dialog ref={dialog} aria-label="命令面板" aria-modal="true"
-    className="workspace-dialog rounded-xl shadow-2xl"
-    onCancel={e=>{e.preventDefault();if(!ime)close()}}
-    onKeyDown={e=>{
-      if(e.key==='Escape'&&!ime&&!composing(e.nativeEvent)){e.preventDefault();close()}
-    }}
-    onClick={e=>{if(e.target===e.currentTarget)close()}}>
+  return <Modal title="命令面板" close={()=>close()} composingText={ime} initialFocus={input}
+    dismissOutside className="rounded-xl shadow-2xl">
     <div className="rounded-xl border border-solid border-[var(--line)] bg-[var(--panel)] p-2">
       <div className="flex px-2 py-1 text-primary">
         <Search aria-hidden="true"/>
-        <input aria-label="查找命令与符号" role="combobox" ref={input} type="text"
+        <ControlInput aria-label="查找命令与符号" role="combobox" ref={input} type="text"
           aria-autocomplete="list" aria-controls={uid} aria-expanded="true" aria-activedescendant={activeId}
           className="min-w-0 flex-1 rounded-md px-2 py-2 text-foreground" autoComplete="off" spellCheck={false}
           value={query} onKeyDown={keydown} onCompositionStart={()=>compose(true)} onCompositionEnd={()=>compose(false)}
@@ -227,7 +222,7 @@ function Palette({available,current,workspace,context,service,repository,grant,c
             setQuery(e.target.value)
             select(0)
           }}/>
-        <button type="button" aria-label="关闭命令面板" onClick={()=>close()}><X aria-hidden="true"/></button>
+        <ControlButton type="button" aria-label="关闭命令面板" onClick={()=>close()}><X aria-hidden="true"/></ControlButton>
       </div>
       <div id={uid} role="listbox" aria-label="命令与符号" aria-busy={remote&&!visible}
         className="max-h-[55vh] overflow-y-auto overscroll-contain">
@@ -246,7 +241,7 @@ function Palette({available,current,workspace,context,service,repository,grant,c
         <Feedback code={visible.error} retry={()=>{setResults(undefined);retry(n=>n+1);input.current?.focus()}}/>:
         !rows.length&&<Feedback code="EMPTY"/>}
     </div>
-  </dialog>
+  </Modal>
 }
 
 export default function ActionSearchBar({management,...props}:Omit<Props,'repository'> & {management?:Management}) {
@@ -278,7 +273,7 @@ function CommandTrigger(props:Props) {
     function toggle(e:globalThis.KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || composing(e) || !(e.metaKey||e.ctrlKey) ||
         e.altKey || e.shiftKey || e.key.toLowerCase()!=='k') return
-      if (!open && document.querySelector('dialog[open],[aria-modal="true"]')) return
+      if (!open && document.querySelector('[aria-modal="true"]')) return
       e.preventDefault()
       e.stopPropagation()
       if (open) close()
@@ -292,11 +287,9 @@ function CommandTrigger(props:Props) {
     return ()=>window.removeEventListener('keydown',toggle,true)
   },[open])
   return <>
-    <button ref={button} type="button" aria-haspopup="dialog" aria-expanded={open}
+    <CommandButton ref={button} type="button" global={false} aria-haspopup="dialog" aria-expanded={open}
       aria-label="命令面板" aria-keyshortcuts="Meta+k Control+k"
-      onClick={()=>{previous.current=button.current;setOpen(true)}}>
-      <Search aria-hidden="true"/>命令<kbd aria-hidden="true">{APPLE_PLATFORM.test(navigator.platform)?'⌘K':'Ctrl K'}</kbd>
-    </button>
+      onClick={()=>{previous.current=button.current;setOpen(true)}}>快速查找</CommandButton>
     {open&&<Palette {...props} close={close}/>}
   </>
 }

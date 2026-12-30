@@ -1,0 +1,34 @@
+.atlas-popover {
+  --atlas-muted:var(--color-muted-foreground,#6c7482);
+  width:min(360px,var(--radix-popover-content-available-width));
+  max-height:var(--radix-popover-content-available-height);
+  overflow:auto;
+  overscroll-behavior:contain;
+  background:var(--color-popover,#fff);
+  padding:16px;
+  border-radius:12px;
+  box-shadow:0 0 0 1px #21345a16,0 8px 28px #21345a1c;
+  z-index:45;
+}
+.atlas-popover :is(h3,.atlas-branch,.atlas-count) {display:flex;align-items:center;gap:8px;min-width:0}
+.atlas-popover h3 {margin:0 0 14px;font-size:14px;font-weight:600}
+.atlas-popover h3 svg {width:16px;height:16px;color:var(--atlas-muted)}
+.atlas-popover .atlas-branch {justify-content:space-between;gap:14px}
+.atlas-popover .atlas-branch>div {min-width:0}
+.atlas-popover .atlas-branch>bdi {max-width:52%;overflow-wrap:anywhere}
+.atlas-popover .atlas-branch + .atlas-branch {margin-top:16px}
+.atlas-popover .atlas-branch strong {font-weight:600}
+.atlas-popover .atlas-branch small {display:block;font-size:12px;margin-top:4px;color:var(--atlas-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atlas-popover .atlas-branch [role=combobox] {min-width:0;max-width:48%;flex-shrink:0}
+.atlas-popover .atlas-version-state {display:flex;align-items:center;gap:6px;flex:none;color:var(--atlas-muted);font-size:12px}
+.atlas-popover .atlas-version-state::before {content:"";height:6px;width:6px;border-radius:50%;background:#a6afbc}
+.atlas-popover .atlas-version-state[data-match=true]::before {background:#60ad95}
+.atlas-popover .atlas-count {align-items:baseline;color:var(--atlas-muted);margin-bottom:10px}
+.atlas-popover .atlas-count strong {font-size:22px;letter-spacing:-.5px;font-weight:550;color:var(--color-foreground)}
+.atlas-popover .atlas-progress {height:5px;border-radius:4px;overflow:hidden;background:#df9d47;margin-bottom:10px}
+.atlas-popover .atlas-progress > div {height:100%;background:#70ae9a}
+.atlas-skipped-list {min-width:0;height:min(46vh,350px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.atlas-skipped-list [role=listitem] button {justify-content:flex-start;width:100%}
+.atlas-popover .atlas-groups {display:grid;gap:2px}
+.atlas-popover .atlas-groups button {width:100%;justify-content:space-between;color:var(--atlas-muted)}
+.atlas-popover .atlas-groups strong {font-variant-numeric:tabular-nums;color:var(--color-foreground)}

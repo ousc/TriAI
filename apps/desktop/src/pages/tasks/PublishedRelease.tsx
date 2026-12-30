@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useLayoutEffect,useRef,useState} from 'react'
 import type {Service} from '../../api/contracts'
 import {navigate} from '../../navigation/routes'
@@ -81,7 +82,7 @@ export function PublishedRelease({workspace,release,service,grant,checkpoint}:{
     {release&&<p>当前可查发布 · {release}</p>}
     {candidate&&<div className="aux-line">
       <span>默认发布 · {candidate}</span>
-      <button disabled={checking} onClick={()=>open.current(candidate)}>{checking?'正在核对…':'切换到此发布'}</button>
+      <UiButton disabled={checking} onClick={()=>open.current(candidate)}>{checking?'正在核对…':'切换到此发布'}</UiButton>
     </div>}
     {failure&&<Notice tone="error">发布核对失败，未切换</Notice>}
   </>

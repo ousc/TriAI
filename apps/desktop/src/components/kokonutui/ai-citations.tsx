@@ -1,3 +1,4 @@
+import {Button as ControlButton} from '@/components/ui/Button'
 "use client";
 
 /**
@@ -42,7 +43,14 @@ export default function AICitations(props: Props) {
   return <CitationChip key={JSON.stringify([workspace, release, honey_id])} {...props}/>;
 }
 
-function CitationChip({ source, onOpen, className, ...action }: Props) {
+type DocumentSource = { title:string; location:string; excerpt:string }
+export function DocumentCitation({source,onOpen}:{source:DocumentSource;onOpen:()=>void}){
+  return <InlineCitation source={source} onOpen={onOpen} className="document-chip"/>
+}
+function CitationChip({ source, onOpen, ...action }: Props){
+  return <InlineCitation {...action} source={source} onOpen={()=>onOpen(source)}/>
+}
+function InlineCitation({ source, onOpen, className, ...action }: Omit<Props,'source'|'onOpen'> & {source:DocumentSource|CitationSource;onOpen:()=>void}) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -93,9 +101,9 @@ function CitationChip({ source, onOpen, className, ...action }: Props) {
   }, [anchor, hide]);
 
   // Never fetch source text from hover. The destination checks its own grant.
-  const label = "查看蜜 " + source.honey_id;
+  const label = "location" in source ? source.location : "查看蜜 " + source.honey_id;
   return <>
-    <button {...action} type="button" data-citation-chip=""
+    <ControlButton {...action} type="button" data-citation-chip=""
       aria-label={label} aria-details={anchor ? previewId : undefined}
       aria-describedby={action["aria-describedby"] ?? (anchor ? previewId : undefined)}
       className={cn("rounded-full text-primary", className)}
@@ -111,17 +119,18 @@ function CitationChip({ source, onOpen, className, ...action }: Props) {
       }}
       onFocus={event => { clear(); setAnchor(event.currentTarget); }}
       onBlur={hide}
-      onClick={() => { hide(); onOpen(source); }}>
+      onClick={() => { hide(); onOpen(); }}>
       <Droplet aria-hidden="true" fill="currentColor"/>
-      {source.honey_id.length > 18 ? "查看蜜" : label}
+      {"honey_id" in source && source.honey_id.length > 18 ? "查看蜜" : label}
       <ArrowUpRight aria-hidden="true"/>
-    </button>
+    </ControlButton>
     {anchor && createPortal(
       <motion.div ref={card} id={previewId} role="tooltip"
         className="fixed z-50 grid gap-2 overflow-auto rounded-xl p-3 shadow-xl"
         style={{
+          ...("location" in source && anchor?.closest('.git-source')?{zIndex:1300}:{}),
           width: CARD_WIDTH, maxWidth:"calc(100vw - 16px)", maxHeight:"calc(100vh - 16px)",
-          overflowWrap:"anywhere", background:"var(--panel)", color:"var(--ink)",
+          overflowWrap:"anywhere", background:anchor?.closest(".git-source")?"#fff":"var(--panel)", color:anchor?.closest(".git-source")?"#233045":"var(--ink)",
           border:"1px solid var(--line)",
         }}
         initial={reduced ? false : { opacity: 0, scale: 0.97 }}
@@ -129,8 +138,8 @@ function CitationChip({ source, onOpen, className, ...action }: Props) {
         onPointerEnter={clear}
         onPointerLeave={() => { if (document.activeElement !== anchor) leave(); }}>
         <strong>{source.title}</strong>
-        <small>工作区 {source.workspace} · 发布 {source.release}</small>
-        <code style={{color:"var(--gold)"}}>{source.honey_id}</code>
+        {"excerpt" in source ? <><small>{source.location}</small><span>{source.excerpt}</span></> : <><small>工作区 {source.workspace} · 发布 {source.release}</small>
+        <code style={{color:"var(--gold)"}}>{source.honey_id}</code></>}
       </motion.div>, document.body)}
   </>;
 }

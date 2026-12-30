@@ -1,0 +1,71 @@
+.sync .tracking-list {
+  container-type:inline-size;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+}
+.sync .tracking-pair {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  padding:16px;
+  gap:12px;
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--panel);
+}
+.sync .tracking-line {display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.sync .tracking-line > svg {color:var(--gold)}
+.sync .tracking-actions {border-top:1px solid var(--line);padding-top:8px;gap:4px}
+.sync .commit-pair {
+  display:grid;
+  align-items:stretch;
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+}
+.sync .commit-pair > :not(.commit-match) {
+  display:grid;
+  align-content:center;
+  gap:4px;
+  border:1px solid var(--line);
+  background:color-mix(in srgb,var(--night) 45%,transparent);
+  border-radius:10px;
+  padding:12px;
+}
+.sync .tracking-pair code {
+  display:block;
+  min-width:0;
+  max-width:100%;
+  overflow-wrap:anywhere;
+  font-size:13px;
+  line-height:1.5;
+  font-variant-numeric:tabular-nums;
+  user-select:all;
+}
+.sync .commit-match {
+  display:grid;
+  align-self:center;
+  place-items:center;
+  grid-template-columns:minmax(12px,1fr) auto minmax(12px,1fr);
+  gap:4px;
+  min-width:96px;
+  font-size:var(--text-small);
+  color:var(--dim);
+}
+.sync .commit-match::before,.sync .commit-match::after {
+  content:"";
+  grid-row:1;
+  width:100%;
+  border-top:1px solid currentColor;
+  opacity:.5;
+}
+.sync .commit-match::after {grid-column:3}
+.sync .commit-match > span {grid-column:1/-1}
+.sync .commit-match[data-state=equal] {color:var(--positive,#79d9b9)}
+.sync .commit-match[data-state=different] {color:var(--gold)}
+.sync .commit-match[data-state=missing],.sync .tracking-failure {color:var(--danger)}
+.sync .commit-match:is([data-state=missing],[data-state=unknown])::before,
+.sync .commit-match:is([data-state=missing],[data-state=unknown])::after {border-top-style:dashed}
+@container (max-width: 465px) {
+  .sync .commit-pair {grid-template-columns:minmax(0,1fr)}
+  .sync .commit-match {display:flex;justify-content:center;gap:8px;padding-block:8px}
+  .sync .commit-match::before,.sync .commit-match::after {flex:1}
+}

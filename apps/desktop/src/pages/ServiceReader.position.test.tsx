@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {createService,type Context,type Frame,type Outputs} from '../api/contracts'
@@ -36,7 +37,7 @@ async function search(replies:unknown[],items=[occurrence('256'),occurrence('257
   const view=(release:string)=><ServiceReader context={{...context,release}} service={service}
     route={{page:'search',context:{...scope,release}}}/>
   const {rerender}=render(view('a'))
-  fireEvent.change(screen.getByLabelText('检索方式'),{target:{value:mode}})
+  selectChoice(screen.getByLabelText('检索方式'),mode)
   fireEvent.change(screen.getByLabelText('检索内容'),{target:{value:'resolve'}})
   fireEvent.submit(screen.getByRole('search',{name:'代码检索'}))
   const rows=within(await screen.findByRole('list',{name:'检索候选'})).getAllByRole('listitem')

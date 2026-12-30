@@ -1,3 +1,21 @@
+import {ClauseAutomation} from './pages/assistant/ClauseAutomation'
+import {nativePullActions} from './pages/repositories/pullImport'
+import {WindowControls} from './ui/layout/WindowControls'
+import {parseRoute as parseViewRoute} from './navigation/routes'
+import {PreviewShell} from './ui/layout/PreviewShell'
+import {DashboardContext,useViews,destination} from './ui/layout/WorkspaceViews'
+import {CatalogContext} from './pages/repositories/PublishedCatalog'
+import {useUnread} from './pages/tasks/Inbox'
+import {DesktopApproval} from './pages/assistant/desktopTools'
+import {GitPullRequest} from 'lucide-react'
+import {Chat} from './pages/assistant/Chat'
+import {AssistantSession} from './pages/assistant/Ask'
+import {Requests} from './pages/pulls/Requests'
+import {useRemote,LeaveRemote} from './pages/settings/Remote'
+import MorphicNavbar from '@/components/kokonutui/morphic-navbar'
+import QueryApproval from './components/kokonutui/ai-tool-approval'
+import {IndexBar} from './pages/tasks/IndexBar'
+import {Button as UiButton} from './components/ui/Button'
 import Loader from '@/components/kokonutui/loader'
 import ActionSearchBar from '@/components/kokonutui/action-search-bar'
 import {createPortal} from 'react-dom'
@@ -14,9 +32,10 @@ import { ManagedRepositories } from './pages/repositories/ManagedRepositories'
 import { ManagedTasks } from './pages/tasks/ManagedTasks'
 import type { Context as ReadContext } from './api/contracts'
 import { Overview, Unpublished, type ReadOverview } from './pages/overview/Overview'
-import { BrandScene } from './ui/brand'
-import { setupPicker } from './api/setup'
-import { Setup } from './pages/repositories/Setup'
+import { DelphiStory } from './ui/brand/DelphiStory'
+import { Setup,type SetupActivity } from './pages/repositories/Setup'
+import { setupPicker,extensionPicker,type SetupPicker } from './api/setup'
+import { StartWorkspace } from './pages/overview/StartWorkspace'
 import { RepositoryList, type RepositoryHost } from './pages/repositories/RepositoryList'
 import { BindingEditor, type BindingHost } from './pages/repositories/BindingEditor'
 import { ReleasePicker, type HistoryHost } from './pages/versions/ReleasePicker'
@@ -41,6 +60,7 @@ import { composing } from './navigation/keyboard'
 import { Notice } from './ui/Controls'
 
 type Props = {
+  onAdd?:()=>void
   native?: ReturnType<typeof nativeSession>
   // Replace generation whenever the host revokes or replaces a workspace grant.
   workspaceHost?: AuxiliaryHost & {
@@ -84,14 +104,14 @@ function Repositories({host,selection,unpublished}: {host:NonNullable<Props['wor
       onSave={() => reloadCatalog(n => n+1)}/>}
     {failure && <Feedback code={failure}/>}
     {unpublished && host.publishInitial && failure!=='FORBIDDEN' && failure!=='UNAUTHORIZED' &&
-      <button className="primary" disabled={publishing} onClick={publish}>
+      <UiButton className="primary" disabled={publishing} onClick={publish}>
         {publishing?'构建中…':'构建首个发布'}
-      </button>}
+      </UiButton>}
   </>
 }
 
 type VerifiedContext = {current:ReadContext|undefined}
-function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed,commandSlot,verified }: Props & {
+function BoundPage({ onAdd,route, resolve, renderPage, workspaceHost, native,confirmed,commandSlot,verified }: Props & {
   route: Route;confirmed:{current:number};commandSlot:HTMLDivElement|null;verified:VerifiedContext
 }) {
   const [attempt, retry] = useState(0)
@@ -169,10 +189,10 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
     {commands}
     <Notice>尚未发布首个版本</Notice>
     {route.page==='settings' && (native?<NativeSettings session={native}/>:<div className="aux"><ReadingPreferences/></div>)}
-    {route.page==='integrations' && <ClientTemplates/>}
-    {route.page==='repositories' && native && <ManagedRepositories workspace={native.workspace} management={native.management}/>}
+    {route.page==='integrations' && <ClientTemplates workspaceUI/>}
+    {route.page==='repositories' && native && <ManagedRepositories onAdd={onAdd} workspace={native.workspace} management={native.management}/>}
     {route.page==='tasks' && native && <ManagedTasks workspace={native.workspace} service={native.service} management={native.management}/>}
-    <button onClick={check}>检查首个发布</button>
+    <UiButton onClick={check}>检查首个发布</UiButton>
     </>
   }
   if (result === false && workspaceHost) {
@@ -187,19 +207,20 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
     {result === 'NO_RELEASE' && history}
     <Feedback code={result} retry={() => {setResult(null);retry(attempt + 1)}}/>
     {result==='FORBIDDEN'&&native&&workspace&&workspace!==native.workspace&&
-      <button onClick={()=>navigate({page:'overview'},true)}>返回已授权工作区</button>}
+      <UiButton onClick={()=>navigate({page:'overview'},true)}>返回已授权工作区</UiButton>}
   </>
-  if (!result) return <Loader title="正在核对工作区…" size="sm"/>
+  if (!result&&native&&route.page==='overview')return null
+  if (!result) return native?<div className="work-pending" role="status" aria-label="正在核对工作区…"><i/><i/><i/></div>:<Loader title="正在核对工作区…" size="sm"/>
   if (native) return <>
     {commands}
     {recovery&&<Announcement text={recovery}/>}
-    {history}
+    {route.page!=='repositories'&&history}
     {['compare','impact','review'].includes(route.page)&&
       <ChangeLinks context={result as ReadContext} page={route.page} selection={route.selection}/>}
     {route.page==='review'&&!publications?.reviewQueue&&<Notice>仅可查询发布记录 · 未获审核队列授权</Notice>}
     {route.page==='compare'&&(!publications?.compare||!publications.history)&&
       <Notice>仅可查询发布内变更 · 未获跨发布比较授权</Notice>}
-    {route.page==='repositories' && <ManagedRepositories workspace={result.workspace} release={result.release} management={native.management}/>}
+    {route.page==='repositories' && <ManagedRepositories onAdd={onAdd} selection={route.selection} workspace={result.workspace} release={result.release} management={native.management}/>}
     {route.page==='tasks' && <ManagedTasks workspace={result.workspace} release={result.release} service={native.service} management={native.management}/>}
     {route.page==='review'&&publications?.reviewQueue&&
       <NativeReview key={JSON.stringify([result.workspace,result.release])}
@@ -207,12 +228,9 @@ function BoundPage({ route, resolve, renderPage, workspaceHost, native,confirmed
     {route.page==='compare'&&publications?.compare&&publications.history&&
       <NativeCompare key={JSON.stringify([result.workspace,result.release])}
         context={{workspace:result.workspace,release:result.release}} management={publications} service={native.service}/>}
-    {route.page==='settings'?<NativeSettings session={native} context={result as ReadContext}/>:<ServiceReader service={native.service} context={result as ReadContext} route={route}
-      search={publications?.search} repositories={publications?.repositories}
-      symbol={publications?.symbol} symbolGrant={publications?.grant} source={native.management?.source}/>}
-    {route.page==='overview'&&publications?.overview&&
-      <Overview context={{workspace:result.workspace,release:result.release}} read={publications.overview}
-        ruleVersion={(result as ReadContext).rule_version}/>}
+    {route.page==='settings'&&!(native.remote&&import.meta.env.MODE==='web')?<NativeSettings session={native} context={result as ReadContext}/>:route.page==='repositories'&&!native.remote?null:<ServiceReader remote={native.remote} service={native.service} context={result as ReadContext} route={route}
+      overview={publications?.overview} search={publications?.search} repositories={publications?.repositories}
+      management={native.management} symbol={publications?.symbol} symbolGrant={publications?.grant} source={native.management?.source}/>}
   </>
   return <>{commands}{history}<ResolvedPage result={result} route={route} workspaceHost={workspaceHost} renderPage={renderPage}/></>
 }
@@ -244,7 +262,7 @@ export function useRevoked(grant?:AbortSignal) {
 }
 
 const pageIcons={
-  overview:LayoutDashboard, repositories:FolderGit2, knowledge:BookOpen, search:Search,
+  overview:LayoutDashboard, pulls:GitPullRequest, repositories:FolderGit2, knowledge:BookOpen, search:Search,
   calls:ListTree, impact:Activity, compare:GitCompare, honey:Droplet, review:ClipboardCheck,
   integrations:Plug, tasks:ListChecks, settings:Settings2,
 }
@@ -271,6 +289,15 @@ function WorkspaceNavigation({route,available,verified,native}:{
     window.addEventListener('resize',reveal)
     return ()=>window.removeEventListener('resize',reveal)
   },[route.page,available])
+  if(native){
+    const current=['calls','knowledge','impact','honey'].includes(route.page)?'search':
+      ['compare','review'].includes(route.page)?'overview':route.page==='tasks'?'repositories':route.page
+    const items=available.filter(page=>(native.remote?['overview','search','settings']:['overview','repositories','pulls','search','integrations','settings']).includes(page))
+    return <MorphicNavbar current={current} items={items.map(page=>({
+      id:page,name:page==='integrations'?'Agent 接入':pages[page],icon:pageIcons[page],
+      select:()=>navigate(link(route,page,native.status()==='connected'?verified.current:undefined)),
+    }))}/>
+  }
   return <div ref={rail} role="navigation" aria-label="工作区功能" className="page-nav" onKeyDown={event=>{
     if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||composing(event.nativeEvent))return
     const items=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-workspace-page]'))
@@ -290,10 +317,10 @@ function WorkspaceNavigation({route,available,verified,native}:{
   }}>
     {available.map(page=>{
       const Icon=pageIcons[page]
-      return <button type="button" key={page} data-workspace-page={page}
+      return <UiButton type="button" key={page} data-workspace-page={page}
         aria-current={page===route.page?'page':undefined}
-        onClick={()=>navigate(link(route,page,native?.status()==='connected'?verified.current:undefined))}>
-        <Icon aria-hidden="true"/>{pages[page]}</button>
+        onClick={()=>navigate(link(route,page))}>
+        <Icon aria-hidden="true"/>{pages[page]}</UiButton>
     })}
   </div>
 }
@@ -306,14 +333,49 @@ export function App(props: Props & {service?: Service}) {
 function Workspace({service, ...props}: Props & {service?: Service}) {
   const host = props.workspaceHost
   const native=props.native
-  const resolve = useMemo<Props['resolve']>(() => native
-    ? (context,signal)=>native.service.call('context',context??{workspace:native.workspace},signal)
-    : service
-    ? (context, signal) => service.call('context', context ?? (host ? {workspace: host.workspace} : {}), signal)
-    : props.resolve, [service, props.resolve, host,native])
-  const route = useRoute()
-  const revoked=useRevoked(native?.grant??host?.grant)
+  const [activity,setActivity]=useState<SetupActivity>()
+
+  const availablePicker=useMemo(()=>native&&!native.remote?extensionPicker():undefined,[native])
+  const extension=availablePicker
+
   const epoch=useSyncExternalStore(native?.subscribe??noSubscription,native?.epoch??initialEpoch)
+  const resolve = useMemo<Props['resolve']>(() => {
+    if(native){
+      // Reuse only an immutable, pinned context within this live connection.
+      let pin:ReadContext|undefined
+      return async (context,signal)=>{
+        if(pin&&context&&pin.workspace===context.workspace&&pin.release===context.release&&
+           native.status()==='connected'&&native.epoch()===epoch&&!native.grant.aborted)return pin
+        await Promise.resolve()
+        signal.throwIfAborted()
+        const value=await native.service.call('context',context??{workspace:native.workspace},signal)
+        if(!signal.aborted&&value.workspace===native.workspace&&value.release&&
+          (!context||context.release===value.release)&&native.epoch()===epoch)pin=value
+        return value
+      }
+    }
+    return service
+    ? (context, signal) => service.call('context', context ?? (host ? {workspace: host.workspace} : {}), signal)
+    : props.resolve
+  },[service,props.resolve,host,native,epoch])
+  const route = useRoute()
+  const local=!!native&&!native.remote
+  const webReader=native?.remote && import.meta.env.MODE==='web'
+  const unread=useUnread()
+  const link=useWorkspaceLink()
+  const v=useViews(local&&!location.hash?'chat':route?.page??'overview',page=>{
+    if(route&&local)navigate(link(route,page,native?.status()==='connected'?verified.current:undefined))
+  })
+  const add=availablePicker?v.openAdd:undefined
+  useLayoutEffect(()=>{
+    if(!local)return
+    const changed=()=>v.set(parseViewRoute(location.hash)?.page??'overview')
+    const events=['triai:navigate','popstate','hashchange']
+    events.forEach(e=>window.addEventListener(e,changed))
+    return ()=>events.forEach(e=>window.removeEventListener(e,changed))
+  },[local,v.set])
+  const view=route&&destination(v.current)===route.page?v.current:route?.page??'overview'
+  const revoked=useRevoked(native?.grant??host?.grant)
   const status=native?.status()
   const confirmed=useRef(0)
   const verified=useRef<ReadContext|undefined>(undefined)
@@ -326,40 +388,65 @@ function Workspace({service, ...props}: Props & {service?: Service}) {
   if(native&&host)return <main aria-label="工作区"><Feedback code="FORBIDDEN"/></main>
   if (revoked || status==='revoked') return <main aria-label="工作区"><section><Notice tone="error">工作区授权已撤销。</Notice></section></main>
   const available=host?enabledPages(host):native?readPages:[]
-  return <main className="workspace-shell" data-navigation={route&&available.length?'enabled':undefined}
+  return <AssistantSession.Provider value={native}><main data-browser={webReader||undefined} data-agent={view} data-glass={native?"true":undefined} className="workspace-shell" data-navigation={route&&available.length?'enabled':undefined}
     aria-label={route ? pages[route.page] : '无效链接'}>
-    <header>
-      <div className="brand"><Hexagon aria-hidden="true"/><Droplet aria-hidden="true"/>triAI</div>
-      <button aria-label="后退" title="后退" onClick={() => history.back()}><ArrowLeft aria-hidden="true"/></button>
-      <button aria-label="前进" title="前进" onClick={() => history.forward()}><ArrowRight aria-hidden="true"/></button>
+    {webReader?<PreviewShell browser available={['overview','search','settings']}
+      current={['calls','knowledge','impact','honey'].includes(view)?'search':view}
+      title={route&&route.page!=='search'?pages[route.page]:undefined} commandRef={setCommandSlot}
+      onNavigate={page=>{
+        if(page==='search'||page==='settings'||page==='overview')
+          navigate(link(route??{page:'overview'},page,native.status()==='connected'?verified.current:undefined))
+      }}>
+      <span className="web-connection"><bdi>{native.workspace}</bdi><LeaveRemote/></span>
+    </PreviewShell>:local?<PreviewShell current={view} counts={v.counts} unread={unread} onNavigate={v.go} onAdd={add}
+      title={route&&!['overview','integrations','settings','repositories','pulls'].includes(route.page)?pages[route.page]:undefined}
+      commandRef={setCommandSlot} onSearch={v.openSearch}/>:<header>{native&&<WindowControls/>}
+      {native?.remote&&<><LeaveRemote/><code>{native.workspace} · {route?.context?.release}</code></>}
+      {native?<span className="crumb">工作区　/　{route?.page==='integrations'?'Agent 接入':route?pages[route.page]:'TriAI'}</span>:<div className="brand"><Hexagon aria-hidden="true"/><Droplet aria-hidden="true"/>TriAI</div>}
+      <UiButton aria-label="后退" title="后退" onClick={() => history.back()}><ArrowLeft aria-hidden="true"/></UiButton>
+      <UiButton aria-label="前进" title="前进" onClick={() => history.forward()}><ArrowRight aria-hidden="true"/></UiButton>
       <div className="command-slot" ref={setCommandSlot}/>
-    </header>
+    </header>}
     <ReadingScope key={JSON.stringify([native?.workspace,host?.workspace,host?.generation,native?.generation,binding.epoch])}
       release={route?.context?JSON.stringify([route.context.workspace,route.context.release]):undefined}>
-    {route&&available.length>0&&<WorkspaceNavigation route={route} available={available} verified={verified} native={native}/>}
+    {!local&&!webReader&&route&&available.length>0&&<WorkspaceNavigation route={route} available={available} verified={verified} native={native}/>}
+    <DashboardContext.Provider value={v.dashboard}>
+    <CatalogContext.Provider value={v.catalog}>
     <section>
-      {route ? <>
-        <h1>{pages[route.page]}</h1>
+      {local&&status==='connected'&&<div className="dialoguePage" hidden={view!=='chat'}><Chat session={native} key={native.generation}/></div>}
+      {local&&extension&&status==='connected'&&<div hidden>
+        <Setup picker={extension} extension onActivity={setActivity} addRequest={v.addRequest}/>
+      </div>}
+      {local&&view==='notifications'?v.inbox:local&&view==='chat'&&status==='connected'?null:route ? <>
+        {(!local||!['overview','integrations','settings','repositories','pulls'].includes(route.page))&&<h1>{pages[route.page]}</h1>}
         <Announcement text={'已打开'+pages[route.page]}/>
         <PageBoundary key={JSON.stringify([route.page,route.context?.release])}>
-        {status==='disconnected' ? <Notice tone="error">连接中断。</Notice> :
-          <BoundPage {...props} resolve={resolve} route={route} confirmed={confirmed} commandSlot={commandSlot} verified={verified}
+
+        {native&&!native.remote&&route.page==='pulls'?<Requests session={native} {...nativePullActions(extension,true)}/>:status==='disconnected' ? <Notice tone="error">连接中断。</Notice> :
+          <BoundPage {...props} onAdd={add} resolve={resolve} route={route} confirmed={confirmed} commandSlot={commandSlot} verified={verified}
             key={JSON.stringify([route.page,route.context,host?.workspace,host?.generation,native?.workspace,native?.generation,epoch])} />}
         </PageBoundary>
       </> : <>
         <Notice tone="error">链接无效。</Notice>
-        <button onClick={() => navigate({page: 'overview'})}>返回概览</button>
+        <UiButton onClick={() => navigate({page: 'overview'})}>返回概览</UiButton>
       </>}
     </section>
+    </CatalogContext.Provider></DashboardContext.Provider>
+    {local&&v.menu}
+    {native&&!native.remote&&route&&status==='connected'&&route.page!=='tasks'&&(!route.context||route.context.workspace===native.workspace)&&
+      <IndexBar activity={activity} key={JSON.stringify([epoch,route.context?.release])} workspace={native.workspace}
+        management={native.management} service={native.service} release={route.context?.release}/>}
     </ReadingScope>
-  </main>
+  </main></AssistantSession.Provider>
 }
 
 const noSubscription=()=>()=>{}
 const initialEpoch=()=>0
 
-export function DesktopApp() {
+export function DesktopApp(){return <><ClauseAutomation/><DesktopApproval/><DesktopWindow/></>}
+function DesktopWindow() {
   useReadingPreferences()
+  const remote=useRemote()
   const [picker,setPicker]=useState(()=>nativeBridge() ? undefined : setupPicker())
   const [session,setSession]=useState<ReturnType<typeof nativeSession>|ErrorCode>()
   const [attempt,retry]=useState(0)
@@ -410,12 +497,14 @@ export function DesktopApp() {
       opened?.close()
     }
   },[attempt])
+  if(remote)return <Workspace key={remote.generation} native={remote.session}/>
   if (session && typeof session==='object') return <Workspace native={session}/>
+  if(picker)return <><StartWorkspace picker={picker}/><QueryApproval/></>
   return <main aria-label="工作区" className="launch-shell"><section className="overview-welcome">
-    <BrandScene/>
+    <DelphiStory/>
     <div className="overview-start">
-      <h1>triAI</h1>
-      {picker && session==='UNAVAILABLE' ? <Setup picker={picker}/> :
+      <h1>TriAI</h1>
+      {
         session ? <Feedback code={session} retry={()=>{setSession(undefined);retry(n=>n+1)}}/> : <Loader title="连接本机服务…"/>}
     </div>
   </section></main>

@@ -7,7 +7,7 @@ test('only animate open reviews when both motion preferences allow it', () => {
   const guarded = css.split('@media screen and (prefers-reduced-motion: no-preference)')
   assert.equal(guarded.length, 2)
   assert.doesNotMatch(guarded[0], /animation\s*:/)
-  for (const selector of ['details[open] .tri-diff-fragment > [data-diff]', '.tri-diff-summary', '.tri-review-receipt']) {
+  for (const selector of ['[data-disclosure][data-state="open"] .tri-diff-fragment > [data-diff]', '.tri-diff-summary', '.tri-review-receipt']) {
     assert.ok(guarded[1].includes(':root:not([data-reduce-motion]) ' + selector))
   }
 })

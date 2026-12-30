@@ -1,3 +1,13 @@
+import {OpenArchitecture} from './architecture/OpenArchitecture'
+import {useContext as useViewContext} from 'react'
+import {DashboardContext} from '../ui/layout/WorkspaceViews'
+import {activityOf} from '../api/activity'
+import {ActivityFeed} from './overview/Activity'
+import {WorkspaceHome} from './overview/WorkspaceHome'
+import {Button as UiButton} from '../components/ui/Button'
+import { Select } from '@/components/ui/Select'
+import {Disclosure} from '../components/ui/Disclosure'
+import { Input } from '../components/ui/Fields'
 import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ComponentProps,type ReactNode} from 'react'
 import { ServiceError, type Context, type Inputs, type Outputs, type Service } from '../api/contracts'
 import type { PageLoader } from '../api/requests'
@@ -33,7 +43,6 @@ import { CaptureWindows } from './calls/CoverageDetail'
 import { tracePage, type TraceRow } from '../api/traceTimeline'
 import { ReadingPreferences } from './settings/SettingsPage'
 import { ClientTemplates } from './integrations/IntegrationsPage'
-import { ReleaseTitle } from './overview/Overview'
 import AICitations from '../components/kokonutui/ai-citations'
 import Loader from '../components/kokonutui/loader'
 import {Activity, ArrowDown, ArrowUp, ChevronDown, ChevronUp, Droplet, FileSearch, GitBranch, MoveRight, RefreshCw, Search, X} from 'lucide-react'
@@ -44,9 +53,9 @@ import './ServiceReader.css'
 export const readPages = pageOrder
 const modes={exact:'精确',text:'词法',vector:'语义',hybrid:'混合'}
 type Mode=Inputs['search']['mode']
-type Props={service:Service; context:Context; route:Route;source?:CallSource
+type Props={remote?:boolean;overview?:import('./overview/Overview').ReadOverview;service:Service; context:Context; route:Route;source?:CallSource
   search?:SearchRead;repositories?:readonly string[]
-  symbol?:Management['symbol'];symbolGrant?:AbortSignal}
+  management?:Management;symbol?:Management['symbol'];symbolGrant?:AbortSignal}
 type Action=(name:'calls'|'references'|'trace'|'honey')=>ComponentProps<'button'>
 
 // The syntax producer qualifies a local occurrence by file identity and blob.
@@ -56,8 +65,8 @@ function tuple(raw:unknown,length:number):unknown[]|undefined{
   const parts:unknown=JSON.parse(raw)
   if(Array.isArray(parts)&&parts.length===length&&JSON.stringify(parts)===raw)return parts
 }
-type SyntaxHit={label:string;start:string;length:number}
-function syntaxLabel(label:string):SyntaxHit|undefined{
+type SyntaxHit={slot:string|null;path:string;digest:string;role:string;label:string;start:string;length:number}
+export function syntaxLabel(label:string):SyntaxHit|undefined{
   if(label.length>20000)return
   try{
     const key=tuple(label,3)
@@ -78,7 +87,8 @@ function syntaxLabel(label:string):SyntaxHit|undefined{
       !/^(0|[1-9]\d{0,7})$/.test(start)||!/^[1-9]\d{0,7}$/.test(end)||
       Number(start)>=Number(end)||Number(end)>64*1024*1024)return
     const kind=role==='decl'?'声明':role==='ref'?'引用':role==='call'?'调用':undefined
-    if(kind)return {
+    if(kind&&typeof role==='string')return {
+      path,slot,digest:blob[0],role,
       label:[slot===null?'主仓库':'依赖仓库',path,start+'–'+end,kind].join(' · '),
       start,length:Number(end)-Number(start),
     }
@@ -127,13 +137,12 @@ function SymbolDetail({workspace,release,entity,read,grant,target}:{
 
 function ReferencePosition(props:ComponentProps<typeof SymbolDetail>){
   const [open,setOpen]=useState(false)
-  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>引用位置 · {props.entity}</summary>
+  return <Disclosure open={open} onOpenChange={setOpen} label={<>引用位置 · {props.entity}</>}>
     {open&&<SymbolDetail {...props}/>}
-  </details>
+  </Disclosure>
 }
 
-function SearchHit({id,row,mode,service,context,action}:{
+function SearchHit({id,row,mode,service,context,action,remote}:{remote?:boolean;
   id:string;row:Outputs['search']['items'][number];mode:Mode;service:Service;context:Context;action:Action
 }){
   const brief=mode!=='exact'&&mode===row.source&&row.kind==='occurrence'?syntaxLabel(row.label):undefined
@@ -142,14 +151,14 @@ function SearchHit({id,row,mode,service,context,action}:{
     <p id={id} className={brief?'reader-occurrence':undefined}>
       {[brief?.label??row.label+' · '+row.kind,row.entity,modes[row.source]].join(' · ')}
     </p>
-    <button {...action('calls')} onClick={()=>navigate({page:'calls',context:scope,selection:row.entity})}><GitBranch aria-hidden/>查看调用</button>
-    <button {...action('references')} onClick={()=>navigate({page:'knowledge',context:scope,selection:row.entity})}><FileSearch aria-hidden/>查找引用</button>
-    {mode==='text'&&brief&&<PositionHoney service={service} context={context} entity={row.entity} action={action} hit={brief}/>}
+    <UiButton {...action('calls')} onClick={()=>navigate({page:'calls',context:scope,selection:row.entity})}><GitBranch aria-hidden/>查看调用</UiButton>
+    <UiButton {...action('references')} onClick={()=>navigate({page:'knowledge',context:scope,selection:row.entity})}><FileSearch aria-hidden/>查找引用</UiButton>
+    {mode==='text'&&brief&&<PositionHoney remote={remote} service={service} context={context} entity={row.entity} action={action} hit={brief}/>}
   </>
 }
 
 type PositionResult=Awaited<ReturnType<typeof positionHoney>>
-function PositionHoney({service,context,entity,action,hit}:{
+function PositionHoney({service,context,entity,action,hit,remote}:{remote?:boolean;
   service:Service;context:Context;entity:string;action:Action;hit:SyntaxHit
 }){
   const panel=useId()
@@ -189,27 +198,27 @@ function PositionHoney({service,context,entity,action,hit}:{
   const open=state!==undefined
   const title=typeof state==='object'?('R04 · 文件 '+state.file+' · 位置 '+state.entity):''
   return <>
-    <button type="button" {...attributes} ref={node=>{
+    <UiButton type="button" {...attributes} ref={node=>{
       trigger.current=node
       if(typeof ref==='function')ref(node)
     }} aria-expanded={open} aria-controls={open?panel:undefined} onClick={()=>open?close():void load()}>
       {open?<ChevronUp aria-hidden/>:<Droplet aria-hidden/>}{open?'收起位置蜜':'位置蜜'}
-    </button>
+    </UiButton>
     {open&&<div id={panel} role="region" aria-label={'位置蜜 · '+entity} className="reader-position">
       {state==='busy'?<>
         <Loader className="reader-loader" title="正在读取位置蜜…" size="sm"/>
-        <button type="button" onClick={close}><X aria-hidden/>取消读取</button>
+        <UiButton type="button" onClick={close}><X aria-hidden/>取消读取</UiButton>
       </>:state==='failed'?<>
         <Notice tone="error">位置蜜不可用</Notice>
-        <button type="button" onClick={()=>{trigger.current?.focus();void load()}}><RefreshCw aria-hidden/>重试</button>
+        <UiButton type="button" onClick={()=>{trigger.current?.focus();void load()}}><RefreshCw aria-hidden/>重试</UiButton>
       </>:<>
         <div role="status" aria-atomic="true">
           <p id={panel+'-title'}>{title}</p>
           <p className="reader-honey-id">{'蜜 '+state.honey_id}</p>
         </div>
         {citation(context,()=>({onClickCapture,onKeyDown:attributes.onKeyDown,'aria-describedby':panel+'-title'}),state.honey_id,title)}
-        <PositionExcerpt key={JSON.stringify([state.honey_id,hit.start,hit.length])}
-          context={context} hit={hit} subject={state} description={panel+'-title'}/>
+        {!remote&&<PositionExcerpt key={JSON.stringify([state.honey_id,hit.start,hit.length])}
+          context={context} hit={hit} subject={state} description={panel+'-title'}/>}
       </>}
     </div>}
   </>
@@ -292,9 +301,9 @@ function ResultWindow<T>({label,query,load,identify,children,scene,expanded,supp
     {page.busy ? <div className="workspace-line reader-progress">
       <Notice>正在读取…</Notice>
       <Loader aria-hidden="true" className="reader-loader" title="" size="sm"/>
-      <button onClick={page.cancel}><X aria-hidden/>取消读取</button>
+      <UiButton onClick={page.cancel}><X aria-hidden/>取消读取</UiButton>
     </div> : page.failure ? <Feedback code={page.failure} retry={page.more}/> :
-      page.cursor ? <button onClick={page.more}><ChevronDown aria-hidden/>加载更多</button> :
+      page.cursor ? <UiButton onClick={page.more}><ChevronDown aria-hidden/>加载更多</UiButton> :
       !page.rows.length && !page.partial && (scene?<ReaderScene page={scene} empty/>:<Feedback code="EMPTY"/>)}
   </>
 }
@@ -349,14 +358,18 @@ export function ServiceReader(props:Props) {
   // Moving to a different symbol on the same page does not remount App.
   const {page,selection}=props.route
   const symbol=page==='calls'||page==='knowledge'?selection:undefined
+  // Equal workspace and release IDs do not confer local desktop capabilities.
+  if(props.remote)return <PinnedReader key={JSON.stringify(['ssh',page,symbol])} remote
+    context={props.context} service={props.service} route={props.route}/>
   return <PinnedReader key={JSON.stringify([page,symbol])} {...props}/>
 }
-function PinnedReader({service,context,route,source:repositorySource,symbol,symbolGrant,search,repositories}:Props) {
+function PinnedReader({management,remote,overview,service,context,route,source:repositorySource,symbol,symbolGrant,search,repositories}:Props) {
   const {workspace,release,targets,rule_version}=context
-  const slotSource=useSlotSource(context)
+  const dashboard=useViewContext(DashboardContext)
+  const slotSource=useSlotSource(context,remote)
   const source=repositorySource??slotSource
-  const honeyHost=useMemo(()=>({...knowledge(service,{workspace,release},rule_version,source),reading:context}),
-    [service,source,workspace,release,rule_version,context])
+  const honeyHost=useMemo(()=>({...knowledge(service,{workspace,release},rule_version,source),reading:context,remote}),
+    [service,source,workspace,release,rule_version,context,remote])
   const scope={workspace,release}
   const {page,selection}=route
   const key=[workspace,release,page]
@@ -377,47 +390,77 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
     <p>工作区 {workspace} · 发布 {release} · 规则 {context.rule_version}</p>
   </div>
   if (page==='integrations') {
+    if(remote)return <Notice>远端连接仅支持查询</Notice>
     const bridge=nativeBridge()
     const desktop=bridge?.desktopStore && bridge.workspace===workspace ? bridge : undefined
-    return <ClientTemplates desktopWorkspace={desktop?.workspace} release={release} bridge={desktop}/>
+    return <ClientTemplates service={service} desktopWorkspace={desktop?.workspace} release={release} bridge={desktop}/>
   }
+  if(page==='repositories'&&repositories?.length)return <Disclosure label="版本与依赖" lazy>
+    <PublishedRelations page={page} service={service} context={context} selection={selection}/>
+  </Disclosure>
   if (page==='tasks'||page==='repositories'||page==='review'||page==='compare')
     return <PublishedRelations key={JSON.stringify([page,selection])} page={page} service={service} context={context} selection={selection}/>
-  if (page==='overview') return <div className="workspace-content reader-release">
-    <div className="reader-entry">
-      <div>
-        <ReleaseTitle>当前可查发布 · {release}</ReleaseTitle>
-        <p>工作区 {workspace} · 规则 {context.rule_version}</p>
-      </div>
-      <button className="primary" onClick={()=>navigate({page:'search',context:scope})}><Search aria-hidden/>搜索代码</button>
+  if (page==='overview') {
+    const store=activityOf(service)
+    if(remote)return <div className="home-atlas">
+      <section className="home-panel">
+        <div className="home-heading">
+          <h2><bdi>{workspace}</bdi></h2>
+          <UiButton onClick={()=>navigate({page:'search',context:scope})}><Search aria-hidden/>搜索代码</UiButton>
+        </div>
+        <div className="home-readiness">发布 {release} · {rule_version}</div>
+        {import.meta.env.MODE==='web'&&<OpenArchitecture/>}
+        <dl className="home-counts">
+          <div><dt>快照</dt><dd>{context.snapshots.length}</dd></div>
+          <div><dt>构建目标</dt><dd>{targets.length}</dd></div>
+          <div><dt>变更基线</dt><dd>{context.changes.length}</dd></div>
+        </dl>
+      </section>
+      {store&&<ActivityFeed store={store} release={release}/>}
     </div>
-    <p>构建目标 · {targets.join('、')||'未登记'}</p>
-    <p>快照 · {context.snapshots.join('、')||'未登记'}</p>
-  </div>
+    const bridge=nativeBridge()
+    return <div>
+      <WorkspaceHome store={store} management={management} {...dashboard} overview={overview} ruleVersion={context.rule_version} scope={scope} release={release} repositories={repositories} bridge={bridge?.workspace===workspace?bridge:undefined}
+        openRepos={selection=>navigate({page:'repositories',context:scope,selection})}
+        openAgents={()=>navigate({page:'integrations',context:scope})}
+        search={()=>navigate({page:'search',context:scope})}
+        counts={[context.snapshots.length,targets.length,context.changes.length]}>
+        {store&&<ActivityFeed store={store} release={release}/>}
+      </WorkspaceHome>
+      <div className="home-meta" hidden={!dashboard.stats}>
+        <Disclosure label="当前版本">
+          <p>当前可查发布 · {release}</p>
+          <p>工作区 {workspace} · 规则 {context.rule_version}</p>
+          <p>构建目标 · {targets.join('、')||'未登记'}</p>
+          <p>快照 · {context.snapshots.join('、')||'未登记'}</p>
+        </Disclosure>
+      </div>
+    </div>
+  }
   if (page==='search') return <SearchWorkspace context={scope} read={search} repositories={repositories} grant={symbolGrant}>
     <form role="search" aria-label="代码检索" className="workspace-line reader-fields reader-search" onSubmit={e=>{e.preventDefault();setText(input.trim());setChosen(mode)}}>
-      <label>检索内容<input type="search" className="field" value={input} onChange={e=>setInput(e.target.value)}/></label>
-      <label>检索方式<select className="field" value={mode} onChange={e=>setMode(e.target.value as Mode)}>
-        {Object.entries(modes).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-      </select></label>
-      <button className="primary" disabled={!input.trim()}><Search aria-hidden/>{modes[mode]+'搜索'}</button>
+      <label>检索内容<Input type="search" className="field" value={input} onChange={e=>setInput(e.target.value)}/></label>
+      <label>检索方式<Select aria-label="检索方式" value={mode} onValueChange={nextValue=>setMode(nextValue as Mode)}>
+        {Object.entries(modes).map(([id,label])=><Select.Option key={id} value={id}>{label}</Select.Option>)}
+      </Select></label>
+      <UiButton className="primary" disabled={!input.trim()}><Search aria-hidden/>{modes[mode]+'搜索'}</UiButton>
     </form>
     {!text?<ReaderScene page="search"/>:<><h2>{modes[chosen]+'候选 · '+text}</h2>
       <Results<Outputs['search']['items'][number]> scene="search" label="检索候选" query={[...key,text,chosen]}
         load={(cursor,signal)=>service.call('search',{...scope,text,mode:chosen,...cursorArgs(cursor)},signal)}
         identify={row=>JSON.stringify([row.entity,row.kind])}>
-        {(row,action,id)=><SearchHit id={id} row={row} mode={chosen} service={service} context={context} action={action}/>}
+        {(row,action,id)=><SearchHit remote={remote} id={id} row={row} mode={chosen} service={service} context={context} action={action}/>}
       </Results></>}
   </SearchWorkspace>
   if (page==='knowledge'||page==='calls') {
     const ready=targets.includes(target)
-    const selectTarget=<label>构建目标<select className="field" value={target}
-      onChange={e=>{choose(e.target.value);setLastTarget(e.target.value)}}>
-      <option value="">{targets.length?'未选择':'未登记'}</option>
-      {targets.map(id=><option key={id}>{id}</option>)}</select></label>
+    const selectTarget=<label>构建目标<Select aria-label="构建目标" value={target}
+      onValueChange={nextValue=>{choose(nextValue);setLastTarget(nextValue)}}>
+      <Select.Option value="">{targets.length?'未选择':'未登记'}</Select.Option>
+      {targets.map(id=><Select.Option key={id}>{id}</Select.Option>)}</Select></label>
     if (!selection) return <>
       <ReaderScene page={page}>
-        <button className="primary" onClick={()=>navigate({page:'search',context:scope})}><Search aria-hidden/>搜索实体</button>
+        <UiButton className="primary" onClick={()=>navigate({page:'search',context:scope})}><Search aria-hidden/>搜索实体</UiButton>
       </ReaderScene>
       <SourceSymbols service={service} context={scope} target={target}/>
       {page==='knowledge'&&<>
@@ -434,16 +477,16 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
         <SymbolDetail workspace={workspace} release={release} entity={selection} read={symbol} grant={symbolGrant} target={target}/>}
       <div className="workspace-line reader-fields">
         {selectTarget}
-        {page==='knowledge' ? <button {...focus(selection)} onClick={()=>{
+        {page==='knowledge' ? <UiButton {...focus(selection)} onClick={()=>{
           pinTarget('calls',selection,target)
           navigate({page:'calls',context:scope,selection})
-        }}><GitBranch aria-hidden/>查看调用</button> :
-          <button aria-label={direction==='incoming'?'切换为下游调用':'切换为上游调用'} onClick={()=>{
+        }}><GitBranch aria-hidden/>查看调用</UiButton> :
+          <UiButton aria-label={direction==='incoming'?'切换为下游调用':'切换为上游调用'} onClick={()=>{
             const next=direction==='incoming'?'outgoing':'incoming'
             setDirection(next);setLastDirection(next)
           }}>
             {direction==='incoming'?<ArrowDown aria-hidden/>:<ArrowUp aria-hidden/>}
-            {direction==='incoming'?'下游调用':'上游调用'}</button>}
+            {direction==='incoming'?'下游调用':'上游调用'}</UiButton>}
       </div>
       {entityNumber(selection)&&<SourceSymbols service={service} context={scope} entity={selection} target={target}/>}
       {ready&&page==='knowledge'&&<NativeSymbols service={service} context={scope} target={target}
@@ -456,10 +499,10 @@ function PinnedReader({service,context,route,source:repositorySource,symbol,symb
             {symbol&&symbolGrant&&!symbolGrant.aborted&&entityNumber(row.reference)&&
               <ReferencePosition workspace={workspace} release={release} entity={row.reference}
                 read={symbol} grant={symbolGrant} target={target}/>}
-            <button {...action('references')} onClick={()=>{
+            <UiButton {...action('references')} onClick={()=>{
               pinTarget('knowledge',row.reference,target)
               navigate({page:'knowledge',context:scope,selection:row.reference})
-            }}><FileSearch aria-hidden/>查看绑定</button>
+            }}><FileSearch aria-hidden/>查看绑定</UiButton>
             {citation(context,action,row.honey_id,'引用 '+row.reference+' · 声明 '+selection)}</>}
         </Results> :
         <CallBranch key={JSON.stringify([...key,target,selection,direction])} context={context}
@@ -487,9 +530,9 @@ function Trace({context,service}:Pick<Props,'service'|'context'>) {
   return <div className="aux reader-trace">
     <h2><Activity aria-hidden/>运行事件</h2>
     <form className="workspace-line reader-fields" onSubmit={e=>{e.preventDefault();if(valid) submit({run,send})}}>
-      <label>运行批次<input inputMode="numeric" className="field" value={run} onChange={e=>setRun(e.target.value)}/></label>
-      <label>发送事件<input inputMode="numeric" className="field" value={send} onChange={e=>setSend(e.target.value)}/></label>
-      <button disabled={!valid}><MoveRight aria-hidden/>追踪写入</button>
+      <label>运行批次<Input inputMode="numeric" className="field" value={run} onChange={e=>setRun(e.target.value)}/></label>
+      <label>发送事件<Input inputMode="numeric" className="field" value={send} onChange={e=>setSend(e.target.value)}/></label>
+      <UiButton disabled={!valid}><MoveRight aria-hidden/>追踪写入</UiButton>
     </form>
     {query && <>
       {(run!==query.run||send!==query.send)&&<p>批次 {query.run} · 发送 {query.send}</p>}

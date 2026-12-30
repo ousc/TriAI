@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ServiceError } from '../../api/contracts'
@@ -26,12 +27,12 @@ test('a shared dependency can move independently; stale branches require explici
     save,
   }
   render(<BindingEditor host={host} workspace="w"/>)
-  fireEvent.change(await screen.findByLabelText('current 分支'),{target:{value:'next'}})
+  selectChoice(await screen.findByLabelText('current 分支'),'next')
   expect(screen.getByText('current · main before → next after')).toBeTruthy()
   click('核对变更')
   click('确认保存')
   expect((await screen.findByRole('alert')).textContent).toContain('分支或配置已变化，草稿已保留')
-  expect((screen.getByLabelText('current 分支') as HTMLSelectElement).value).toBe('next')
+  expect((screen.getByLabelText('current 分支') as HTMLButtonElement).value).toBe('next')
   expect(save.mock.calls[0][0].mounts).toEqual([initial.mounts[0],{...refs[2],slot:'current'},initial.mounts[2]])
   click('刷新并保留草稿')
   await screen.findByText('current · main before → next moved')

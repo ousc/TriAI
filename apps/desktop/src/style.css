@@ -2,8 +2,8 @@
 @import './ui/controls.css';
 * { box-sizing: border-box }
 body,h1,h2,p,pre { margin: 0 }
-svg { width: 17px; height: 17px; flex-shrink: 0; stroke-width: 1.7 }
-button,.flex,.brand,.title,.meta,header,.tools,.search,.columns,.call,.section,.source,.record,h2,.label {
+:where(svg.lucide:not([class*="size-"])) { width: 17px; height: 17px; flex-shrink: 0; stroke-width: 1.7 }
+button,.sample-flex,.brand,.title,.meta,header,.tools,.search,.columns,.call,.section,.source,.record,h2,.label {
   display: flex; align-items: center; gap: 9px;
 }
 .call:hover { background: #1b2b43; color: white }
@@ -19,13 +19,13 @@ nav { display: flex; flex-direction: column; padding: 0 14px 16px; height: 100vh
 .workspace svg:last-child,.label,.kind,.location svg:last-child { margin-left: auto }
 nav small { margin: 28px 10px 8px }
 nav button { margin-bottom: 4px; gap: 11px; min-height: 40px }
-nav [aria-current] { background: #2a2830; color: var(--gold) }
+nav [aria-current]:not(:where([data-slot=breadcrumb-page])) { background: #2a2830; color: var(--gold) }
 .settings { margin-top: auto }
 header { height: 55px; border-bottom: 1px solid var(--line); color: var(--dim); padding: 0 3vw; font-size: 13px }
 .label { color: var(--gold); background: #322b24; font-size: var(--text-small); padding: 3px 8px; border-radius: 5px; gap: 5px }
 .label svg { width: 13px }
-section { max-width: 1560px; padding: 28px 3vw 42px; margin: auto }
-.title,.tools,.columns,.flex,.source { justify-content: space-between }
+main > section { max-width: 1560px; padding: 28px 3vw 42px; margin: auto }
+.title,.tools,.columns,.sample-flex,.source { justify-content: space-between }
 h1 { font-size: var(--text-title); font-weight: 600 }
 h2 { font-size: var(--text-heading) }
 .meta { margin: 7px 0 23px; color: var(--dim); font-size: 13px }
@@ -62,7 +62,7 @@ p { line-height: 1.8; color: var(--dim); font-size: 13px }
 .location,.context { width: 100%; padding-inline: 0; font-size: var(--text-small); overflow-wrap: anywhere }
 .context { justify-content: center }
 pre { overflow: auto; padding: 12px 0; background: #091322; border-radius: 7px; margin: 5px 0; font-size: var(--text-small) }
-pre span { display: block; min-width: max-content; padding-right: 12px }
+pre > span { display: block; min-width: max-content; padding-right: 12px }
 pre i { margin: 0 9px; font-style: normal; color: var(--dim) }
 .highlight { color: #f7d394; background: #302b25 }
 .record { flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 14px; padding-top: 20px; font-size: 13px }
@@ -92,7 +92,7 @@ td .item { width: 100%; padding: 10px; min-height: 54px }
   .shell { grid-template-columns: 166px minmax(0,1fr) }
   nav { padding-inline: 9px }
   nav kbd { display: none }
-  section { padding-inline: 18px }
+  main > section { padding-inline: 18px }
   .reader { gap: 12px; grid-template-columns: minmax(0,1fr) 270px }
   .honey { padding: 14px }
 }
@@ -106,11 +106,8 @@ td .item { width: 100%; padding: 10px; min-height: 54px }
   nav small,.brand { display: none }
   nav button { font-size: var(--text-small); margin: 0; padding: 4px; gap: 3px }
   .settings { margin: 0 }
-  section { padding: 16px 8px }
+  main > section { padding: 16px 8px }
   h1 { font-size: 20px }
   .meta { flex-wrap: wrap; font-size: 11px }
   .call { min-width: 340px }
 }
-.workspace-dialog { background: transparent; color: var(--ink); border: 0; padding: 0; width: min(440px, 94vw) }
-.workspace-dialog::backdrop { background: rgb(4 10 22 / 78%) }
-.workspace-dialog .setup { margin: 0 }

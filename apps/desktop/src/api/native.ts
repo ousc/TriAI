@@ -1,3 +1,4 @@
+import {listenToAgents,activityOf} from './activity'
 import { createService, ServiceError, type Frame } from './contracts'
 import { protocol } from './generated'
 import { decodeTrace } from './traceTimeline'
@@ -11,7 +12,7 @@ export type NativeBridge = {
   readonly protocol:number
   readonly workspace:string
   readonly generation:string
-  readonly desktopStore?:true
+  readonly remote?:true; readonly desktopStore?:true
   /** Resolves only after a pinned MCP handshake. The boolean describes the packaged Skill. */
   checkMcp?(release:string):Promise<boolean>
   revoke?():Promise<void>
@@ -76,6 +77,7 @@ export function nativeSession(bridge:NativeBridge) {
       transport.removeEventListener('abort',cancel)
     }
   }})
+  if(bridge.desktopStore)listenToAgents(service,grant.signal,()=>status()==='connected')
   const stop=bridge.subscribe(event=>{
     if (grant.signal.aborted) return
     if (event==='revoked'||bridge.workspace!==workspace||bridge.generation!==generation) {
@@ -84,15 +86,16 @@ export function nativeSession(bridge:NativeBridge) {
     } else if (event==='disconnected') connection.abort()
     else if (event==='connected' && connection.signal.aborted) connection=new AbortController()
     else return
+    activityOf(service)?.clear()
     epoch++
     listeners.forEach(fn=>fn())
   })
   let management:Management|undefined
   try {
-    management=repositoryManagement(workspace,generation,grant.signal,()=>connection.signal,undefined,
+    if(!bridge.remote) management=repositoryManagement(workspace,generation,grant.signal,()=>connection.signal,undefined,
       ()=>bridge.workspace===workspace&&bridge.generation===generation)
   } catch { /* Invalid optional capabilities cannot disable ordinary reads. */ }
-  return {workspace,generation,management,service,status,epoch:()=>epoch,grant:grant.signal,
+  return {remote:bridge.remote,workspace,generation,management,service,status,epoch:()=>epoch,grant:grant.signal,
     settings:windowAccess(bridge,workspace,generation,grant.signal,status),
     subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}},
     close(){

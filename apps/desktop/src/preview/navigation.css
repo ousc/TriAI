@@ -1,0 +1,22 @@
+/* Keep the same navigation rail on desktop. Narrow windows use the original swipe tabs. */
+header .workspace-path {display:block;min-width:0}
+.workspace-path [data-slot=breadcrumb-list]{flex-wrap:nowrap;font-size:13px}
+.workspace-path [data-slot=breadcrumb-item]:last-child{min-width:0}
+.workspace-path [data-slot=breadcrumb-page]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-path [data-slot=breadcrumb-link]{white-space:nowrap}
+.workspace-tabs {min-width:0}
+.workspace-tabs>:last-child{min-width:0;background:transparent;border:0;user-select:text}
+.workspace-tabs [role=tabpanel]{padding:1px;min-width:0}
+.workspace-tabs [role=tabpanel][inert]{max-height:1px;overflow:hidden}
+.workspace-tabs [role=tablist]{background:var(--color-popover)}
+@media(min-width:691px){
+  .workspace-tabs{display:grid;grid-template-columns:clamp(165px,16vw,200px) minmax(0,1fr);gap:20px;align-items:start}
+  .workspace-tabs>:first-child{width:100%;border-radius:17px;box-shadow:0 0 0 1px var(--line)}
+  .workspace-tabs [role=tablist],.workspace-tabs [role=tablist]>[aria-hidden=true]{width:100%;display:flex;flex-direction:column;border-radius:17px;padding:9px;gap:6px}
+  .workspace-tabs [role=tablist]>[role=tab],.workspace-tabs [role=tablist]>[aria-hidden=true]>span{height:38px}
+}
+@media(max-width:690px){
+  header .workspace-path{display:none}
+  .workspace-tabs [role=tablist] svg{display:none}
+  .workspace-tabs [role=tablist]>[role=tab],.workspace-tabs [role=tablist]>[aria-hidden=true]>span{padding-inline:10px;font-size:12px}
+}

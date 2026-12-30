@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 
-TITLE = "triAI · 代码知识库"
+TITLE = "TriAI · 代码知识库"
 RULES = "triai/1"
 QUERY = '["a"]'
 ERRORS = ("本机服务不可用", "连接中断", "工作区授权已撤销", "当前授权无法访问",

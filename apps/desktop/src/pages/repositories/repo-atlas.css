@@ -1,0 +1,110 @@
+/* The header stays put. Only the active view or its individual panes scroll. */
+main.workspace-shell[data-glass]>section:has(.repo-detail.repo-atlas:not([hidden])),
+main.workspace-shell[data-glass]:has(>.preview-side)>section:has(.repo-detail.repo-atlas:not([hidden])) {
+  width:100%;
+  max-width:none;
+  max-inline-size:none;
+  box-sizing:border-box;
+  padding:0 12px var(--bar-clearance,30px);
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+}
+.repo-detail.repo-atlas {
+  container:repo-list / inline-size;
+  --atlas-muted:#6c7482;
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  min-height:0;
+  height:100%;
+  color:#212633;
+  font-size:13px;
+}
+.repo-atlas :is(.atlas-head,.atlas-actions,.atlas-tabs) {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+.repo-atlas .atlas-head {
+  flex:none;
+  flex-wrap:wrap;
+  padding-block:6px 8px;
+}
+.repo-atlas .atlas-actions {
+  margin-left:auto;
+  flex-wrap:wrap;
+}
+.repo-atlas .atlas-actions:empty {display:none}
+.repo-atlas .atlas-actions :is([role=status],[role=alert]) {
+  font-size:12px;
+  color:var(--atlas-muted);
+  overflow-wrap:anywhere;
+}
+.repo-atlas .atlas-ref bdi {
+  min-width:0;
+  max-width:clamp(84px,12cqi,220px);
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.repo-atlas .atlas-tabs {
+  gap:3px;
+  margin-left:8px;
+  overflow-x:auto;
+  scrollbar-width:thin;
+}
+.repo-atlas .atlas-tabs [role=tab] {
+  flex:none;
+  color:var(--atlas-muted);
+  white-space:nowrap;
+}
+.repo-atlas .atlas-tabs [aria-selected=true] {
+  background:#edf2fc;
+  color:#2e58aa;
+}
+.repo-atlas .atlas-body,
+.repo-atlas .atlas-code,
+.repo-atlas .atlas-code .repo-source,
+.repo-atlas .atlas-code .repo-source .manual {
+  min-width:0;
+  min-height:0;
+  height:100%;
+}
+.repo-atlas .atlas-body {
+  flex:1 1 0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.repo-atlas .atlas-body:has(.atlas-code:not([hidden])) {overflow:hidden}
+.repo-atlas .atlas-body>[role=tabpanel]:not(.atlas-code) {padding:12px 12px 24px}
+.repo-atlas .atlas-code .manual>.file-view {display:contents}
+.repo-atlas .manual>.source-files {contain:inline-size;min-width:0;gap:7px}
+.repo-atlas .manual>.source-files input {
+  height:32px;min-height:32px;border:1px solid #dce0e6;border-radius:8px;background:white;
+  padding-inline:10px;font-size:13px
+}
+.repo-atlas .source-tree-scroll .revision-line svg {color:#6687be}
+.repo-atlas .manual .human-trail:empty {display:none}
+.repo-atlas .file-view>.docbar>.grow {color:#273548;font-weight:550}
+.repo-atlas .file-view>.docbar button {font-size:12px}
+.repo-atlas .file-view>.docbar .copy-source {color:var(--atlas-muted)}
+.repo-atlas .manual .pages:has(>.honey-origin>.rawdoc) {background:#fafbfc}
+.repo-atlas .manual .pages .rawdoc {font-size:12.5px;line-height:23px}
+.repo-atlas .manual .rawdoc small {width:31px;color:#929aaa}
+@container repo-list (max-width:960px) {
+  .repo-atlas .atlas-tabs {margin-left:0}
+  .repo-atlas .atlas-tabs [role=tab] svg,
+  .repo-atlas .atlas-head>button:first-child span,
+  .repo-atlas .atlas-coverage span {display:none}
+}
+@container repo-list (max-width:810px) {
+  .repo-atlas .atlas-tabs {order:1;flex-basis:100%}
+  .repo-atlas .atlas-tabs [role=tab] svg {display:block}
+}
+@container repo-list (max-width:460px) {
+  .repo-atlas .atlas-tabs [role=tab] svg {display:none}
+  .repo-atlas .atlas-head {gap:4px}
+}

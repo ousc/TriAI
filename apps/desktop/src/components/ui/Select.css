@@ -1,0 +1,54 @@
+button.field.tri-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  max-inline-size: min(100%, 28rem);
+  text-align: start;
+  color: var(--ink);
+}
+.tri-select-trigger > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tri-select-trigger > svg, .tri-select-content svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  color: var(--dim);
+}
+.tri-select-trigger[data-state=open] > svg { transform: rotate(180deg); color: var(--gold) }
+/* Radix positions the portal's wrapper in fixed viewport coordinates. */
+.tri-select-content {
+  z-index: 1200;
+  min-inline-size: min(var(--radix-select-trigger-width), var(--radix-select-content-available-width));
+  max-inline-size: min(max(28rem, var(--radix-select-trigger-width)), var(--radix-select-content-available-width));
+  max-block-size: min(22rem, var(--radix-select-content-available-height));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 12px 36px #02081766;
+  color: var(--ink);
+  font-size: var(--text-body);
+}
+.tri-select-viewport { padding: 4px; overscroll-behavior: contain }
+.tri-select-group { color: var(--dim); padding: 8px 10px 4px; font-size: var(--text-small) }
+.tri-select-item, .tri-select-scroll {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-block-size: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  user-select: none;
+  cursor: pointer;
+}
+.tri-select-scroll { min-block-size: 24px; padding: 2px; justify-content: center }
+.tri-select-item[data-highlighted] { background: var(--hover); outline: var(--focus); outline-offset: -2px }
+.tri-select-item[data-state=checked], .tri-select-item svg { color: var(--gold) }
+.tri-select-item[data-disabled] { opacity: .55; cursor: not-allowed }

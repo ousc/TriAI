@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import { Select } from '@/components/ui/Select'
 import {useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import './calls.css'
 import {ChevronDown,Droplet,FileSearch,GitBranch,GitCommitHorizontal,GitFork} from 'lucide-react'
@@ -19,7 +21,7 @@ type Props={
 type Relation='R18'|'R02'|'R01'
 type Lookup=Pick<Props,'context'|'service'> & {relation:Relation;args:(string|null)[]}
 const natural=(value:unknown):value is string=>typeof value==='string'&&/^(0|[1-9][0-9]{0,127})$/.test(value)
-const labels={R18:'派发候选',R02:'依赖修订',R01:'仓库修订'}
+const labels={R18:'派发候选',R02:'依赖版本',R01:'仓库提交'}
 const empty={R18:'暂无派发候选',R02:'未找到直接依赖',R01:'未找到对应仓库'}
 
 function Evidence({context,service,relation,args}:Omit<Lookup,'args'> & {args:string[]}){
@@ -52,9 +54,9 @@ function Evidence({context,service,relation,args}:Omit<Lookup,'args'> & {args:st
     }
   }
   if(error)return <Feedback code={error} retry={open}/>
-  return <button type="button" onClick={open} disabled={busy}>
+  return <UiButton type="button" onClick={open} disabled={busy}>
     <Droplet size={15} aria-hidden/>{busy?'核对中…':labels[relation]+'蜜'}
-  </button>
+  </UiButton>
 }
 
 function Matches({context,service,relation,args,children}:Lookup & {children:(row:string[])=>ReactNode}){
@@ -79,7 +81,7 @@ function Matches({context,service,relation,args,children}:Lookup & {children:(ro
     </ul>}
     {page.busy?<span role="status">正在读取{labels[relation]}…</span>:
       page.failure?<Feedback code={page.failure} retry={page.more}/>:
-      page.cursor?<button type="button" onClick={page.more}><ChevronDown aria-hidden/>更多{labels[relation]}</button>:
+      page.cursor?<UiButton type="button" onClick={page.more}><ChevronDown aria-hidden/>更多{labels[relation]}</UiButton>:
       !page.rows.length&&<span role="status">{empty[relation]}</span>}
   </>
 }
@@ -93,10 +95,10 @@ function Revisions({context,service,from,to}:Pick<Props,'context'|'service'> & {
       const key=JSON.stringify([workspace,revision])
       return <>
         <span>工作区 {workspace} · 修订 {revision}</span>
-        <button type="button" aria-expanded={selected===key}
+        <UiButton type="button" aria-expanded={selected===key}
           onClick={()=>select(selected===key?undefined:key)}>
           <GitCommitHorizontal size={15} aria-hidden/>查看仓库
-        </button>
+        </UiButton>
         {selected===key&&<Matches context={context} service={service} relation="R01"
           args={[workspace,null,revision]}>
           {([,repo])=><span>仓库 {repo} · 修订 {revision}</span>}
@@ -143,10 +145,10 @@ function Binding({context,service,target,row,symbol,grant,entity}:Props & {entit
     {bindings.map(b=><div key={b.scope}>模块 {b.module} · 作用域 {b.scope}
       {b.signature&&<pre><code>{b.signature}</code></pre>}</div>)}
     {!pairs.length?<span>模块绑定不可用</span>:!unique&&<label>模块路径
-      <select className="field" value={pair} onChange={e=>choose(e.target.value)}>
-        <option value="">选择模块</option>
-        {pairs.map(([a,b])=><option key={a+':'+b} value={a+':'+b}>{a} → {b}</option>)}
-      </select>
+      <Select aria-label="模块路径" value={pair} onValueChange={nextValue=>choose(nextValue)}>
+        <Select.Option value="">选择模块</Select.Option>
+        {pairs.map(([a,b])=><Select.Option key={a+':'+b} value={a+':'+b}>{a} → {b}</Select.Option>)}
+      </Select>
     </label>}
     {match&&(match[0]===match[1]?<span>同一模块 · {match[0]}</span>:<>
       <span>模块 {match[0]} → {match[1]}</span>
@@ -170,24 +172,24 @@ function Inspector(props:Props){
   }
   if(!row.site)return null
   return <>
-    <button {...focus(key)} type="button" aria-describedby={props.description}
+    <UiButton {...focus(key)} type="button" aria-describedby={props.description}
       aria-expanded={open} aria-controls={open?panel:undefined}
       onClick={()=>toggle(!open)}>
       <GitFork size={15} aria-hidden/>派发候选
-    </button>
+    </UiButton>
     {open&&<section id={panel} className="reader-position call-dispatch" aria-label={'派发候选 · '+row.site}>
       <span>静态候选 · 构建目标 {target} · 调用点 {row.site}</span>
       <Matches context={context} service={service} relation="R18" args={[target,row.site,null]}>
         {([,,entity])=><>
           <strong>实现 {entity}</strong>
-          <button type="button" onClick={()=>visit('knowledge',entity)}>
+          <UiButton type="button" onClick={()=>visit('knowledge',entity)}>
             <FileSearch aria-hidden size={15}/>查看声明
-          </button>
-          <button type="button" onClick={()=>visit('calls',entity)}>
+          </UiButton>
+          <UiButton type="button" onClick={()=>visit('calls',entity)}>
             <GitBranch aria-hidden size={15}/>查看调用
-          </button>
-          {symbol&&grant&&<button type="button" aria-expanded={inspect===entity}
-            onClick={()=>select(inspect===entity?undefined:entity)}>位置与绑定</button>}
+          </UiButton>
+          {symbol&&grant&&<UiButton type="button" aria-expanded={inspect===entity}
+            onClick={()=>select(inspect===entity?undefined:entity)}>位置与绑定</UiButton>}
           {inspect===entity&&symbol&&grant&&<Binding {...props} entity={entity}/>}
         </>}
       </Matches>

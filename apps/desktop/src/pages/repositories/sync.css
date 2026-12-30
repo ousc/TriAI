@@ -8,3 +8,9 @@
 .sync .field { display:block; margin-top:var(--space-xs) }
 .sync td button { margin:var(--space-xs) 0; display:block }
 .sync-scope { border:0; min-inline-size:0; padding:0; margin:0 }
+
+.sync .repository-section {
+  display:flex; align-items:center; gap:8px; color:var(--ink);
+  font-size:16px; font-weight:550; margin:18px 0 12px;
+}
+.sync .repository-section svg { width:18px; height:18px; color:var(--gold) }

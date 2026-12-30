@@ -1,3 +1,4 @@
+import {Button as ControlButton} from '@/components/ui/Button'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import {App} from '../../App'
@@ -24,7 +25,7 @@ function mount(send:NativeBridge['send']) {
 }
 
 test('the palette has only granted routes, returns focus and respects composition',()=>{
-  render(<><button>上一个</button><ActionSearchBar available={['overview','repositories']}
+  render(<><ControlButton>上一个</ControlButton><ActionSearchBar available={['overview','repositories']}
     current={{page:'overview'}} workspace="atlas"/></>)
   const previous=screen.getByText('上一个')
   previous.focus()
@@ -37,6 +38,10 @@ test('the palette has only granted routes, returns focus and respects compositio
   expect(screen.getByRole('option',{selected:true}).textContent).toContain('仓库')
   fireEvent.keyDown(input(),{key:'Enter',isComposing:true})
   expect(location.hash).toBe('')
+  fireEvent.compositionStart(input())
+  fireEvent.keyDown(input(),{key:'Escape',isComposing:true})
+  expect(screen.getByRole('dialog',{name:'命令面板'}).contains(input())).toBe(true)
+  fireEvent.compositionEnd(input())
   fireEvent.keyDown(input(),{key:'Escape'})
   expect(document.activeElement).toBe(previous)
   fireEvent.click(button())
@@ -68,7 +73,7 @@ test('a pinned native search opens calls by entity, without writing the query in
   expect(parseRoute(location.hash)).toEqual({context:scope,page:'calls',selection:'91'})
   expect(location.hash).not.toContain('private')
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(document.activeElement).toBe(within(screen.getByRole('navigation')).getByRole('button',{name:'调用层级'}))
+  expect(document.activeElement).toBe(within(screen.getByRole('navigation')).getByRole('button',{name:'搜索'}))
   await waitFor(()=>expect(send.mock.calls.at(-1)?.[0].op).toBe('calls'))
 })
 

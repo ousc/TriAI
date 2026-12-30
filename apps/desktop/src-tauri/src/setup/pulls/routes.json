@@ -1,0 +1,9 @@
+{
+  "from": "power-atomgit@0.2.0 • Apache-2.0",
+  "routes": {
+    "auth prs": "/api/v5/user/pulls",
+    "pr files": "/api/v5/repos/{owner}/{repo}/pulls/{number}/files",
+    "pr view": "/api/v5/repos/{owner}/{repo}/pulls/{number}",
+    "commit compare": "/api/v5/repos/{owner}/{repo}/compare/{base}...{head}"
+  }
+}

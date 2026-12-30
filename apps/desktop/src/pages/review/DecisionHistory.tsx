@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
 import {useEffect,useRef,useState} from 'react'
 import type { Release, Service } from '../../api/contracts'
 import { Notice } from '../../ui/Controls'
@@ -47,8 +49,7 @@ export function DecisionHistory({context,entries,locate,service}:{
   }
   if (!entries.length) return <small>暂无决定</small>
   const ordered = [...entries].sort((a,b)=>a.sequence.length-b.sequence.length || a.sequence.localeCompare(b.sequence))
-  return <details>
-    <summary>决定历史 · {entries.length}</summary>
+  return <Disclosure label={<>决定历史 · {entries.length}</>}>
     {ordered.some(e=>e.conflict) && <Notice>设计理由冲突</Notice>}
     {failure && <Notice tone="error">原版引文核对失败，请重选</Notice>}
     <ol>{ordered.map(entry=><li key={entry.sequence}>
@@ -60,7 +61,7 @@ export function DecisionHistory({context,entries,locate,service}:{
         {entry.counter.length>0 && <><dt>反证</dt><dd>{entry.counter.join('、')}</dd></>}
       </dl>
       {entry.citations.map((c,i)=>c.workspace===context.workspace && c.release && c.revision && c.fragment && c.quote && c.honey_id &&
-        <button key={i} onClick={()=>void open(c)}>查看引文 · {c.revision} · 片段 {c.fragment} · {c.quote}</button>)}
+        <UiButton key={i} onClick={()=>void open(c)}>查看引文 · {c.revision} · 片段 {c.fragment} · {c.quote}</UiButton>)}
     </li>)}</ol>
-  </details>
+  </Disclosure>
 }

@@ -15,7 +15,7 @@ fn packaged_page_references_local_entry_and_styles() {
     let page = context.assets().get(&AssetKey::from("index.html")).expect("内嵌入口缺失");
     let html = std::str::from_utf8(&page).expect("内嵌入口不是 UTF-8");
     assert_eq!(html.matches("id=\"root\"").count(), 1);
-    assert!(html.contains("triAI"));
+    assert!(html.contains("TriAI"));
     assert!(!html.contains("127.0.0.1:5173") && !html.contains("/@vite/client"));
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     let entry = &manifest["index.html"];

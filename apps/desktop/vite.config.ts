@@ -1,20 +1,24 @@
+import {localBridge} from "./tools/dev-bridge.mjs"
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
 export default defineConfig(({ mode }) => ({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  base: './',
+  base: './', worker: {format:'es'},
   server: { host: '127.0.0.1', strictPort: true },
   build: {
     manifest: true,
-    outDir: mode === 'sample' ? 'node_modules/.cache/triai-sample' : 'dist',
+    outDir: mode === 'sample' ? 'node_modules/.cache/triai-sample' : mode === 'web' ? 'dist-web' : 'dist',
   },
-  plugins: [tailwindcss(), {
+  plugins: [...(mode==="browser"?[localBridge()]:[]), tailwindcss(), {
     name: 'exclude-sample-from-desktop',
     generateBundle(_, bundle) {
       if (mode === 'sample') return
-      const required = new Set(['loader','action-search-bar','ai-file-tree','ai-citations','ai-sources','ai-diff-review'])
+      const required = new Set(['loader','action-search-bar','ai-file-tree','ai-citations','ai-sources','ai-diff-review',
+        'gradient-button','smooth-tab','morphic-navbar','liquid-glass-button','ai-chat','ai-message-queue','ai-suggestions','ai-context-meter',
+        'wheel-picker','command-button','empty-state','helpful-rating','apple-activity-card','particle-button',
+        'ai-connect','ai-tool-approval','ai-code-run','ai-schedule','ai-plan','ai-todo','notification-stack'])
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk') continue
         for (const [id, info] of Object.entries(chunk.modules)) {
@@ -25,7 +29,7 @@ export default defineConfig(({ mode }) => ({
       if (required.size) this.error('正式入口缺少 Kokonut UI 组件 ' + [...required].join(', '))
       for (const output of Object.values(bundle)) {
         if (output.type === 'chunk' && Object.keys(output.modules).some(
-          id => /\/src\/(?:sample\.ts|SampleApp\.tsx|api\/fixture\.ts)$/.test(id.replaceAll('\\', '/'))
+          id => id.replaceAll('\\','/').includes('/src/browser-dev/') || /\/src\/(?:sample\.ts|SampleApp\.tsx|api\/fixture\.ts)$/.test(id.replaceAll('\\', '/'))
         )) this.error('样本数据不能打包到正式客户端')
       }
     },

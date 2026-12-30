@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {act,cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,expect,test,vi} from 'vitest'
 import type {DirectoryHost,DirectoryPage} from '../../api/directory'
@@ -80,7 +81,7 @@ test('unpublished and mismatched grants lack entry; switching release or reposit
   await tree().findByText('new')
   await act(async()=>finish(page))
   expect(tree().queryByText('readme.md')).toBeNull()
-  fireEvent.change(screen.getByLabelText('管理仓库'),{target:{value:'other'}})
+  selectChoice(screen.getByLabelText('管理仓库'),'other')
   await screen.findByText('暂无跟踪目标')
   expect(screen.queryByText('new')).toBeNull()
   expect(screen.queryByText('浏览文件')).toBeNull()

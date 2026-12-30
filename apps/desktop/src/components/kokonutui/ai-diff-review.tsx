@@ -1,3 +1,4 @@
+import {Button as ControlButton} from '@/components/ui/Button'
 "use client";
 
 /**
@@ -92,11 +93,11 @@ export function DiffPages({ type, text, label }: DiffLine & { label: string }) {
       go(next);
     }}>
       <div className="aux-line">
-        <button type="button" aria-controls={id} aria-disabled={page === 0}
-          onClick={() => go(page - 1)}>上一段</button>
+        <ControlButton type="button" aria-controls={id} aria-disabled={page === 0}
+          onClick={() => go(page - 1)}>上一段</ControlButton>
         <small role="status">{page + 1} / {last + 1}</small>
-        <button type="button" aria-controls={id} aria-disabled={page === last}
-          onClick={() => go(page + 1)}>下一段</button>
+        <ControlButton type="button" aria-controls={id} aria-disabled={page === last}
+          onClick={() => go(page + 1)}>下一段</ControlButton>
       </div>
       <div id={id} ref={panel} className="max-h-72 overflow-auto" tabIndex={0}>
         <span key={page} className="tri-diff-fragment">
@@ -158,9 +159,9 @@ export function ReviewActions({ allowed, disabled, onDecision }: {
       {allowed.map(action => {
         const { label, icon: Icon, color } = ACTIONS[action];
         return (
-          <button key={action} type="button" disabled={disabled} onClick={() => onDecision(action)}>
+          <ControlButton key={action} type="button" disabled={disabled} onClick={() => onDecision(action)}>
             <Icon aria-hidden="true" size={16} strokeWidth={1.8} style={{color}}/>{label}
-          </button>
+          </ControlButton>
         );
       })}
     </div>

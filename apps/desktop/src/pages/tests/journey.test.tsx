@@ -1,3 +1,4 @@
+import { selectChoice } from '@/components/ui/selectChoice'
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,test} from 'vitest'
 import {SampleApp} from '../../SampleApp'
@@ -25,7 +26,7 @@ test('unpublished workspace reaches a pinned release and a search result links t
   const initial=parseRoute(location.hash)?.context
   expect(initial?.release).toBe('38ac91f')
   fireEvent.click(nav.getByRole('button',{name:'搜索'}))
-  fireEvent.change(await screen.findByLabelText('来源'),{target:{value:'code'}})
+  selectChoice(await screen.findByLabelText('来源'),'code')
   fireEvent.change(screen.getByLabelText('检索内容'),{target:{value:'receive'}})
   await click(/定位片段 receive/)
   await click('查看声明蜜')
@@ -37,7 +38,7 @@ test('unpublished workspace reaches a pinned release and a search result links t
   await screen.findByText('查看声明蜜')
   fireEvent.click(screen.getByLabelText('后退'))
   const restored=await screen.findByRole('button',{name:/定位片段 receive/})
-  expect((screen.getByLabelText('来源') as HTMLSelectElement).value).toBe('code')
+  expect((screen.getByLabelText('来源') as HTMLButtonElement).value).toBe('code')
   expect((screen.getByLabelText('检索内容') as HTMLInputElement).value).toBe('receive')
   await waitFor(()=>expect(document.activeElement).toBe(restored))
   expect(location.hash).not.toContain('receive')

@@ -18,7 +18,7 @@ export function historyDetails(releases:string[],raw:unknown){
     seen.add(id)
     const [repository,commit,overlay,profile,mounts]=info
     if(!name(repository)||!oid(commit)||typeof overlay!=='boolean'||typeof profile!=='string'||
-      !/^[a-f0-9]{64}$/.test(profile)||!Array.isArray(mounts)||mounts.length>128)throw new ServiceError('BAD_FRAME')
+      !/^[a-f0-9]{64}$/.test(profile)||!Array.isArray(mounts))throw new ServiceError('BAD_FRAME')
     const slots=new Set<string>()
     const dependencies=mounts.map(row=>{
       if(!Array.isArray(row)||row.length!==4)throw new ServiceError('BAD_FRAME')

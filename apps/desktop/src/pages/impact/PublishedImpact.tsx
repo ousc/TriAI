@@ -1,3 +1,6 @@
+import {Button as UiButton} from '../../components/ui/Button'
+import {Disclosure} from '../../components/ui/Disclosure'
+import { Input } from '../../components/ui/Fields'
 import {useMemo,useState} from 'react'
 import {ServiceError,type Context,type Service,type Release,type Outputs} from '../../api/contracts'
 import {bad,digest,Evidence,More,natural,type Scope,useRows} from './Relations'
@@ -41,15 +44,14 @@ function Related({relation,id,...props}:Scope&{relation:Additional;id:string}){
 function Consumers(props:Scope){
   const [text,edit]=useState('')
   const [field,choose]=useState('')
-  return <details>
-    <summary>字段消费方</summary>
+  return <Disclosure label="字段消费方">
     <form className="workspace-line" onSubmit={e=>{e.preventDefault();if(natural(text))choose(text)}}>
-      <label>字段编号 <input className="field" value={text} inputMode="numeric" maxLength={128}
+      <label>字段编号 <Input className="field" value={text} inputMode="numeric" maxLength={128}
         onChange={e=>{edit(e.target.value);choose('')}}/></label>
-      <button disabled={!natural(text)}>查询潜在消费者</button>
+      <UiButton disabled={!natural(text)}>查询潜在消费者</UiButton>
     </form>
     {field&&<><p>发布内的字段映射，单独列出。</p><Related {...props} relation="R35" id={field}/></>}
-  </details>
+  </Disclosure>
 }
 
 type Use={id:string;honey:Set<string>;contracts:string[][];conflict?:string[]
@@ -152,14 +154,13 @@ function Uses({scope,service,change,symbol,symbolGrant,syntax}:Scope&Pick<Props,
     {location.data===false&&<Feedback code={location.failure??'UNAVAILABLE'} retry={location.reload}/>}
     {[...groups].map(([key,group])=><div className="repository-row" key={key}>
       <h2>{group.repository} / {group.module} · {group.uses.length}</h2>
-      {group.uses.map(({entry,position})=><details key={entry.id}>
-        <summary>原使用点 {entry.id} · 记录 {Number(entry.honey.size>0)+entry.contracts.length+
-          [entry.conflict,entry.removed,entry.missing,entry.advice].filter(Boolean).length}</summary>
+      {group.uses.map(({entry,position})=><Disclosure key={entry.id} label={<>原使用点 {entry.id} · 记录 {Number(entry.honey.size>0)+entry.contracts.length+
+          [entry.conflict,entry.removed,entry.missing,entry.advice].filter(Boolean).length}</>}>
         {position&&<p>文件 {position.file} · 字节 {position.start}–{position.end}</p>}
-        {target&&<button onClick={()=>{
+        {target&&<UiButton onClick={()=>{
           pin('knowledge',entry.id,target)
           navigate({page:'knowledge',context:scope,selection:entry.id})
-        }}>查看原绑定</button>}
+        }}>查看原绑定</UiButton>}
         {[...entry.honey].map(honey_id=><div className="workspace-line" key={honey_id}>
           <span>直接影响 · 迁移后失去原绑定</span>
           <AICitations {...focus(honey_id)} source={{...scope,honey_id,title:'变更 '+change+' · 原使用点 '+entry.id}}
@@ -184,7 +185,7 @@ function Uses({scope,service,change,symbol,symbolGrant,syntax}:Scope&Pick<Props,
           <span>有逐点迁移意见</span><Evidence scope={scope} service={service} relation="R83" args={entry.advice}/>
         </div>}
         {baseline.rows[0]&&<PublishedMigration scope={scope} service={service} pair={baseline.rows[0]} usage={entry.id}/>}
-      </details>)}
+      </Disclosure>)}
     </div>)}
     <div className="workspace-line">
       <More page={direct} label="直接影响"/><More page={risks} label="契约风险"/>
@@ -202,12 +203,12 @@ export function PublishedImpact({service,context,selection,symbol,symbolGrant,sy
   return <div className="workspace-content">
     {!changes.length?<Notice>暂无变更</Notice>:<>
       <div className="workspace-line">
-        <Field label="变更集" value={valid?selection:''} onChange={event=>
-          navigate({page:'impact',context:scope,selection:event.target.value||undefined})}>
-          <option value="">选择变更</option>
-          {changes.map(id=><option value={id} key={id}>变更 {id}</option>)}
+        <Field label="变更集" value={valid?selection:''} onValueChange={nextValue=>
+          navigate({page:'impact',context:scope,selection:nextValue||undefined})}>
+          <Field.Option value="">选择变更</Field.Option>
+          {changes.map(id=><Field.Option value={id} key={id}>变更 {id}</Field.Option>)}
         </Field>
-        {valid&&<button onClick={()=>navigate({page:'compare',context:scope,selection})}>查看变化来源</button>}
+        {valid&&<UiButton onClick={()=>navigate({page:'compare',context:scope,selection})}>查看变化来源</UiButton>}
       </div>
       {valid?<div key={JSON.stringify([workspace,release,selection])}>
         <Uses service={service} scope={scope} change={selection} symbol={symbol} symbolGrant={symbolGrant} syntax={syntax}/>
@@ -222,8 +223,8 @@ function Review({change,...props}:Scope&{change:string}){
   const [relation,choose]=useState<Additional>()
   return <>
     <div className="workspace-line">
-      {(['R51','R52','R64'] as const).map(r=><button key={r} aria-pressed={relation===r}
-        onClick={()=>choose(relation===r?undefined:r)}>{labels[r]}</button>)}
+      {(['R51','R52','R64'] as const).map(r=><UiButton key={r} aria-pressed={relation===r}
+        onClick={()=>choose(relation===r?undefined:r)}>{labels[r]}</UiButton>)}
     </div>
     {relation&&<Related {...props} relation={relation} id={change}/>}
   </>

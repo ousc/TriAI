@@ -1,0 +1,37 @@
+.pr-graph {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  padding: 12px 0;
+}
+.pr-graph [data-disclosure] {
+  min-width: 0;
+  margin: 3px 0 3px 10px;
+}
+.pr-graph .pr-link-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 0;
+}
+.pr-graph .pr-link-row button:not([data-citation-chip]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pr-graph .pr-link-row button bdi {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 32ch;
+}
+.pr-graph .pr-link-row span {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}

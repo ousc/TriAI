@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import { useMemo, useState, type PointerEvent } from 'react'
 import type { Release } from '../../api/contracts'
 import { navigate } from '../../navigation/routes'
@@ -16,8 +17,9 @@ function percent(value:bigint, span:bigint) {
   return Number(value * 10000n / span)/100
 }
 
-function ClockGroup({events,selected,select}: {
-  events:TimedEvent[]; selected?:TimedEvent; select:(event:TimedEvent)=>void
+// Timing can also be viewed before a trace has published evidence.
+export function ClockGroup<T extends Omit<TimedEvent,'honey'|'coverage'>>({events,selected,select}: {
+  events:T[]; selected?:T; select:(event:T)=>void
 }) {
   const [first] = events
   const min = BigInt(first.start)
@@ -41,7 +43,7 @@ function ClockGroup({events,selected,select}: {
     setEdge(undefined)
   }
   const ordered=useMemo(()=>{
-    const lanes = new Map<string,TimedEvent[]>()
+    const lanes = new Map<string,T[]>()
     for (const event of events) {
       if (BigInt(event.end) < lo || BigInt(event.start) > hi) continue
       const key = JSON.stringify([event.instance,event.process,event.thread])
@@ -55,15 +57,15 @@ function ClockGroup({events,selected,select}: {
   return <div className="clock-group">
     <div className="workspace-line">
       <h3>批次 {first.run} · 时钟 {first.clock}</h3>
-      <button disabled={span < 2n} onClick={() => {
+      <UiButton disabled={span < 2n} onClick={() => {
         const width = span / 2n
         const center = selected && events.includes(selected) ? BigInt(selected.start) : lo + span / 2n
         let start = center - width / 2n
         if (start < lo) start = lo
         if (start + width > hi) start = hi-width
         setZoom([start,start+width])
-      }}>放大</button>
-      <button disabled={!zoom} onClick={() => setZoom(undefined)}>恢复全段</button>
+      }}>放大</UiButton>
+      <UiButton disabled={!zoom} onClick={() => setZoom(undefined)}>恢复全段</UiButton>
     </div>
     <small>基准时间 · {String(min)} ns</small>
     <div className="time-ruler" onPointerDown={e => {
@@ -84,7 +86,7 @@ function ClockGroup({events,selected,select}: {
         return <div key={event.id} data-read-row={position}>
           {(!previous || event.instance!==previous.instance || event.process!==previous.process || event.thread!==previous.thread) &&
             <small>{event.instance!==undefined&&<>实例 {event.instance} · </>}进程 {event.process} · 线程 {event.thread}</small>}
-          <button className="time-event" data-read-index={position} aria-pressed={selected === event}
+          <UiButton className="time-event" data-read-index={position} aria-pressed={selected === event}
           onKeyDown={e => {
             if (composing(e.nativeEvent) || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
             const next=position+(e.key==='ArrowDown'?1:-1)
@@ -93,7 +95,7 @@ function ClockGroup({events,selected,select}: {
           }} onClick={() => select(event)}>
           <span>{event.name} · {event.id} · {String(BigInt(event.end)-BigInt(event.start))} ns</span>
           <span aria-hidden="true" className="time-track"><i style={{left:'min('+left+'%, calc(100% - 3px))',width:right-left+'%'}}/></span>
-        </button></div>
+        </UiButton></div>
       })}
     </div></div>
   </div>
@@ -104,14 +106,14 @@ function TextRows({events,select,selected}:{events:readonly TimedEvent[];select:
   return <div {...list.frame} aria-label="事件文本列表"><ol start={list.start+1} style={list.spacer}>
     {list.rows.map((event,index)=><li key={JSON.stringify([event.run,event.clock,event.id])}
       data-read-row={list.start+index} aria-posinset={list.start+index+1} aria-setsize={events.length}>
-      <button data-read-index={list.start+index} aria-pressed={selected===event} onClick={()=>select(event)}
+      <UiButton data-read-index={list.start+index} aria-pressed={selected===event} onClick={()=>select(event)}
         onKeyDown={e=>{
           if (composing(e.nativeEvent) || (e.key!=='ArrowUp' && e.key!=='ArrowDown')) return
           e.preventDefault()
           const next=list.start+index+(e.key==='ArrowDown'?1:-1)
           if(events[next]){list.focus(next,'');select(events[next])}
         }}>批次 {event.run} · {event.clock} · {event.instance!==undefined&&<>实例 {event.instance} · </>}进程 {event.process} · 线程 {event.thread} ·
-        {event.name} · {event.id} · {event.start} 到 {event.end} ns</button>
+        {event.name} · {event.id} · {event.start} 到 {event.end} ns</UiButton>
     </li>)}</ol></div>
 }
 export function EventTimeline({context,events}: {context:Release;events:readonly TimedEvent[]}) {
@@ -151,7 +153,7 @@ function Timeline({context,events}: {context:Release;events:readonly TimedEvent[
       selected={selected} select={select}/>)}
     {selected && <div className="repository-row">
       <strong>选中事件 · {selected.name} · {selected.id}</strong>
-      <button onClick={() => navigate({page:'honey',context,selection:selected.honey})}>查看运行蜜</button>
+      <UiButton onClick={() => navigate({page:'honey',context,selection:selected.honey})}>查看运行蜜</UiButton>
       {verified && <CoverageDetail report={verified} locate={id => {
         const match = endpoint(id)
         if (match) {select(match);reset(n=>n+1)}

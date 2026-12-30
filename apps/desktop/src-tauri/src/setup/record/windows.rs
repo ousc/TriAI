@@ -69,7 +69,12 @@ struct Locked {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Purpose { Selection, Initial }
+enum Purpose { Selection, Initial, Imports }
+
+pub(super) fn with_imports<T>(path: &Path, action: impl FnOnce() -> Reply<T>) -> Reply<T> {
+    let _guard = directory(path, true, Purpose::Imports)?.ok_or(IO)?;
+    action()
+}
 
 fn volume(file: &File) -> Reply<u64> {
     let mut id = FILE_ID_INFO::default();
@@ -84,7 +89,7 @@ fn directory(path: &Path, create: bool, purpose: Purpose) -> Reply<Option<Locked
     let path = local_path(path.to_str().ok_or(IO)?).map_err(|_| IO)?;
     let mut current = PathBuf::from(&path[..7]);
     local_drive(path.as_bytes()[4]).map_err(|_| IO)?;
-    let private = Private::new()?;
+    let private = if purpose == Purpose::Imports { Private::imports()? } else { Private::new()? };
     let mut handles = Vec::new();
     let mut drive = None;
     let mut parts = std::iter::once(None).chain(path[7..].split('\\').map(Some)).peekable();

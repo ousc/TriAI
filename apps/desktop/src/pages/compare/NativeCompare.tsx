@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
 import {ArrowLeftRight,ChevronDown,GitCompare,RefreshCw} from 'lucide-react'
 import {ServiceError,type Release,type Service} from '../../api/contracts'
@@ -208,9 +209,9 @@ function Differences({workspace,release,other,read,scope,initialFilter,rememberP
   })
   return <>
     <div className="workspace-line">
-      <Field label="差异类型" value={filter} onChange={event=>setFilter(event.target.value)}>
-        <option value="">全部</option>
-        {Object.entries(rules).map(([rule,[label]])=><option value={rule} key={rule}>{label}</option>)}
+      <Field label="差异类型" value={filter} onValueChange={nextValue=>setFilter(nextValue)}>
+        <Field.Option value="">全部</Field.Option>
+        {Object.entries(rules).map(([rule,[label]])=><Field.Option value={rule} key={rule}>{label}</Field.Option>)}
       </Field>
       <span role="status">{page.busy?'读取差异…':'已载入 '+page.rows.length+' 条 · 显示 '+rows.length+' 条'}</span>
     </div>
@@ -237,7 +238,7 @@ function Differences({workspace,release,other,read,scope,initialFilter,rememberP
         </tr>)}</tbody>
       </table>
     </div>:!page.busy&&<Notice>{page.cursor?'已载入的差异中没有匹配项。':filter?'没有匹配项。':'未返回差异记录。'}</Notice>}
-    {page.cursor&&<button disabled={page.busy} onClick={page.more}><ChevronDown aria-hidden="true"/>更多差异</button>}
+    {page.cursor&&<UiButton disabled={page.busy} onClick={page.more}><ChevronDown aria-hidden="true"/>更多差异</UiButton>}
   </>
 }
 
@@ -269,16 +270,16 @@ function SelectPair({context,history,read,session,source,service}:{context:Relea
   function exchange(){restoreFilter('');baseline(right);destination(left)}
   return <>
     <div className="workspace-line">
-      <Field label="基线发布" value={left} onChange={event=>{restoreFilter('');baseline(event.target.value)}}>
-        {releases.map(id=><option key={id} value={id}>{id}</option>)}
+      <Field label="基线发布" value={left} onValueChange={nextValue=>{restoreFilter('');baseline(nextValue)}}>
+        {releases.map(id=><Field.Option key={id} value={id}>{id}</Field.Option>)}
       </Field>
-      <button disabled={!selected} onClick={exchange}><ArrowLeftRight aria-hidden="true"/>交换方向</button>
-      <Field label="目标发布" value={right} disabled={releases.length<2} onChange={event=>{restoreFilter('');destination(event.target.value)}}>
-        <option value="">选择发布</option>
-        {releases.map(id=><option key={id} value={id}>{id}</option>)}
+      <UiButton disabled={!selected} onClick={exchange}><ArrowLeftRight aria-hidden="true"/>交换方向</UiButton>
+      <Field label="目标发布" value={right} disabled={releases.length<2} onValueChange={nextValue=>{restoreFilter('');destination(nextValue)}}>
+        <Field.Option value="">选择发布</Field.Option>
+        {releases.map(id=><Field.Option key={id} value={id}>{id}</Field.Option>)}
       </Field>
-      {page.cursor&&<button disabled={page.busy} onClick={page.more}><ChevronDown aria-hidden="true"/>更多发布</button>}
-      <button disabled={page.busy} onClick={restart}><RefreshCw aria-hidden="true"/>刷新历史</button>
+      {page.cursor&&<UiButton disabled={page.busy} onClick={page.more}><ChevronDown aria-hidden="true"/>更多发布</UiButton>}
+      <UiButton disabled={page.busy} onClick={restart}><RefreshCw aria-hidden="true"/>刷新历史</UiButton>
     </div>
     {page.busy&&<Notice>读取发布历史…</Notice>}
     {!page.busy&&!page.cursor&&releases.length===1&&<Notice>没有其他已授权发布。</Notice>}

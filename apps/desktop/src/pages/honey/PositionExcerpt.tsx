@@ -1,3 +1,4 @@
+import {Button as UiButton} from '../../components/ui/Button'
 import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ChevronUp,FileCode2,RefreshCw,X} from 'lucide-react'
 import {ServiceError,type Release,type Service} from '../../api/contracts'
@@ -108,10 +109,10 @@ export function PositionExcerpt({context,hit,subject,description,service}:Props)
     event.preventDefault()
     close()
   }}>
-    <button type="button" ref={trigger} aria-describedby={description} aria-expanded={expanded}
+    <UiButton type="button" ref={trigger} aria-describedby={description} aria-expanded={expanded}
       aria-controls={expanded?panel:undefined} onClick={()=>expanded?close():void load()}>
       {expanded?<ChevronUp aria-hidden/>:<FileCode2 aria-hidden/>}{expanded?'收起原文':'查看原文'}
-    </button>
+    </UiButton>
     {expanded&&(typeof state==='object'?<>
       {service&&<ByteRange {...state}/>}
       <div ref={fragment} className="reader-excerpt" id={panel} role="region" tabIndex={0} aria-label={'位置原文 · '+subject.entity}>
@@ -120,10 +121,10 @@ export function PositionExcerpt({context,hit,subject,description,service}:Props)
       <div id={panel} className="reader-excerpt-actions">
         {state==='busy'?<>
           <Loader className="reader-loader" title="正在读取原文…" size="sm"/>
-          <button type="button" onClick={close}><X aria-hidden/>取消读取</button>
+          <UiButton type="button" onClick={close}><X aria-hidden/>取消读取</UiButton>
         </>:<>
           <Notice tone="error">原文不可用</Notice>
-          <button type="button" onClick={()=>{trigger.current?.focus();void load()}}><RefreshCw aria-hidden/>重试</button>
+          <UiButton type="button" onClick={()=>{trigger.current?.focus();void load()}}><RefreshCw aria-hidden/>重试</UiButton>
         </>}
       </div>)}
   </div>

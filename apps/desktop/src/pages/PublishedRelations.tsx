@@ -1,3 +1,5 @@
+import {Button as UiButton} from '../components/ui/Button'
+import { Select } from '@/components/ui/Select'
 import {useEffect,useId,useRef,useState} from 'react'
 import {ServiceError,type Context,type ErrorCode,type Release,type Service} from '../api/contracts'
 import {navigate} from '../navigation/routes'
@@ -13,8 +15,8 @@ import AIDiffReview,{ChangeBar,type DiffLine} from '../components/kokonutui/ai-d
 
 type Projection={label:string; columns:string[]; states?:string[]}
 const columns={
-  R01:{label:'锁定修订',columns:['工作区','仓库','修订']},
-  R02:{label:'依赖修订',columns:['工作区','模块','依赖','修订']},
+  R01:{label:'当前提交',columns:['工作区','仓库','修订']},
+  R02:{label:'依赖版本',columns:['工作区','模块','依赖','修订']},
   R48:{label:'比较清单',columns:['变更','基线快照','目标快照']},
   R51:{label:'主张变化',columns:['变更','主张','变化'],states:['撤回','新增','依据改变']},
   R54:{label:'差异来源',columns:['变更','主张','蜜']},
@@ -87,7 +89,7 @@ function ExplainRow({scope,service,relation,args,remember,description}:{
     }
   }
   if(failed) return <Feedback code={failed} retry={open}/>
-  return <button data-explain="" aria-describedby={description} disabled={busy} onClick={open}>{busy?'核对中…':'查看蜜'}</button>
+  return <UiButton data-explain="" aria-describedby={description} disabled={busy} onClick={open}>{busy?'核对中…':'查看蜜'}</UiButton>
 }
 
 function Table({context,service,relation,change}:{context:Context;service:Service;relation:Relation;change:string}) {
@@ -140,20 +142,20 @@ function Table({context,service,relation,change}:{context:Context;service:Servic
         <td><div className="aux-line"><ExplainRow scope={scope} service={service} relation={relation} args={row}
           remember={remember} description={row.map((_,i)=>prefix+'-'+n+'-'+i).join(' ')}/>
           {schema.columns[0]==='变更'&&context.changes.includes(row[0])&&<>
-            <button onClick={()=>navigate({page:'impact',context:scope,selection:row[0]})}>查看影响</button>
-            <button onClick={()=>navigate({page:relation==='R64'?'compare':'review',context:scope,selection:row[0]})}>
+            <UiButton onClick={()=>navigate({page:'impact',context:scope,selection:row[0]})}>查看影响</UiButton>
+            <UiButton onClick={()=>navigate({page:relation==='R64'?'compare':'review',context:scope,selection:row[0]})}>
               {relation==='R64'?'查看差异':'复核文档'}
-            </button>
+            </UiButton>
           </>}
         </div></td>
       </tr>)}</tbody>
     </table></div>}
     {page.busy ? <div className="aux-line">
       <Loader title="正在读取…" size="sm" className="flex-row p-0"/>
-      <button onClick={page.cancel}>取消读取</button>
+      <UiButton onClick={page.cancel}>取消读取</UiButton>
     </div> :
       page.failure ? <Feedback code={page.failure} retry={page.more}/> :
-      page.cursor ? <button onClick={page.more}>加载更多</button> :
+      page.cursor ? <UiButton onClick={page.more}>加载更多</UiButton> :
       !page.rows.length && <EmptyRelation relation={relation}/>}
   </>
 }
@@ -165,16 +167,15 @@ export function PublishedRelations({page,context,service,selection}:Props) {
   const valid=!change || context.changes.includes(change)
   const {workspace,release}=context
   return <div className="aux">
-    <p>发布 {release} · 只读</p>
     <div className="aux-line">
-      {choices.map(id=><button key={id} onClick={()=>choose(id)} aria-pressed={id===relation}>{columns[id].label}</button>)}
+      {choices.map(id=><UiButton key={id} onClick={()=>choose(id)} aria-pressed={id===relation}>{columns[id].label}</UiButton>)}
       {columns[relation].columns[0]==='变更' && <label>变更集
-        <select className="field" value={change??''} onChange={event=>navigate({page,context:{workspace,release},
-          selection:event.target.value||undefined})}>
-          <option value="">全部变更</option>
-          {!valid && <option value={change}>未登记</option>}
-          {context.changes.map(id=><option key={id}>{id}</option>)}
-        </select></label>}
+        <Select aria-label="变更集" value={change??''} onValueChange={nextValue=>navigate({page,context:{workspace,release},
+          selection:nextValue||undefined})}>
+          <Select.Option value="">全部变更</Select.Option>
+          {!valid && <Select.Option value={change}>未登记</Select.Option>}
+          {context.changes.map(id=><Select.Option key={id}>{id}</Select.Option>)}
+        </Select></label>}
     </div>
     {valid || columns[relation].columns[0]!=='变更'?
       <Table key={relation} context={context} service={service} relation={relation} change={change??''}/> :

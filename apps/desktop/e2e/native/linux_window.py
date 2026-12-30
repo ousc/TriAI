@@ -48,7 +48,7 @@ def inspect_window(app, atspi):
                 name = node.get_name() or ""
                 # WebKitGTK can expose the HTML root as a titled text document.
                 document |= role == atspi.Role.DOCUMENT_WEB or (
-                    role == atspi.Role.DOCUMENT_TEXT and name == "triAI · 代码知识库"
+                    role == atspi.Role.DOCUMENT_TEXT and name == "TriAI · 代码知识库"
                 )
                 retry |= role == atspi.Role.PUSH_BUTTON and name == "重试"
                 text = node.get_text_iface()
