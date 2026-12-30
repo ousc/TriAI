@@ -1,3 +1,4 @@
+import {PublicMap} from './PublicMap'
 import {OpenArchitecture} from '../pages/architecture/OpenArchitecture'
 import {App} from '../App'
 import {RemoteSettings,useRemote} from '../pages/settings/Remote'
@@ -9,6 +10,11 @@ import './web.css'
 // Only the HTTP session can enter the published reader. No dev bridge,
 // local repository picker or desktop agent is started by this entry point.
 export function WebApp(){
+  const digest=document.querySelector<HTMLMetaElement>('meta[name="triai-atlas"]')?.content
+  return digest?<PublicMap digest={digest}/>:<SessionEntry/>
+}
+
+function SessionEntry(){
   const remote=useRemote()
   const offline=import.meta.env.VITE_TRIAI_OFFLINE==='1'
   if(remote)return <App key={remote.generation} native={remote.session}/>

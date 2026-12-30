@@ -26,3 +26,10 @@ main.workspace-shell[data-browser]:has(>.preview-side) {--bar-clearance:0px}
 .web-login .web-offline[data-standalone=true] button {height:38px;padding-inline:22px;border:0;background:#296bd3;color:white;gap:8px}
 .web-login .web-offline[data-standalone=true] button:hover {background:#225cb9}
 .web-login .web-offline p {margin:0;color:#5e6b80;font-size:13px}
+
+.public-map {height:100dvh;background:#fff;color:#202d40;display:grid;grid-template-rows:52px minmax(0,1fr)}
+.public-map>header {display:flex;align-items:center;gap:8px;padding:0 16px;font-size:18px;font-weight:700}
+.public-map>header .download-client {margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.public-map>:is([role=status],[role=alert]) {margin:auto;display:grid;justify-items:center;gap:12px;font-size:14px}
+.public-map>.knowledge-map>.ar-row {padding:8px 16px;overflow-wrap:anywhere}
+.public-map>.knowledge-map .repo-map:not([data-expanded=true]) {height:calc(100dvh - 52px);border-radius:0;border-width:1px 0 0}

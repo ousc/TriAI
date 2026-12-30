@@ -13,6 +13,12 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [...(mode==="browser"?[localBridge()]:[]), tailwindcss(), {
     name: 'exclude-sample-from-desktop',
+    transformIndexHtml() {
+      const digest = process.env.VITE_TRIAI_PUBLIC_ATLAS
+      if (mode !== 'web' || !digest) return
+      if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('Expected a SHA-256 digest for the public atlas')
+      return [{tag:'meta', attrs:{name:'triai-atlas',content:digest}, injectTo:'head'}]
+    },
     generateBundle(_, bundle) {
       if (mode === 'sample') return
       const required = new Set(['loader','action-search-bar','ai-file-tree','ai-citations','ai-sources','ai-diff-review',
