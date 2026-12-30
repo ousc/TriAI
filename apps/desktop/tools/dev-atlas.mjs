@@ -41,6 +41,11 @@ export async function atlas(session,args){
   const p=byName.get(repo)
   if(!p||!scoped.has(p)||p.commit!==commit||!allowed(p,path)||args.url&&args.url!==p.url)fail('FORBIDDEN')
  }
+ let focus
+ if(args.architectureRepo!==undefined||args.architectureCommit!==undefined){
+  focus=byName.get(args.architectureRepo)
+  if(!focus||!scoped.has(focus)||focus.commit!==args.architectureCommit||path!=null)fail('FORBIDDEN')
+ }
  const id=createHash('sha256').update(JSON.stringify([pins.map(identity).sort(),selected.map(identity).sort()])).digest('hex')
  if(release&&release!==id)fail('STALE')
  const check=()=>{if(local!==session.local)fail('STALE')}
@@ -65,5 +70,23 @@ export async function atlas(session,args){
   const entry=byName.get(point.repo)
   return scoped.has(entry)&&entry.commit===point.commit&&allowed(entry,point.path)
  }))
- return {...page,items,release:id,repositories}
+ let layer
+ if(focus&&!offset){
+  const entry=[...local.values()].find(e=>e.item.name===focus.repo)
+  const current=()=>{
+   check()
+   if(![...local.values()].includes(entry)||entry.item.name!==focus.repo||entry.item.url!==focus.url||
+      (entry.offline??entry.repo)!==focus.cwd||
+      !entry.item.branches.some(b=>b.name===focus.branch&&b.commit===focus.commit)||
+      JSON.stringify(normalizeDirs(entry.item.includeDirs))!==JSON.stringify(focus.includeDirs))fail('STALE')
+  }
+  const {liveArchitecture}=await import('./dev-architecture.mjs')
+  current()
+  const manifest=repositories.find(r=>r.repo===focus.repo)
+  if(manifest.files.some(path=>!allowed(focus,path)))fail('FORBIDDEN')
+  layer=await liveArchitecture(entry,manifest,current)
+  current()
+  if(layer.incomplete)page.warnings=[...page.warnings,'部分架构来源暂不可用']
+ }
+ return {...page,...layer,items,release:id,repositories}
 }
