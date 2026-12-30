@@ -320,11 +320,11 @@ function StackBrowser({model,onOpen,onFile,renderReview}:StackProps){
       <header>
         <h2>{model.repo}</h2>
         {summary&&<p>{summary}{summarySource&&<Button variant="ghost" aria-label="查看仓库说明" onClick={()=>onOpen(summarySource)}><ArrowUpRight/></Button>}</p>}
-        {(trail.length>0||selected)&&<nav className="cs-crumb">
+        {(trail.length>0||selected)&&<div className="cs-crumb" role="navigation" aria-label="架构层级">
           <Button variant="ghost" onClick={()=>{visit([]);set('')}}>总览</Button>
           {trail.map((id,i)=><Button key={id} variant="ghost" onClick={()=>{visit(trail.slice(0,i+1));set('')}}>
             <ChevronRight/>{model.hierarchy?.nodes.get(id)?.name}</Button>)}
-        </nav>}
+        </div>}
         {parent&&parent.sources.length>0&&<div><Button variant="ghost" onClick={()=>onOpen(parent.sources[0])}>查看来源<ArrowUpRight/></Button></div>}
         {current&&<LinkEvidence links={index.conditions} id={current} onOpen={onOpen}/>}
       </header>

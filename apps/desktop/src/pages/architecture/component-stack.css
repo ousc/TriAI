@@ -11,7 +11,7 @@
 .cs-sheet * {box-sizing:border-box}
 .cs-sheet header {display:flex;flex-direction:column;gap:5px;align-items:start;margin:0 0 20px;background:none;border:0;height:auto;padding:0}
 .cs-sheet h2 {font:550 clamp(23px,2.5cqw,34px)/1.15 var(--cs-mono);overflow-wrap:anywhere;margin:0}
-.cs-sheet header div {display:flex;align-items:center;gap:7px;color:#55534f;font-size:14px}
+.cs-sheet header div:not(.cs-crumb) {display:flex;align-items:center;gap:7px;color:#55534f;font-size:14px}
 .cs-sheet header svg {width:17px;height:17px}
 .cs-sheet code {font-family:var(--cs-mono)}
 .cs-scene {position:relative;width:100%;margin:0 0 30px}
@@ -68,7 +68,7 @@
  .cs-features {padding:6px 8px}
  .cs-sheet .cs-features button[data-slot=button] {padding:0 3px;font-size:11px}
 }
-.cs-sheet header div button[data-slot=button] {width:auto;font-size:13px;text-decoration:underline;padding:0 5px}
+.cs-sheet header div:not(.cs-crumb) button[data-slot=button] {width:auto;font-size:13px;text-decoration:underline;padding:0 5px}
 .cs-sheet .cs-scene {display:flex;flex-direction:column;gap:8px;min-width:0}
 .cs-rail {position:relative;min-width:0}
 .cs-rail button[data-slot=button].cs-step {position:absolute;left:-16px;top:50%;transform:translateY(-50%);z-index:2;background:#fff;border:1px solid var(--cs-ink);width:28px;height:32px;padding:5px;justify-content:center;border-radius:20px}
@@ -78,7 +78,7 @@
 .cs-overview .cs-features h4 {font-size:14px}
 .cs-overview .cs-features>div {gap:7px;flex-wrap:wrap}
 .cs-overview .cs-features button[data-slot=button] {font-size:14px;padding:5px 10px}
-.cs-crumb {display:flex;gap:3px;flex-wrap:wrap;align-items:center}
+.cs-sheet .cs-crumb {display:flex;max-width:100%;gap:3px;flex-wrap:wrap;align-items:center}
 .cs-crumb button[data-slot=button] {width:auto}
 .cs-crumb button[data-slot=button]:last-child {font-weight:600}
 .cs-track {display:flex;justify-content:safe center;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:4px;gap:16px;align-items:stretch;padding:16px 4px;scrollbar-width:thin;scrollbar-color:#bfb6a8 transparent}
