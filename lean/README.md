@@ -2,7 +2,7 @@
 
 [在线设计与证明进度](https://triai-code-knowledge-atlas.toasty-hippo-0960.chatgpt.site/#proofs) · [证明边界](#scopeLean) · [知识库正文](#map) · [Agent 与增量更新](#agent)
 
-以 [v1 系统规范](../spec/README.md) 为实现入口。当前源码含 162 个基础签名、425 个参数位置与 459 条定理声明。其中 429 条涉及 85 项关系的求值和读取范围、组合查询、更新与离线回答，另有 30 条检验[行为组合与生成集](../spec/composition.md)，包括 Worker 监听器的两轮观测。组合定理从给定单步语义开始，System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
+以 [v1 系统规范](../spec/README.md) 为实现入口。当前源码含 162 个基础签名、425 个参数位置与 487 条定理声明。其中 429 条涉及 85 项关系的求值和读取范围、组合查询、更新与离线回答，另有 30 条检验[行为组合与生成集](../spec/composition.md)，包括 Worker 监听器的两轮观测。14 条覆盖[版本直达、路径无关与离线重放](../spec/history.md)，含端点无法恢复演化的反证。另有 14 条检验[架构投影、配对、产物与增量边界](../spec/architecture.md)，见 [Architecture.lean](TriAI/Architecture.lean)。组合定理从给定单步语义开始，System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
 
 ## 如何复查
 
@@ -16,13 +16,14 @@ bash check.sh
 lake env lean --run Demo.lean
 ```
 
-[TriAI.lean](TriAI.lean) 导入全部模块。[check.sh](check.sh) 逐文件将警告视为错误，并逐项执行 `#print axioms`。[audit.txt](audit.txt) 保留主分支的 457 条历史审计记录，其中 30 条涉及行为组合与生成集。本分支修改了 R68、R69 及读取范围，新增两条审核不变量，尚未重新审计。[Demo.lean](Demo.lean) 会先检查 12 组审核样本和一组增量序列，失败时抛出错误，成功后沿用原有六行输出。新规则、证明及示例需在 Lean 4.19.0 下重新执行上述检查。部分定理使用经典选择、命题外延和商类型公理。无占位证明。
+[TriAI.lean](TriAI.lean) 导入全部模块。[check.sh](check.sh) 逐文件将警告视为错误，并逐项执行 `#print axioms`。[audit.txt](audit.txt) 保留主分支的 485 条历史审计记录，其中 30 条涉及行为组合与生成集。本分支修改了 R68、R69 及读取范围，新增两条审核不变量，尚未重新审计。[Demo.lean](Demo.lean) 会先检查 12 组审核样本和一组增量序列，失败时抛出错误，成功后沿用原有六行输出。新规则、证明及示例需在 Lean 4.19.0 下重新执行上述检查。部分定理使用经典选择、命题外延和商类型公理。无占位证明。
 
 ## 证明索引
 
 | 模块 | 范围 | 定理数 |
 | --- | --- | --- |
 | [Agent.lean](TriAI/Agent.lean) | 冻结提议 | 9 |
+| [Architecture.lean](TriAI/Architecture.lean) | 架构投影、配对、产物与增量边界 | 14 |
 | [Balanced.lean](TriAI/Balanced.lean) | 配对调用与返回 | 14 |
 | [Binding.lean](TriAI/Binding.lean) | 候选、唯一绑定与参数 | 13 |
 | [Business.lean](TriAI/Business.lean) | 原子与组合查询 | 4 |
@@ -41,6 +42,7 @@ lake env lean --run Demo.lean
 | [E2EH.lean](TriAI/E2EH.lean) | R81、R82、R85 | 10 |
 | [FieldWitness.lean](TriAI/FieldWitness.lean) | 基础列删除见证 | 13 |
 | [GeneratorClosure.lean](TriAI/GeneratorClosure.lean) | 组合闭包、最小击中集与下界证书 | 12 |
+| [History.lean](TriAI/History.lean) | 跨版本更新、离线重放与演化限制 | 14 |
 | [Horn.lean](TriAI/Horn.lean) | 多前提推导与证书 | 11 |
 | [Incremental.lean](TriAI/Incremental.lean) | 增量一致性 | 8 |
 | [Information.lean](TriAI/Information.lean) | 信息可恢复性 | 10 |
@@ -91,6 +93,8 @@ lake env lean --run Demo.lean
 **FieldWitness**　`noDecoder`、`refWorkspace`、`refRepo`、`refRevision`、`requestClient`、`pickedRequest`、`parentChild`、`parentRevision`、`fileBlob`、`positionId`、`positionFile`、`requiredFlagValue`、`suppliedFlagValue`
 
 **GeneratorClosure**　`closed_generated`、`least`、`monotone`、`idempotent`、`complete_hits`、`separation`、`complete_iff_hits`、`impossible`、`minimum_iff_minimum_hitting_set`、`certify_minimum`、`packing_lower_bound`、`certify_by_packing`
+
+**History**　`exact_delta`、`restore`、`scans`、`validity`、`answers`、`jump`、`same_result`、`direct`、`via`、`to_meaning`、`replay_input`、`offline_direct`、`offline_via`、`endpoints_insufficient`
 
 **Horn**　`readyIff`、`planChecks`、`explainChecks`、`checkedSound`、`replayIncludes`、`missingDrops`、`planClosed`、`saturationClosed`、`saturationIff`、`certificateIff`、`planBound`
 

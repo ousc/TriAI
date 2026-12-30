@@ -5,6 +5,12 @@
 | 规范入口 | 实现时使用 |
 |---|---|
 | [从仓库清单自动生产知识](production.md) | 15 个场景的确定性提取、定制 Agent、验证与增量维护，含插件合同与无人值守验收 |
+| [仓库与系统架构恢复](architecture.md) | AR01–09 的组件、能力、跨仓契约、产品组成、视图和演化，含 14 项 Lean 定理的适用范围 |
+| [过程式文档与构建追踪](procedural-documents.md) | 从指导步骤跨仓追到参数、产物和实际执行，含 [BP1 验收](procedure-validation.md) |
+| [版本状态、差异与知识演化](history.md) | 离线归档、历史重算、跨分支比较、逐边演化与证明边界 |
+| [规范概念、条款与实现的双向追踪](traceability.md) | 跨章归集、语义判断点、标准库反查、预算与[四仓验收](traceability-validation.md) |
+| [VArray 公开自测](varray-selftest.md) | 100 项断言、合格门槛与[参考计分器](varray_score.py) |
+| [自然语言约束与程序判断](constraint-alignment.md) | 复用调用链、对齐操作数与结果、区分局部检查和全路径覆盖，附[源码验收](constraint-alignment-cases.md) |
 | [逻辑输入](schema.md) | 162 个逻辑关系的有序列、唯一键和反向依赖 |
 | [关系](relations.md) | R01–R85 参数、成立条件、读取表、逐条证明 |
 | [程序行为的组合与验证](composition.md) | 从单步语义验证递归摘要、排除循环自证、检验最小生成集 |
