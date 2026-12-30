@@ -8,7 +8,7 @@ use super::{Evidence, Fact, File, digest};
 use crate::production::alignment::{self, points};
 use std::collections::{BTreeMap as Map, BTreeSet as Set};
 
-const VERSION: &str = "architecture-role/1";
+const VERSION: &str = "architecture-role/2";
 const MAX_BYTES: usize = 262144;
 const BUDGET: usize = 24;
 
@@ -608,7 +608,8 @@ pub fn capabilities(facts: &[Fact], out: &mut Vec<Fact>) {
             "instruction" => (f.object.as_str(), "instruction", "documentation"),
             "product" => match (attr(f, "facet"), attr(f, "action")) {
                 ("document", _) => ("描述产品组成", "instruction", "documentation"),
-                ("archive", "member") => ("归档包含成员", "archive", "archive"),
+                // Membership is an AR06 inventory fact, not an entry-to-effect path.
+                ("archive", _) => continue,
                 (_, "pack") => ("打包规则", "pack", "static_recipe"),
                 (_, "install") => ("安装规则", "install", "static_recipe"),
                 _ => continue,
@@ -699,6 +700,16 @@ pub fn capabilities(facts: &[Fact], out: &mut Vec<Fact>) {
         if f.kind == "product" && !attr(f, "component").is_empty() {
             c.subject = attr(f, "component").into()
         }
+        if c.status == "verified"
+            && f.kind == "operation"
+            && (action.trim().is_empty()
+                || input.trim().is_empty()
+                || output.trim().is_empty()
+                || attr(f, "output").trim().is_empty())
+        {
+            c.status = "unknown".into();
+            c.gap = "missing input, operation or output binding".into();
+        }
         if level == "port_candidate" {
             c.status = "candidate".into();
             c.gap = "resource port alone does not prove an entry path".into();
@@ -778,17 +789,26 @@ fn describe(f: &Fact) -> Option<(&str, &str, bool)> {
             "observed_success" | "observed_failure" if f.status == "verified" => {
                 (&f.object, "runtime", true)
             }
-            "archive" => ("归档内容", "archive", false),
+            "archive" => return None,
             "documentation" => return None,
             _ => (&f.object, "hypothesis", false),
         }),
         _ => None,
     }
 }
+fn resource(f: &Fact) -> &str {
+    ["resource", "resource_key", "output"]
+        .into_iter()
+        .map(|k| attr(f, k))
+        .find(|s| !s.trim().is_empty())
+        .unwrap_or_default()
+}
 fn summary(f: &Fact, label: &str, layer: &str) -> String {
     let value = match layer {
         "documentation" => abridge(&f.evidence[0].text),
-        "structure" if f.kind == "contract" => format!("{} → {}", f.subject, f.object),
+        "structure" if f.kind == "contract" => {
+            return format!("声明对接「{}」，未确认实际链接或使用", resource(f));
+        }
         "hypothesis" => abridge(attr(f, "entry")),
         _ => abridge(attr(f, "output")),
     };
@@ -796,7 +816,6 @@ fn summary(f: &Fact, label: &str, layer: &str) -> String {
         "documentation" => format!("包含{label}「{value}」"),
         "hypothesis" => format!("可能涉及{label}「{value}」，入口或执行路径待核实"),
         "runtime" => format!("单次观测到{label}「{value}」"),
-        "archive" => format!("归档中包含「{value}」"),
         _ => format!("存在{label}「{value}」的结构依据"),
     }
 }
@@ -824,13 +843,25 @@ pub fn roles(facts: &[Fact], out: &mut Vec<Fact>) {
                 layer,
                 tier,
                 subject,
+                if f.kind == "contract" {
+                    Some((
+                        &f.target_repo,
+                        &f.object,
+                        resource(f),
+                        attr(f, "scope"),
+                        attr(f, "consumer_target"),
+                        attr(f, "label"),
+                    ))
+                } else {
+                    None
+                },
                 &f.condition,
                 &f.status,
             ))
             .or_default()
             .push(f)
     }
-    for ((_, _, _, label, layer, tier, subject, _, _), mut sources) in buckets {
+    for ((_, _, _, label, layer, tier, subject, _, _, _), mut sources) in buckets {
         sources.sort_unstable();
         sources.dedup();
         let first = sources[0];
@@ -853,9 +884,29 @@ pub fn roles(facts: &[Fact], out: &mut Vec<Fact>) {
                 ("supports", &serde_json::to_string(&supports).unwrap()),
                 ("scope", "existence; not universal"),
                 ("recipient", &first.target_repo),
-                ("resource", attr(first, "output")),
+                ("resource", resource(first)),
             ],
         );
+        if first.kind == "contract" {
+            for k in [
+                "resource_kind",
+                "resource_key",
+                "consumer_target",
+                "label",
+                "scope",
+                "selection",
+                "consumption",
+                "runtime",
+            ] {
+                if !attr(first, k).is_empty() {
+                    put(&mut r, &[(k, attr(first, k))]);
+                }
+            }
+            if resource(first).is_empty() || attr(first, "scope").is_empty() {
+                r.status = "unknown".into();
+                r.gap = "missing contract resource or evidence scope".into();
+            }
+        }
         out.push(r);
     }
 }
@@ -1428,5 +1479,47 @@ mod tests {
         let ids = attr(&out[0], "display_members");
         assert!(ids.contains(&a.id()) && ids.contains(&b.id()));
         assert!(out.iter().all(|x| x.status == "candidate"));
+    }
+
+    #[test]
+    fn archive_inventory_never_implies_a_capability_or_repository_operation() {
+        let mut item = fact("product", "bundle", "entry");
+        put(&mut item, &[("facet", "archive"), ("action", "member")]);
+        let mut out = vec![];
+        capabilities(&[item.clone()], &mut out);
+        assert!(out.is_empty());
+        item.kind = "capability".into();
+        put(&mut item, &[("level", "archive")]);
+        roles(&[item], &mut out);
+        assert!(out.is_empty());
+    }
+    #[test]
+    fn static_resources_keep_individual_scope_conditions_and_support() {
+        let mut a = fact("contract", "source.gn", "provider");
+        put(
+            &mut a,
+            &[
+                ("resource", "kit:first"),
+                ("resource_kind", "gn-external"),
+                ("scope", "declarations"),
+                ("output", "wrong"),
+            ],
+        );
+        let mut b = a.clone();
+        put(&mut b, &[("resource", "kit:second")]);
+        let mut c = a.clone();
+        put(&mut c, &[("resource", ""), ("resource_key", "fallback")]);
+        let mut out = vec![];
+        roles(&[a.clone(), b, c], &mut out);
+        assert_eq!(out.len(), 3);
+        let r = out
+            .iter()
+            .find(|f| attr(f, "resource") == "kit:first")
+            .unwrap();
+        assert_eq!(r.status, "verified");
+        assert_eq!(r.condition, a.condition);
+        assert_eq!(attr(r, "scope"), "declarations");
+        assert_eq!(attr(r, "support"), a.id());
+        assert!(out.iter().any(|f| attr(f, "resource") == "fallback"));
     }
 }
