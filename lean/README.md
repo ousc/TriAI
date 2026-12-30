@@ -2,7 +2,7 @@
 
 [在线设计与证明进度](https://triai-code-knowledge-atlas.toasty-hippo-0960.chatgpt.site/#proofs) · [证明边界](#scopeLean) · [知识库正文](#map) · [Agent 与增量更新](#agent)
 
-以 [v1 系统规范](../spec/README.md) 为实现入口。共 471 条定理。其中 427 条覆盖 85 项关系的求值和读取范围、组合查询、更新与离线回答。另有 30 条检验[行为组合与生成集](../spec/composition.md)，包括 Worker 监听器的两轮观测。新增 14 条覆盖[版本直达、路径无关与离线重放](../spec/history.md)，含端点无法恢复演化的反证。组合定理从给定单步语义开始，System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
+以 [v1 系统规范](../spec/README.md) 为实现入口。共 485 条定理。其中 427 条覆盖 85 项关系的求值和读取范围、组合查询、更新与离线回答。另有 30 条检验[行为组合与生成集](../spec/composition.md)，包括 Worker 监听器的两轮观测。14 条覆盖[版本直达、路径无关与离线重放](../spec/history.md)，含端点无法恢复演化的反证。另有 14 条检验[架构投影、配对、产物与增量边界](../spec/architecture.md)，见 [Architecture.lean](TriAI/Architecture.lean)。组合定理从给定单步语义开始，System.fromInput 从规范化事实开始。每项开头的 Lean 公式规定 v1 语义，后续文字提供设计背景。
 
 ## 如何复查
 

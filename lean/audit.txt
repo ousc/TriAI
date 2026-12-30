@@ -7,6 +7,20 @@
 'TriAI.Agent.noSourceOnlyReplay' does not depend on any axioms
 'TriAI.Agent.distinctLabels' depends on axioms: [propext, Quot.sound]
 'TriAI.Agent.firstWinsFails' depends on axioms: [propext]
+'TriAI.Architecture.flow_correct' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.flow_reads' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.no_stitch' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.pair_correct' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.split_config' does not depend on any axioms
+'TriAI.Architecture.declaration_insufficient' depends on axioms: [propext]
+'TriAI.Architecture.drilldown' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.withdraw' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.clean_membership' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Architecture.refresh_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TriAI.Architecture.last_effect' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.missing_correct' depends on axioms: [propext]
+'TriAI.Architecture.necessary_correct' depends on axioms: [propext, Quot.sound]
+'TriAI.Architecture.alternative' does not depend on any axioms
 'TriAI.Balanced.run_ok' depends on axioms: [propext, Quot.sound]
 'TriAI.Balanced.monotone' does not depend on any axioms
 'TriAI.Balanced.eraseHeight' does not depend on any axioms

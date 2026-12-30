@@ -13,3 +13,4 @@ import TriAI.Composition
 import TriAI.GeneratorClosure
 import TriAI.ListenerComposition
 import TriAI.History
+import TriAI.Architecture
