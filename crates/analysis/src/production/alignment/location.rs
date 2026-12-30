@@ -506,3 +506,252 @@ fn open_reason_identity_is_alpha_invariant() {
         reason_kinds(&["target-binding".to_owned()])
     );
 }
+
+// Resolve a projection and a generated predicate as two source locations, never
+// an overload choice. Reject complex arguments instead of assuming positions.
+pub(super) fn projected_site(
+    duty: &Duty,
+    caller: &Point,
+    target: &Point,
+    edge: &Call,
+    text: &str,
+) -> Option<Value> {
+    if caller.op != "projection"
+        || caller.outcome != "call"
+        || target.outcome != "generate"
+        || target.controls.len() < 2
+        || target.decl == caller.decl
+        || !matches!(target.op.as_str(), "<" | ">" | "<=" | ">=" | "==" | "!=")
+        || edge.id.is_empty()
+        || edge.site.text != edge.definition.text
+        || edge.site.start != caller.effect.start
+        || edge.definition.start < target.decl.start
+        || edge.definition.end > target.decl.end
+        || caller.guard.end > caller.effect.start
+    {
+        return None;
+    }
+    let mut spans = vec![
+        &target.decl,
+        &target.guard,
+        &target.effect,
+        &caller.decl,
+        &caller.guard,
+        &caller.effect,
+        &edge.site,
+        &edge.definition,
+    ];
+    spans.extend(target.controls.iter().chain(&caller.controls));
+    spans.extend(
+        caller
+            .operands
+            .iter()
+            .chain(&target.operands)
+            .map(|r| &r.span),
+    );
+    if !spans.iter().all(|w| {
+        span_ok(w)
+            && text.get(w.start..w.end) == Some(w.text.as_str())
+            && text.as_bytes()[..w.start]
+                .iter()
+                .filter(|&&b| b == 10)
+                .count()
+                + 1
+                == w.line
+    }) {
+        return None;
+    }
+    let args = text
+        .get(edge.site.end..caller.effect.end)?
+        .trim()
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let params = text
+        .get(edge.definition.end..target.decl.end)?
+        .trim()
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    if params.contains(['(', ')', '=', '[', ']', '<', '>', '.']) {
+        return None;
+    }
+    let actual = args.split(',').map(str::trim).collect::<Vec<_>>();
+    let formal = params
+        .split(',')
+        .map(|t| {
+            t.trim_end()
+                .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or("")
+        })
+        .collect::<Vec<_>>();
+    let simple = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if actual.len() != formal.len()
+        || actual.len() != caller.operands.len()
+        || actual.is_empty()
+        || !actual.iter().chain(&formal).all(|t| simple(t))
+        || !actual
+            .iter()
+            .zip(&caller.operands)
+            .all(|(a, r)| **a == r.span.text)
+    {
+        return None;
+    }
+    let parent = anchor(duty, caller, &Slice::default())?;
+    if parent["operation"] != "projected_argument" {
+        return None;
+    }
+    let prior = text
+        .get(caller.decl.end..caller.guard.start)?
+        .rsplit([';', '{', '}'])
+        .next()?
+        .trim_end()
+        .strip_suffix('=')?
+        .trim_end();
+    let local = prior
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()?;
+    if !actual.contains(&local) || text.get(caller.guard.end..caller.effect.start)?.trim() != ";" {
+        return None;
+    }
+    let mut mapping = vec![];
+    for (i, (&arg, &param)) in actual.iter().zip(&formal).enumerate() {
+        let binding = if arg == local {
+            &caller.guard
+        } else {
+            caller.controls.iter().find(|w| {
+                w.text
+                    .split_once(':')
+                    .is_some_and(|(l, _)| l.split_whitespace().last() == Some(arg))
+            })?
+        };
+        if let Some(role) = target.operands.iter().find(|r| {
+            r.span.text == param
+                && r.span.start >= target.guard.start
+                && r.span.end <= target.guard.end
+        }) {
+            mapping.push(json!({"slot":i,"actual":caller.operands[i].span,"source":binding,"formal":param,"use":role.span}));
+        }
+    }
+    if mapping.is_empty() {
+        return None;
+    }
+    Some(
+        json!({"kind":"source_location","action":duty.action,"subject":duty.subject,
+        "origin":"navigation_projection","operation":"generated_branch","witnesses":spans,
+        "caller_origin":parent["origin"],"navigation":edge,"positional_candidates":mapping,
+        "unresolved":{"point":reason_kinds(&target.unknown),"caller":reason_kinds(&caller.unknown),
+            "binding":"positional only; overload and generated target unverified"},
+        "scope":"source navigation only; no call, execution or rule satisfaction inferred"}),
+    )
+}
+
+// Reverse positions: a type can be restricted by a predicate on an element,
+// rather than a parameter in the enclosing signature.
+pub(super) fn negative_type_tests(p: &Point) -> Vec<String> {
+    let e = &p.effect.text;
+    if e.contains(['"', '\'', '/']) || !e.contains("&&") || !e.starts_with("return ") {
+        return vec![];
+    }
+    let mut out = vec![];
+    for tail in e.split('!').skip(1) {
+        let Some((path, _)) = tail.split_once("()") else {
+            continue;
+        };
+        let Some((receiver, method)) = path.rsplit_once("->").or_else(|| path.rsplit_once('.'))
+        else {
+            continue;
+        };
+        if receiver.is_empty() || receiver.contains(['(', ')', ' ', '!']) {
+            continue;
+        }
+        if let Some(ty) = method
+            .strip_prefix("Is")
+            .filter(|w| w.starts_with(char::is_uppercase) && w.chars().all(char::is_alphanumeric))
+        {
+            out.push(ty.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+pub(super) fn local_context(seed: &Point, other: &Point) -> Option<&'static str> {
+    if seed.decl != other.decl || seed.guard == other.guard && seed.effect == other.effect {
+        return None;
+    }
+    if seed.guard == other.guard && other.outcome == "return" {
+        return Some("same_guard_exit");
+    }
+    if seed.effect.text == other.effect.text
+        && seed.outcome == "value"
+        && other.outcome == "value"
+        && seed.effect.text.split_once(" = ").is_some_and(|(lhs, _)| {
+            !lhs.is_empty() && lhs.chars().all(|c| c == '_' || c.is_alphanumeric())
+        })
+    {
+        return Some("same_local_write");
+    }
+    if other.effect.end <= seed.effect.start
+        && (other.outcome == "filter" || other.outcome.starts_with("diagnostic"))
+        && seed.controls.iter().any(|ctrl| {
+            !ctrl.text.is_empty()
+                && (ctrl == &other.guard
+                    || ctrl.text.contains(&other.guard.text) && other.controls.contains(ctrl))
+        })
+    {
+        return Some("preceding_control_exit");
+    }
+    None
+}
+pub(super) fn related_anchor(d: &Duty, parent: &Point, context: &Point, origin: &str) -> Value {
+    json!({"kind":"source_location","action":d.action,"subject":d.subject,"operation":"local_context","origin":origin,
+      "witnesses":[context.decl,context.guard,context.effect,parent.guard,parent.effect],
+      "unresolved":{"point":reason_kinds(&context.unknown),"binding":"lexical scope only; no reachability or variable identity inferred"},
+      "scope":"same declaration source context; not a rule implementation"})
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    fn sample(text: &str) -> Span {
+        span(text, 0, text.len())
+    }
+    #[test]
+    fn shared_state_requires_local_slot_and_distinct_writes() {
+        let p = Point {
+            decl: sample("bool accepts()"),
+            guard: sample("hasErrors()"),
+            effect: sample("valid = false"),
+            outcome: "value".into(),
+            ..Default::default()
+        };
+        let mut q = p.clone();
+        assert!(local_context(&p, &q).is_none());
+        q.effect.start += 80;
+        q.effect.end += 80;
+        assert_eq!(local_context(&p, &q), Some("same_local_write"));
+        q.decl.start += 20;
+        q.decl.end += 20;
+        assert!(local_context(&p, &q).is_none());
+        q.decl = p.decl.clone();
+        q.effect = sample("node.valid = false");
+        assert!(local_context(&p, &q).is_none());
+    }
+    #[test]
+    fn negative_position_needs_an_actual_predicate() {
+        let test = |e: &str| {
+            negative_type_tests(&Point {
+                effect: sample(e),
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            test("return !field->IsEmpty() && field->IsLegal()"),
+            ["empty"]
+        );
+        assert!(test("return !field->IsEmpty && other()").is_empty());
+        assert!(test("return valid && log(\"!item->IsEmpty()\")").is_empty());
+    }
+}

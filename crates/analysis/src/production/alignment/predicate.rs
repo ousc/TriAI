@@ -92,7 +92,7 @@ impl Regions {
 
 fn compare(d: &Duty, p: &Point, s: &Slice, pair: &Pair) -> Option<Value> {
     let slots = slots(d);
-    if slots.len() != 2 || p.operands.len() != 2 || pair.mapping.len() != 2 {
+    if slots.len() != 2 || !binary_operands(p) || pair.mapping.len() != 2 {
         return None;
     }
     let mut clause = order_mask(&d.op)?;
@@ -219,6 +219,30 @@ pub fn audit(d: &Duty, p: &Point, s: &Slice, pair: &Pair) -> Value {
             .any(|g| matches!(g.as_str(), "ambiguous_operand_mapping" | "mapping_budget"))
     {
         return json!({"scope":"unbound","proof":false});
+    }
+    if pair.status == "local_support"
+        && guarded_slot(d, p, s).is_some_and(|local| local.mapping == pair.mapping)
+    {
+        let support = s
+            .sources
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                matches!(
+                    r.kind.as_str(),
+                    "slot:return"
+                        | "slot:parameter"
+                        | "predicate:type"
+                        | "effect:diagnostic-build"
+                        | "control:true"
+                        | "control:false"
+                )
+                .then_some(i)
+            })
+            .collect::<Vec<_>>();
+        return json!({"version":VERSION,"scope":"source_guard_to_diagnostic_constructor","source_indices":support,
+          "mapping":pair.mapping,"on_true":p.truth,"outside_scope":["diagnostic_delivery","all_entries","runtime_behavior","build_applicability"],
+          "open_slice":s.unknown,"open_point":p.unknown,"establishes_implementation":false});
     }
     let casts = p
         .operands
@@ -362,5 +386,275 @@ mod tests {
             cells(i128::MIN, i128::MAX, &[i128::MIN, i128::MAX]).len(),
             3
         );
+    }
+}
+
+// A narrowly scoped source-level claim: under the recorded controls, a
+// positive test on the return projection reaches a diagnostic constructor.
+// No claim about report delivery, validity of every call, or completeness.
+fn inside(outer: &Span, inner: &Span) -> bool {
+    outer.end.checked_sub(outer.start) == Some(outer.text.len())
+        && outer.start <= inner.start
+        && inner.start < inner.end
+        && inner.end <= outer.end
+        && outer
+            .text
+            .get(inner.start - outer.start..inner.end - outer.start)
+            == Some(inner.text.as_str())
+}
+fn one<'a>(src: &'a [Role], kind: &str) -> Option<(usize, &'a Role)> {
+    let mut hits = src.iter().enumerate().filter(|(_, r)| r.kind == kind);
+    let result = hits.next()?;
+    hits.next().is_none().then_some(result)
+}
+
+pub(super) fn guarded_slot(d: &Duty, p: &Point, s: &Slice) -> Option<Pair> {
+    if d.action != "return"
+        || d.modality != "forbid"
+        || d.op != "bool"
+        || d.outcome != "return"
+        || !d.unknown.is_empty()
+        || !d.conditions.is_empty()
+        || !d.exceptions.is_empty()
+        || !identifier(&d.subject)
+        || p.outcome != "diagnostic-build"
+        || !p.truth
+        || p.op != "bool"
+        || p.stage != "typecheck"
+        || !matches!(d.stage.as_str(), "unknown" | "compile" | "typecheck")
+        || p.decl.end > p.guard.start
+        || p.guard.end > p.effect.start
+        || !inside(&p.effect, &p.effect)
+        || !p.effect.text.contains('(')
+        || !p.effect.text.ends_with(')')
+        || p.unknown
+            .iter()
+            .any(|u| !matches!(u.as_str(), "diagnostic-commit" | "preceding-branch-failed"))
+    {
+        return None;
+    }
+    // Preserve the role in the actual conclusion. A modality in an earlier
+    // clause cannot license a different role in the same sentence.
+    let (subject, sub) = one(&d.roles, "subject")?;
+    let (slot, ret) = one(&d.roles, "return")?;
+    let (_, conclusion) = one(&d.roles, "conclusion")?;
+    let (_, mode) = one(&d.roles, "modality")?;
+    let (_, action) = one(&d.roles, "action")?;
+    if !inside(&d.span, &sub.span)
+        || sub.span.text != d.subject
+        || !inside(&d.span, &conclusion.span)
+        || !inside(&conclusion.span, &mode.span)
+        || !inside(&conclusion.span, &ret.span)
+        || action.span != ret.span
+        || ret.unit != "type"
+        || [ret, sub, action, mode, conclusion]
+            .iter()
+            .any(|r| r.owner != d.subject)
+        || d.roles.iter().any(|r| {
+            matches!(
+                r.kind.as_str(),
+                "condition" | "exception" | "disjunction" | "quantifier" | "conjunction"
+            ) || (r.kind == "negation" && !inside(&mode.span, &r.span))
+        })
+    {
+        return None;
+    }
+    if !binary_operands(p) {
+        return None;
+    }
+    let [tag, arg] = &p.operands[..2] else {
+        return None;
+    };
+    if tag.kind != "template"
+        || arg.kind != "type"
+        || tag.unit != "type"
+        || arg.unit != "type"
+        || !inside(&p.guard, &tag.span)
+        || !inside(&p.guard, &arg.span)
+        || !identifier(&tag.owner)
+        || !identifier(&arg.owner)
+        || !(tag.span.text == d.subject
+            || ["Ty", "Type"]
+                .iter()
+                .any(|suffix| tag.span.text.strip_suffix(suffix) == Some(d.subject.as_str())))
+        || p.guard.text != format!("{}<{}>({})", tag.owner, tag.span.text, arg.span.text)
+    {
+        return None;
+    }
+    let expr = &arg.span.text;
+    let witness = |kind: &str| -> Option<&Span> {
+        let (_, r) = one(&s.sources, kind)?;
+        (r.owner == *expr && inside(&r.span, &r.span)).then_some(&r.span)
+    };
+    if witness("predicate:type")? != &p.guard || witness("effect:diagnostic-build")? != &p.effect {
+        return None;
+    }
+    if !evidence(s, 1)
+        .any(|(k, r)| k == "parameter" && r.span.text == arg.owner && inside(&p.decl, &r.span))
+    {
+        return None;
+    }
+    let origin = witness("slot:return")?;
+    if inside(&arg.span, origin) {
+        // Two field roles of the same formal, not similarly named fields
+        // on other objects. Recheck the diagnostic's object as well.
+        let params = witness("slot:parameter")?;
+        let prefix = format!("{}.", arg.owner);
+        if !origin.text.starts_with(&prefix)
+            || !params.text.starts_with(&prefix)
+            || params.text == origin.text
+            || !p.effect.text.contains(&origin.text)
+            || params.start < p.decl.end
+            || params.end >= p.guard.start
+        {
+            return None;
+        }
+    } else {
+        // The alternate form needs an independently resolved incoming slot.
+        if !s.calls.iter().any(|c| {
+            c.confirmed
+                && !c.id.is_empty()
+                && !c.id.starts_with("navigation:")
+                && inside(&p.decl, &c.definition)
+                && s.sources.iter().any(|r| {
+                    r.kind.starts_with("argument:")
+                        && r.span == *origin
+                        && r.owner.starts_with(&format!("{}@", c.id))
+                        && s.sources.iter().any(|f| {
+                            f.kind.starts_with("formal:")
+                                && r.owner == f.owner
+                                && inside(&p.decl, &f.span)
+                                && f.span
+                                    .text
+                                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                                    .last()
+                                    == Some(arg.owner.as_str())
+                        })
+                })
+        }) {
+            return None;
+        }
+    }
+    if p.controls.is_empty() {
+        return None;
+    }
+    for c in &p.controls {
+        let mut marks = s.sources.iter().filter(|r| {
+            r.owner == *expr
+                && r.span == *c
+                && matches!(r.kind.as_str(), "control:true" | "control:false")
+        });
+        let mark = marks.next()?;
+        if marks.next().is_some() || !inside(c, c) || c.start < p.decl.end || c.end >= p.guard.start
+        {
+            return None;
+        }
+        if p.unknown.iter().any(|u| u == "preceding-branch-failed")
+            && c.end == p.controls.iter().map(|r| r.end).max()?
+            && mark.kind != "control:false"
+        {
+            return None;
+        }
+    }
+    Some(Pair {
+        mapping: vec![(subject, 0), (slot, 1)],
+        status: "local_support".into(),
+        attempts: 1,
+        reasons: vec![
+            "guarded_return_type_to_diagnostic_construction".into(),
+            "conditional_on_recorded_controls".into(),
+            "no_report_or_entry_coverage_claim".into(),
+        ],
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    fn find(src: &str, x: &str) -> Span {
+        let i = src.find(x).unwrap();
+        span(src, i, i + x.len())
+    }
+    fn role(kind: &str, owner: &str, span: Span) -> Role {
+        Role {
+            span,
+            owner: owner.into(),
+            kind: kind.into(),
+            unit: "type".into(),
+        }
+    }
+    #[test]
+    fn return_projection_is_a_local_construction_not_delivery() {
+        let doc = "Stream must not be the result";
+        let d = Duty {
+            span: find(doc, doc),
+            action: "return".into(),
+            subject: "Stream".into(),
+            modality: "forbid".into(),
+            outcome: "return".into(),
+            op: "bool".into(),
+            stage: "unknown".into(),
+            roles: [
+                ("subject", "Stream"),
+                ("action", "result"),
+                ("modality", "must not"),
+                ("return", "result"),
+                ("conclusion", "must not be the result"),
+            ]
+            .into_iter()
+            .map(|(k, x)| role(k, "Stream", find(doc, x)))
+            .collect(),
+            ..Duty::default()
+        };
+        let src = "void validate(Record node){ if (enabled) { validateAll(node.parameters); if (has<StreamType>(node.result.type())) emit(node.result); }}";
+        let expr = "node.result.type()";
+        let p = Point {
+            decl: find(src, "void validate(Record node)"),
+            guard: find(src, "has<StreamType>(node.result.type())"),
+            effect: find(src, "emit(node.result)"),
+            controls: vec![find(src, "enabled")],
+            truth: true,
+            op: "bool".into(),
+            stage: "typecheck".into(),
+            outcome: "diagnostic-build".into(),
+            operands: vec![
+                role("template", "has", find(src, "StreamType")),
+                role("type", "node", find(src, expr)),
+            ],
+            ..Point::default()
+        };
+        let mut s = Slice {
+            sources: vec![
+                role("predicate:type", expr, p.guard.clone()),
+                role("effect:diagnostic-build", expr, p.effect.clone()),
+                role("control:true", expr, p.controls[0].clone()),
+                role("slot:return", expr, find(src, "node.result")),
+                role("slot:parameter", expr, find(src, "node.parameters")),
+                role("parameter:1", "node", find(src, "node")),
+            ],
+            ..Slice::default()
+        };
+        let check = verify(&d, &p, &s);
+        assert_eq!(check.status, "local_support");
+        assert_eq!(check.mapping, vec![(0, 0), (3, 1)]);
+        assert_eq!(
+            audit(&d, &p, &s, &check)["establishes_implementation"],
+            false
+        );
+        for n in 0..s.sources.len() {
+            let mut broken = s.clone();
+            broken.sources.remove(n);
+            assert_ne!(verify(&d, &p, &broken).status, "local_support");
+        }
+        let mut bad = p.clone();
+        bad.truth = false;
+        assert_ne!(verify(&d, &bad, &s).status, "local_support");
+        let mut permission = d.clone();
+        permission.modality = "may".into();
+        assert_ne!(verify(&permission, &p, &s).status, "local_support");
+        s.sources
+            .push(role("control:false", expr, p.controls[0].clone()));
+        assert_ne!(verify(&d, &p, &s).status, "local_support");
     }
 }

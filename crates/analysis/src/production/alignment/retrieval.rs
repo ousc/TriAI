@@ -112,7 +112,11 @@ struct Posting {
 }
 pub(super) struct Index {
     markers: Vec<u8>,
+    pub checked_returns: BTreeMap<String, Vec<usize>>,
     ranges: Vec<(usize, usize)>,
+    projected: BTreeMap<usize, usize>,
+    generated: BTreeMap<(usize, usize), (usize, Vec<usize>)>,
+    pub forward: BTreeMap<usize, Vec<(Call, Vec<usize>)>>,
     facets: Vec<[i8; 7]>,
     pub sites: Vec<(usize, u64)>,
     dictionary: HashMap<String, u32>,
@@ -163,7 +167,11 @@ impl Index {
         }
         Self {
             markers: vec![],
+            checked_returns: Default::default(),
             ranges: vec![],
+            projected: Default::default(),
+            generated: Default::default(),
+            forward: Default::default(),
             facets: vec![],
             sites: vec![],
             features: vec![],
@@ -191,6 +199,30 @@ impl Index {
             },
         );
         let id = self.sites.len() as u32;
+        if p.outcome == "return" && p.effect.text.contains("&&") && p.guard.text.contains('(') {
+            for name in location::negative_type_tests(p) {
+                if self.dictionary.contains_key(&name) {
+                    self.checked_returns
+                        .entry(name)
+                        .or_default()
+                        .push(id as usize);
+                }
+            }
+        }
+
+        if p.op == "projection" && p.outcome == "call" {
+            self.projected.insert(id as usize, p.effect.start);
+        }
+        if p.outcome == "generate"
+            && !p.controls.is_empty()
+            && matches!(p.op.as_str(), "<" | ">" | "<=" | ">=" | "==" | "!=")
+        {
+            self.generated
+                .entry((i, p.decl.start))
+                .or_insert_with(|| (p.decl.end, vec![]))
+                .1
+                .push(id as usize);
+        }
         self.sites.push((i, offset));
         self.decl.push(p.decl.start);
         let g = &p.guard.text;
@@ -280,7 +312,36 @@ impl Index {
         });
     }
     // Navigation guides retrieval only. A hit cannot authorize a call binding.
-    pub fn navigation(&mut self, edges: &HashMap<usize, Vec<Call>>) {
+    pub fn navigation(
+        &mut self,
+        edges: &HashMap<usize, Vec<Call>>,
+        same_file: impl Fn(usize, &File) -> bool,
+    ) {
+        // Join exact existing source navigation endpoints. No lookup by spelling.
+        for (i, start) in std::mem::take(&mut self.projected) {
+            let unit = self.sites[i].0;
+            let Some(es) = edges.get(&unit) else { continue };
+            let first = es.partition_point(|e| e.site.start < start);
+            for edge in es[first..].iter().take_while(|e| e.site.start == start) {
+                if !same_file(unit, &edge.callee) {
+                    continue;
+                }
+                let Some((&(other, _), (end, targets))) = self
+                    .generated
+                    .range(..=(unit, edge.definition.start))
+                    .next_back()
+                else {
+                    continue;
+                };
+                if other == unit && edge.definition.end <= *end {
+                    self.forward
+                        .entry(i)
+                        .or_default()
+                        .push((edge.clone(), targets.clone()));
+                }
+            }
+        }
+        self.generated.clear();
         for (i, (a, b)) in self.ranges.drain(..).enumerate() {
             if let Some(es) = edges.get(&self.sites[i].0) {
                 let n = es.partition_point(|e| e.site.start < a);
@@ -293,6 +354,10 @@ impl Index {
     }
     fn same(&self, i: usize, j: usize) -> bool {
         self.sites[i].0 == self.sites[j].0 && self.decl[i] == self.decl[j]
+    }
+    pub fn neighbors(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
+        (id.saturating_sub(10)..(id + 11).min(self.len()))
+            .filter(move |&j| id != j && self.same(id, j))
     }
     pub fn context(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         (i.saturating_sub(64)..i)

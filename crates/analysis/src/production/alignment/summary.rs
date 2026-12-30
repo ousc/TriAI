@@ -532,3 +532,206 @@ pub(super) fn construction(w: &Walk<'_, '_>, out: &mut Slice, p: &Point, body: u
         gap(out, "cache-key-and-object-identity-open")
     }
 }
+
+// A declaration of a stateful receiver and a prior observation on it are
+// evidence of object continuity, not a dominance assertion.
+pub(super) fn receiver(w: &Walk<'_, '_>, s: &mut Slice, r: &Role, n: usize, body: usize) {
+    let t = &w.t;
+    let end = t.partition_point(|v| v.start < r.span.start);
+    for i in (body + 1..end).rev() {
+        if t[i].text != r.span.text {
+            continue;
+        }
+        if token(t, i + 1) == "=" || token(t, i - 1) == "&" {
+            gap(s, "receiver-reassigned");
+            break;
+        }
+        if ident(token(t, i - 1))
+            && token(t, i + 1) == "("
+            && let Some(last) = close(t, i + 1)
+            && last < end
+            && token(t, last + 1) == ";"
+        {
+            if !advance(s, t[i].start) {
+                break;
+            }
+            add(
+                s,
+                "definition",
+                n,
+                &r.span.text,
+                region(w.text, t, i - 1, last + 1),
+            );
+            add(s, "type", n, &r.span.text, t[i - 1].clone());
+            for k in last + 1..end {
+                if t[k].text == r.span.text
+                    && token(t, k + 1) == "."
+                    && ident(token(t, k + 2))
+                    && token(t, k + 3) == "("
+                    && let Some(stop) = close(t, k + 3)
+                    && stop < end
+                {
+                    if !advance(s, t[k].start) {
+                        break;
+                    }
+                    add(
+                        s,
+                        "prior-use",
+                        n,
+                        &r.span.text,
+                        region(
+                            w.text,
+                            t,
+                            if token(t, k - 1) == "!" { k - 1 } else { k },
+                            stop + 1,
+                        ),
+                    );
+                }
+            }
+            break;
+        }
+    }
+}
+fn push_role(s: &mut Slice, k: &str, owner: &str, v: Span) {
+    if !advance(s, v.start) || s.sources.len() >= MAX_STATES {
+        gap(s, "role-budget");
+        return;
+    }
+    s.sources.push(Role {
+        kind: k.to_owned(),
+        span: v,
+        owner: owner.into(),
+        unit: "source-local".into(),
+    });
+}
+fn split_field(t: &str) -> Option<(&str, &str)> {
+    let (base, suffix) = t.split_at(t.find(['.', '-'])?);
+    let f = suffix.strip_prefix('.').or_else(|| suffix.strip_prefix("->"))?;
+    let key = f.split(['.', '-', '[', '(']).next()?;
+    Some((base, key))
+}
+pub(super) fn typed_context(w: &Walk<'_, '_>, p: &Point, s: &mut Slice) {
+    if p.outcome != "diagnostic-build"
+        || !p.truth
+        || !p.operands.iter().any(|v| v.kind == "template")
+    {
+        return;
+    }
+    let Some(value) = p.operands.iter().find(|v| v.kind == "type") else {
+        return;
+    };
+    let owner = &value.span.text;
+    let t = &w.t;
+    let end = t.partition_point(|v| v.start < p.guard.start);
+    if !current(w.text, &p.effect) || !current(w.text, &value.span) {
+        return;
+    }
+    push_role(s, "predicate:type", owner, p.guard.clone());
+    push_role(s, "effect:diagnostic-build", owner, p.effect.clone());
+    for c in &p.controls {
+        if !current(w.text, c) {
+            continue;
+        }
+        let lo = t.partition_point(|v| v.start < c.start);
+        let hi = t.partition_point(|v| v.start < c.end);
+        if lo < 2 || token(t, lo - 2) != "if" || token(t, lo - 1) != "(" || token(t, hi) != ")" {
+            continue;
+        }
+        let mut direction = None;
+        if s.sources
+            .iter()
+            .any(|v| v.kind == format!("continue-if-false:{}", c.start))
+        {
+            direction = Some(false)
+        }
+        if token(t, hi + 1) == "{" {
+            let matching = close(t, hi + 1);
+            if matching.is_none() && hi + 1 < end {
+                direction = Some(true)
+            }
+            if matching.is_some_and(|k| {
+                k + 3 < end && token(t, k + 1) == "else" && token(t, k + 2) == "if" && k + 4 == end
+            }) {
+                direction = Some(false)
+            }
+        }
+        if let Some(b) = direction {
+            push_role(
+                s,
+                if b { "control:true" } else { "control:false" },
+                owner,
+                c.clone(),
+            );
+        }
+    }
+    // A projected result must be paired with a sibling indexed parameter
+    // projection on this very object, not an unrelated name in the same file.
+    let Some((base, _)) = split_field(owner) else {
+        return;
+    };
+    let root = s
+        .sources
+        .iter()
+        .find(|v| v.kind.starts_with("parameter:") && v.owner == base);
+    let Some(param) = root else { return };
+    let input = s
+        .sources
+        .iter()
+        .find(|v| v.kind.starts_with("caller-input:") && v.owner == param.owner)
+        .cloned();
+    let Some(result) = input.as_ref().map(|v| v.span.clone()).or_else(|| {
+        s.sources
+            .iter()
+            .find(|v| {
+                v.kind.starts_with("field:")
+                    && owner.starts_with(&v.span.text)
+                    && p.effect.text.contains(&v.span.text)
+            })
+            .map(|v| v.span.clone())
+    }) else {
+        return;
+    };
+    let Some((object, member)) = split_field(&result.text) else {
+        return;
+    };
+    let lower = member.to_ascii_lowercase();
+    if !["ret", "return", "result", "output"]
+        .iter()
+        .any(|x| lower.starts_with(x))
+    {
+        return;
+    }
+    let start = result.start.saturating_sub(3072);
+    let start = (start..=result.start)
+        .find(|i| w.text.is_char_boundary(*i))
+        .unwrap();
+    let prev = tokens(w.text, start, result.start, 1);
+    for j in (0..prev.len()).rev() {
+        if token(&prev, j) != object
+            || !matches!(token(&prev, j + 1), "." | "->")
+            || token(&prev, j + 3) != "["
+        {
+            continue;
+        }
+        let m = token(&prev, j + 2).to_ascii_lowercase();
+        if !m.starts_with("param") && !m.starts_with("arg") && !m.starts_with("input") {
+            continue;
+        }
+        let Some(mut last) = close(&prev, j + 3) else {
+            continue;
+        };
+        while matches!(token(&prev, last + 1), "." | "->") && ident(token(&prev, last + 2)) {
+            last += 2
+        }
+        if input.is_none() && prev[j].start < p.decl.end {
+            continue;
+        }
+        if input.is_some() && prev[last + 1..].iter().any(|v| v.text == "return") {
+            continue;
+        }
+        let param_span = span(w.text, prev[j].start, prev[last].end);
+        push_role(s, "slot:parameter", owner, param_span);
+        push_role(s, "slot:return", owner, result);
+        break;
+    }
+}

@@ -2,6 +2,9 @@
 //! Never select a callee from its spelling. Navigation remains an open end.
 //! Only the exact target of the existing closed S02 call can transfer slots.
 use super::*;
+#[path = "static_archive.rs"]
+mod static_archive;
+pub use static_archive::StaticArchive;
 #[path = "summary.rs"]
 mod summary;
 use crate::workspace::sync_language::{SourceIndex, SymbolRole};
@@ -899,9 +902,16 @@ pub fn trace_with_edges<'e>(
             gap(&mut out, "stale-operand");
             continue;
         }
+        if operand.kind == "receiver" {
+            summary::receiver(&walk, &mut out, operand, n, body);
+        }
         walk.local(&mut out, n, operand, body, &formal);
     }
     summary::construction(&walk, &mut out, point, body);
+    if point.outcome.starts_with("diagnostic") || point.outcome.contains("call") {
+        static_archive::incoming(file, text, point, &mut out, lookup(file));
+    }
+    summary::typed_context(&walk, point, &mut out);
     // A boolean helper's call encloses its operands. It is not a child of
     // any individual argument and must remain scoped to the whole guard.
     if current(text, &point.effect)

@@ -870,6 +870,111 @@ impl Unit<'_> {
             }
         }
     }
+    // Backward links from an enclosing predicate to its local boolean
+    // definition and from an induction seed to a selector domain. A source
+    // assertion is context only: build options may disable it altogether.
+    fn guard_inputs(&self, f: &Function, operands: &mut Vec<Role>, unknown: &mut Vec<String>) {
+        for branch in f.branches.iter().rev().take(6) {
+            let (a, b) = branch.test;
+            if b <= a || b - a > 128 {
+                continue;
+            }
+            for i in a..b {
+                if !identifier(self.s(i))
+                    || matches!(self.s(i - 1), "." | "->" | "::")
+                    || matches!(self.s(i + 1), "." | "->" | "::" | "(")
+                {
+                    continue;
+                }
+                let Some(&(lo, hi)) = f.defs.get(self.s(i)) else {
+                    continue;
+                };
+                if hi >= a
+                    || lo < 3
+                    || hi - lo > 96
+                    || a - hi > 192
+                    || self.s(lo - 3) != "bool"
+                    || self.s(lo - 1) != "="
+                    || self.t[hi..a].iter().any(|t| matches!(t.s, "}" | "#"))
+                    || !self.t[lo..hi]
+                        .iter()
+                        .any(|t| matches!(t.s, "&&" | "||" | "==" | "!="))
+                {
+                    continue;
+                }
+                let mut role = self.role((i, i + 1));
+                role.kind = "control-input".into();
+                role.owner = role.span.text.clone();
+                if !operands.contains(&role) {
+                    operands.push(role)
+                }
+                break;
+            }
+        }
+        for &((a, b), _) in f.initializers.iter().rev().take(4) {
+            if b < a + 3 || self.s(b - 2) != "=" || !identifier(self.s(b - 1)) {
+                continue;
+            }
+            let Some(&(lo, hi)) = f.defs.get(self.s(b - 1)) else {
+                continue;
+            };
+            if hi >= a
+                || hi - lo > 96
+                || a - hi > 128
+                || self.t[hi..a].iter().any(|t| matches!(t.s, "}" | "#"))
+            {
+                continue;
+            }
+            let Some(q) = (lo..hi).find(|&i| self.s(i) == "?") else {
+                continue;
+            };
+            let Some(eq) = (lo..q).find(|&i| self.s(i) == "==") else {
+                continue;
+            };
+            if eq <= lo || eq + 1 >= q {
+                continue;
+            }
+            let same = |x: usize, y: usize| {
+                y - x == q - lo
+                    && self.t[x..y]
+                        .iter()
+                        .zip(&self.t[lo..q])
+                        .all(|(a, b)| a.s == b.s)
+            };
+            for start in (f.sig.1 + 1..lo).rev().take(128) {
+                if matches!(self.s(start), "}" | "#") {
+                    break;
+                }
+                if self.s(start + 1) != "("
+                    || !self.s(start).to_ascii_lowercase().contains("assert")
+                {
+                    continue;
+                }
+                let end = self.t[start + 1].mate;
+                if end <= start + 2 || end >= lo || end - start > 96 {
+                    continue;
+                }
+                let terms = self.split((start + 2, end), &["||"]);
+                if terms.len() < 2
+                    || !terms.iter().any(|&(x, y)| same(x, y))
+                    || !terms.iter().all(|&(x, y)| {
+                        y > x + eq - lo + 1
+                            && self.t[x..=x + eq - lo]
+                                .iter()
+                                .zip(&self.t[lo..=eq])
+                                .all(|(a, b)| a.s == b.s)
+                    })
+                {
+                    continue;
+                }
+                let mut role = self.role((start + 2, end));
+                role.kind = "selector-domain".into();
+                operands.push(role);
+                unknown.push("assertion-applicability-unconfirmed".into());
+                return;
+            }
+        }
+    }
     fn emit(
         &self,
         f: &Function,
@@ -910,7 +1015,7 @@ impl Unit<'_> {
             effect
         };
         for atom in atoms.into_iter().take(16) {
-            let (op, operands) = if joint {
+            let (op, mut operands) = if joint {
                 (
                     "bool".to_string(),
                     self.split(guard, &["&&"])
@@ -1008,6 +1113,24 @@ impl Unit<'_> {
                 if !terms.iter().any(|s| s == word) {
                     terms.push(word.to_owned())
                 }
+            }
+            // Keep non-positional result and guard inputs separate from
+            // the tested argument slots. A preceding receiver observation
+            // need not control whether the final report executes.
+            if result == "diagnostic"
+                && effect.0 + 3 < effect.1
+                && identifier(self.s(effect.0))
+                && matches!(self.s(effect.0 + 1), "." | "->")
+                && self.s(effect.0 + 3) == "("
+                && !comparison(&op)
+            {
+                let mut receiver = self.role((effect.0, effect.0 + 1));
+                receiver.owner = receiver.span.text.clone();
+                receiver.kind = "receiver".into();
+                operands.push(receiver);
+            }
+            if result.starts_with("diagnostic") && !comparison(&op) {
+                self.guard_inputs(f, &mut operands, &mut unknown);
             }
             out.push(Point {
                 decl: f.decl.clone(),
@@ -1802,5 +1925,42 @@ bool Codec::test(Handle* expected, Bytes& data) {
         assert_eq!(calls[0].operands[0].span.text, "ok ? *p : fallback");
         assert_eq!(calls[1].operands[1].span.text, "{obj, tag}");
         assert_eq!(calls[2].operands[0].span.text, "obj");
+    }
+
+    #[test]
+    fn conditional_report_inputs_are_not_extra_guards() {
+        let p = run(
+            "void run(){bool ignore=owner.locked() || owner.busy(); if(!ignore){if(!ready()){if(!log.seen()){ note(); } log.ReportDiag();}}}",
+        );
+        let point = p
+            .iter()
+            .find(|p| p.guard.text == "!ready()" && p.effect.text == "log.ReportDiag()")
+            .unwrap();
+        assert!(
+            point
+                .operands
+                .iter()
+                .any(|v| v.kind == "receiver" && v.span.text == "log")
+        );
+        assert!(
+            point
+                .operands
+                .iter()
+                .any(|v| v.kind == "control-input" && v.span.text == "ignore")
+        );
+        assert!(!point.controls.iter().any(|c| c.text.contains("seen")));
+    }
+    #[test]
+    fn selector_domain_requires_same_discriminant() {
+        let code = "void run(){assert(kind == A || kind == B);int from=kind == A ? 1 : 2;for(int n=from;n<end;n++){if(!ready()){log.ReportDiag();}}}";
+        let matched = |s: &str| {
+            run(s).iter().any(|p| {
+                p.operands
+                    .iter()
+                    .any(|r| r.kind == "selector-domain" && r.span.text == "kind == A || kind == B")
+            })
+        };
+        assert!(matched(code));
+        assert!(!matched(&code.replace("from=kind", "from=other")));
     }
 }

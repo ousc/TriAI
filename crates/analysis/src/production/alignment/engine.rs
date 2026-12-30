@@ -163,6 +163,7 @@ fn rules() -> String {
         include_str!("points.rs"),
         (
             include_str!("slice.rs"),
+            include_str!("static_archive.rs"),
             include_str!("summary.rs"),
             include_str!("native_index.rs"),
             include_str!("slice_cache.rs"),
@@ -416,6 +417,158 @@ fn ranked(scores: &[(usize, [i64; 3])], stage: usize) -> Vec<usize> {
     v.sort_by_key(|(id, a)| (std::cmp::Reverse(a[stage]), *id));
     v.iter().take(20).map(|x| x.0).collect()
 }
+fn expand_local(
+    index: &Index,
+    input: &mut Reader,
+    hits: &mut retrieval::Hits,
+    d: &Duty,
+) -> Result<BTreeMap<usize, (usize, &'static str)>> {
+    let mut added = BTreeMap::new();
+    if !matches!(
+        d.action.as_str(),
+        "length" | "index" | "return" | "parameter" | "constraint"
+    ) {
+        return Ok(added);
+    }
+    let key = d.subject.to_ascii_lowercase();
+    if key.len() < 3 || !key.is_ascii() {
+        return Ok(added);
+    }
+    let mut inspected = vec![];
+    if d.action == "return" && d.terms.len() > 1 {
+        let typed = index
+            .checked_returns
+            .get(&key)
+            .map_or(&[][..], Vec::as_slice);
+        hits.trace.push((
+            "negative_predicate".into(),
+            typed.len(),
+            Sha256::digest(serde_json::to_vec(typed)?).into(),
+        ));
+        for &id in typed.iter().take(16) {
+            let p = input.at(index.sites[id].1)?;
+            if p.guard.text.contains('<') || p.guard.text.starts_with("Is") {
+                added.insert(id, (id, "negative_type_position"));
+            }
+        }
+        if typed.len() > 16 {
+            hits.cuts
+                .push(("negative_predicate".into(), typed.len(), 16))
+        }
+    }
+    for &id in &hits.ranked {
+        let p = input.at(index.sites[id].1)?;
+        if !(p.outcome.starts_with("diagnostic") || p.outcome == "value") {
+            continue;
+        }
+        if ![&p.decl, &p.guard, &p.effect]
+            .into_iter()
+            .chain(&p.controls)
+            .any(|w| w.text.to_ascii_lowercase().contains(&key))
+            && !p.terms.iter().any(|t| {
+                t.eq_ignore_ascii_case(&key)
+                    || t.strip_suffix("Ty")
+                        .is_some_and(|name| name.eq_ignore_ascii_case(&key))
+            })
+        {
+            continue;
+        }
+        for j in index.neighbors(id) {
+            inspected.push((id, j));
+            let other = input.at(index.sites[j].1)?;
+            if let Some(kind) = location::local_context(&p, &other) {
+                let prior = added.entry(j).or_insert((id, kind));
+                if p.op != "bool" && prior.1 == kind {
+                    *prior = (id, kind);
+                }
+            }
+        }
+    }
+    hits.trace.push((
+        "declaration_flow".into(),
+        inspected.len(),
+        Sha256::digest(serde_json::to_vec(&inspected)?).into(),
+    ));
+    let mut selected = vec![];
+    for (&id, &(_, kind)) in &added {
+        let row = hits.channels.entry(id).or_insert_with(|| {
+            hits.order.push(id);
+            (0, vec![])
+        });
+        row.0 += 105000;
+        row.1.push(kind.into());
+        selected.push((id, selected.len() + 1));
+    }
+    if !selected.is_empty() {
+        hits.routes
+            .insert("declaration_flow", (inspected.len(), selected));
+    }
+    Ok(added)
+}
+// One bounded navigation step after local retrieval. The read includes
+// unselected and rejected destinations; no edge is fed into pairing::verify.
+fn projected_sites(
+    c: &Corpus,
+    idx: &Index,
+    input: &mut Reader,
+    hits: &mut retrieval::Hits,
+    d: &Duty,
+) -> Result<BTreeMap<usize, Value>> {
+    let mut anchors = BTreeMap::new();
+    if d.stage != "runtime" && d.stage != "generation" {
+        return Ok(anchors);
+    }
+    let mut attempts = 0;
+    for &source in &hits.order {
+        let Some(routes) = idx.forward.get(&source) else {
+            continue;
+        };
+        hits.trace.push((
+            format!("projection:{source}"),
+            routes.len(),
+            Sha256::digest(serde_json::to_vec(routes)?).into(),
+        ));
+        // Ambiguous navigation alone must never choose among destinations.
+        if routes.len() != 1 {
+            continue;
+        }
+        let (edge, destinations) = &routes[0];
+        let (unit, off) = idx.sites[source];
+        let caller = input.at(off)?;
+        if location::anchor(d, &caller, &Slice::default()).is_none() {
+            continue;
+        }
+        let text = c.read(unit)?;
+        for &target in destinations {
+            attempts += 1;
+            if attempts > 32 {
+                continue;
+            }
+            let point = input.at(idx.sites[target].1)?;
+            if let Some(a) = location::projected_site(d, &caller, &point, edge, &text) {
+                anchors.entry(target).or_insert(a);
+            }
+        }
+    }
+    if attempts > 32 {
+        hits.cuts.push(("projection".into(), attempts, 32))
+    }
+    let mut added = Vec::new();
+    for &id in anchors.keys() {
+        let row = hits.channels.entry(id).or_insert_with(|| {
+            hits.order.push(id);
+            (0, vec![])
+        });
+        row.0 += 115000;
+        row.1.push("projected_navigation".into());
+        added.push((id, added.len() + 1));
+    }
+    if !added.is_empty() {
+        hits.routes
+            .insert("projected_navigation", (attempts, added));
+    }
+    Ok(anchors)
+}
 fn align(
     c: &Corpus,
     root: &Path,
@@ -453,7 +606,9 @@ fn align(
             counts.push(0);
             continue;
         }
-        let hits = idx.lookup(task);
+        let mut hits = idx.lookup(task);
+        let related = expand_local(idx, &mut input, &mut hits, d)?;
+        let projected = projected_sites(c, idx, &mut input, &mut hits, d)?;
         let read = trace(&mut log, task, &hits, domain, tool)?;
         if !hits.cuts.is_empty() {
             limited += 1
@@ -524,14 +679,20 @@ fn align(
             let mut pair = pairing::verify(d, p, s);
             pair.channels = hits.channels[&id].1.clone();
             let base = hits.channels[&id].0;
-            let mut local = base + score(&pair);
+            let local_base = base
+                - if projected.contains_key(&id) {
+                    115000
+                } else {
+                    0
+                };
+            let mut local = local_base + score(&pair);
             if s.calls.iter().any(|r| r.confirmed) {
                 let mut isolated = s.clone();
                 isolated.calls.clear();
                 isolated
                     .sources
                     .retain(|r| !r.kind.starts_with("argument:") && !r.kind.starts_with("return:"));
-                local = base + score(&pairing::verify(d, p, &isolated));
+                local = local_base + score(&pairing::verify(d, p, &isolated));
             }
             let calls = base + score(&pair);
             let reverse = if p.terms.is_empty() {
@@ -579,7 +740,21 @@ fn align(
             *coverage.entry(pair.status.clone()).or_insert(0usize) += 1;
             let audit = (!pair.mapping.is_empty())
                 .then(|| pairing::audit(d, &points[&id].0, &points[&id].1, &pair));
-            out.add(&json!({"duty":did,"point":id,"pair":pair,"audit":audit,"anchor":location::anchor(d,&points[&id].0,&points[&id].1),"stages":stages,"scope":"source-local only","trace":read}))?;
+            let context = related.get(&id).and_then(|&(parent, kind)| {
+                let (seed, seed_slice) = &points[&parent];
+                let child = &points[&id].0;
+                if kind == "negative_type_position" {
+                    if !location::negative_type_tests(child)
+                        .contains(&d.subject.to_ascii_lowercase())
+                    {
+                        return None;
+                    }
+                } else {
+                    location::anchor(d, seed, seed_slice)?;
+                }
+                Some(location::related_anchor(d, seed, child, kind))
+            });
+            out.add(&json!({"duty":did,"point":id,"pair":pair,"audit":audit,"anchor":location::anchor(d,&points[&id].0,&points[&id].1).or_else(||projected.get(&id).cloned()).or(context),"stages":stages,"scope":"source-local only","trace":read}))?;
             rows.push((did, id, pair));
         }
     }
@@ -643,16 +818,21 @@ pub fn run_with_index(
     let reused = scan(&c, root, cache, &mut idx)?;
     idx.seal();
     let scan_ms = timer.elapsed().as_millis();
-    let (edges, call_id) = match grant {
+    let (edges, mut call_id) = match grant {
         Some(g) => native_index::existing(&c, calls, g)?,
         None => existing(&c, calls)?,
     };
-    idx.navigation(&edges);
+    idx.navigation(&edges, |unit, file| &c.units[unit].file == file);
+    let archive = slice::StaticArchive::open()?;
+    if let Some(archive) = &archive {
+        call_id = digest(&(call_id, archive.digest()));
+    }
     let version = rules();
+    let cache_version = archive.as_ref().map(|a| digest(&(&version, a.digest())));
     let release = digest(&(&c.id, &version, &call_id, hex(&fs::read(baseline)?)));
     let mut local = slice_cache::Local {
         root: cache,
-        version: &version,
+        version: cache_version.as_ref().unwrap_or(&version),
         hits: 0,
         misses: 0,
     };

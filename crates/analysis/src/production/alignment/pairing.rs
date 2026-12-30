@@ -7,7 +7,7 @@ use std::cmp::Reverse;
 mod predicate;
 pub use predicate::audit;
 
-pub const VERSION: &str = "typed-operand-pairing-3";
+pub const VERSION: &str = "typed-operand-pairing-4";
 const MAX_ASSIGNMENTS: usize = 32;
 
 // These are one-way *search* expansions. In particular, the byte size, count
@@ -306,7 +306,21 @@ fn type_operand(a: &Role, b: &Role, j: usize, s: &Slice) -> bool {
     descriptor && type_key(wanted).is_none()
 }
 
+fn context_only(role: &Role) -> bool {
+    matches!(
+        role.kind.as_str(),
+        "selector-domain" | "control-input" | "receiver"
+    )
+}
+fn binary_operands(p: &Point) -> bool {
+    p.operands.len() >= 2
+        && p.operands[..2].iter().all(|op| !context_only(op))
+        && p.operands[2..].iter().all(context_only)
+}
 fn edge(a: &Role, b: &Role, j: usize, s: &Slice) -> Option<Edge> {
+    if context_only(b) {
+        return None;
+    }
     if known(&a.unit) && known(&b.unit) && a.unit != b.unit {
         // Comparing an index against the count is common. That does not
         // make the two *roles* interchangeable.
@@ -336,7 +350,12 @@ fn edge(a: &Role, b: &Role, j: usize, s: &Slice) -> Option<Edge> {
     let parameter = evidence(s, j).any(|(kind, r)| {
         kind == "parameter" && r.span.text == a.span.text && r.span.text == b.span.text
     });
-    let role = a.kind == "type"
+    let role = (a.kind == "limit"
+        && b.kind == "declared"
+        && a.unit == "count"
+        && b.unit == "count"
+        && evidence(s, j).any(|(k, r)| k == "parameter" && r.span.text == b.span.text))
+        || a.kind == "type"
         || x.zip(y).is_some()
         || parameter
         || (x.is_none()
@@ -497,7 +516,7 @@ fn same_object(d: &Duty, p: &Point, s: &Slice) -> bool {
     })
 }
 fn order_check(d: &Duty, p: &Point, s: &Slice, slots: &[usize], pair: &mut Pair) {
-    if slots.len() != 2 || p.operands.len() != 2 || pair.mapping.len() != 2 {
+    if slots.len() != 2 || !binary_operands(p) || pair.mapping.len() != 2 {
         gap(pair, "predicate_arity_unknown");
         return;
     }
@@ -543,7 +562,7 @@ fn order_check(d: &Duty, p: &Point, s: &Slice, slots: &[usize], pair: &mut Pair)
     // does not establish aliasing, cast safety, program reachability or a
     // delivered diagnostic, and never clears a failed verification premise.
     if slots.iter().all(|&i| d.roles[i].unit == "count")
-        && p.operands.iter().all(|r| r.unit == "count")
+        && p.operands[..2].iter().all(|r| r.unit == "count")
         && p.operands[0].owner != p.operands[1].owner
         && (0..2).all(|i| source_bound(s, i))
         && !pair.gaps.iter().any(|g| g == "operand_role_unknown")
@@ -849,6 +868,9 @@ fn enum_check(d: &Duty, p: &Point, pair: &mut Pair) -> Option<()> {
 }
 
 pub fn verify(d: &Duty, p: &Point, s: &Slice) -> Pair {
+    if let Some(local) = predicate::guarded_slot(d, p, s) {
+        return local;
+    }
     let mut result = Pair {
         status: "candidate".into(),
         ..Default::default()
