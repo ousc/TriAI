@@ -108,3 +108,37 @@ it('keeps old source-only trees navigable without forging component identity',()
   expect([...m.hierarchy!.nodes.values()].every(n=>!n.directFiles.length&&!n.shared.length)).toBe(true)
   expect(stackModel(snap,'absent').layers).toEqual([])
 })
+
+it('exposes both versioned endpoints for a confirmed external importer',()=>{
+  const x=snapshot()
+  const importer={...x.links[0],source:'user',from:'consumer.cj',line:1}
+  const repositories=[...x.repositories,{repo:'user',commit,files:[importer.from]}]
+  const texts={...x.texts,[['user',commit,importer.from].join('/')]:importer.text}
+  const m=stackModel(readKnowledge({...x,links:[importer],repositories,texts}),repo)
+  expect(m.interfaces[0].sources.map(s=>[s.repo,s.path,s.text])).toEqual([
+    [repo,'lib/b.cj','package name1'],['user','consumer.cj','import name1.*']])
+})
+
+it('expands a qualified package family at its subsystem without flattening the declarations',()=>{
+  const x=snapshot()
+  const dirs=['engine/core/tree','engine/core/tree/alpha','engine/core/tree/beta','engine/core/tree/other']
+  const names=['tree','tree.alpha','tree.beta','unrelated']
+  const files=dirs.map(dir=>dir+'/src.cj')
+  const architecture=files.map((path,i)=>({...x.architecture[0],subject:'p'+i,object:names[i],
+    evidence:[{file:{repo,commit,path,config:'cfg'},line:1,text:'package '+names[i]}],
+    attrs:{kind:'package',members:JSON.stringify([path])}}))
+  const directory=(path:string,parent:number|null,sample:string)=>({path,parent,kind:parent===null?'subsystem':'group',sample})
+  const hierarchy=[{schema:1,repo,commit,config:'cfg',rules:'a'.repeat(64),revision:'b'.repeat(64),shared:[],
+    nodes:[directory('engine',null,files[0]),directory('engine/core',0,files[0]),
+      ...dirs.map((p,i)=>directory(p,i===0?1:2,files[i])),
+      ...dirs.map((path,i)=>({path,kind:'package',fact:'p'+i,parent:2+i}))]}]
+  const texts=Object.fromEntries(files.map((p,i)=>[[repo,commit,p].join('/'),'package '+names[i]]))
+  const m=stackModel(readKnowledge({...x,repositories:[{repo,commit,files}],texts,hierarchy,architecture,links:[]}),repo)
+  const roots=m.layers.flat()
+  expect(roots.map(n=>n.name)).toEqual(['engine'])
+  const visible=stackLevel(m,roots[0].id).layers.flat()
+  expect(visible.map(n=>n.name)).toEqual(expect.arrayContaining(['alpha','beta']))
+  expect(visible.map(n=>n.name)).not.toContain('other')
+  expect(visible.every(n=>!n.dependencies.length)).toBe(true)
+  expect(m.hierarchy!.nodes.has('p3')).toBe(true)
+})

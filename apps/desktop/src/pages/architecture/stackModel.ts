@@ -23,9 +23,9 @@ function sources(f:Fact,label:string):StackSource[]{
   return f.evidence.map(e=>({...e.file,line:e.line,endLine:e.line+e.text.split('\n').length-1,text:e.text,label}))
 }
 function add(list:string[],s:string){if(!list.includes(s))list.push(s)}
-function feature(map:Map<string,StackFeature>,kind:string,name:string,s:StackSource){
+function feature(map:Map<string,StackFeature>,kind:string,name:string,...witnesses:StackSource[]){
   const id=kind+'\0'+name
-  if(!map.has(id))map.set(id,{kind,name,sources:[s]})
+  if(!map.has(id))map.set(id,{kind,name,sources:witnesses})
 }
 // Iterative Kosaraju keeps mutually dependent components on a single row,
 // even for graphs deeper than the JS call stack. Only a distinct DAG edge
@@ -159,8 +159,8 @@ export function stackModel(snapshot:AtlasSnapshot|Snapshot,repo:string):StackMod
       if(/(?:^|\/)(?:unittests?|tests?|examples?|samples?|fixtures|testdata|benchmarks?|mock)(?:\/|$)/i.test(e.to))continue
       if(e.kind==='interface'&&e.relation==='导入声明'){
         const name=e.targetText.match(/^\s*(?:macro\s+)?package\s+([\w.]+)/)?.[1]
-        if(name)feature(interfaces,'跨仓导入的包',name,b)
-      }else if(e.kind==='interface'&&e.relation==='共享版本接口')feature(interfaces,'共享版本接口',e.resource,b)
+        if(name)feature(interfaces,'跨仓导入的包',name,b,a)
+      }else if(e.kind==='interface'&&e.relation==='共享版本接口')feature(interfaces,'共享版本接口',e.resource,b,a)
       continue
     }
     if(e.sourceCommit!==commit||!(e.kind==='call'||e.kind==='interface'&&e.relation==='导入声明'))continue
@@ -369,7 +369,7 @@ function projectHierarchy({repo,commit,items,paths,texts,roles,owners,archived}:
     if(parent.category==='component'||parent.category==='package'&&items.has(parent.id))continue
     while(parent.children.length===1){
       const only=nodes.get(parent.children[0])!
-      if(items.has(only.id)||!only.children.length||roles.has(only.path))break
+      if(items.has(only.id)||!only.children.length||roles.has(only.path)||only.children.some(id=>nodes.get(id)?.kind==='软件包'))break
       parent.children=only.children
       for(const child of parent.children)nodes.get(child)!.parent=parent.id
       for(const path of only.directoryFiles)parent.directoryFiles.push(path)
@@ -409,7 +409,9 @@ function projectHierarchy({repo,commit,items,paths,texts,roles,owners,archived}:
       const sub=nodes.get(child)!
       for(const p of sub.files)files.add(p)
       for(const p of sub.shared)common.add(p)
-      if(!node.sources.length&&sub.sources.length)node.sources.push(sub.sources[0])
+      if(sub.sources.length&&(!node.sources.length||node.sources[0].label==='目录内文件'&&sub.sources[0].label!=='目录内文件')){
+        node.sources.unshift(sub.sources[0])
+      }
     }
     node.files=[...files];node.shared=[...common]
   }
