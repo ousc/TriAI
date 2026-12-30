@@ -25,14 +25,15 @@
 .team-admin {color:#3061b2}
 .team-state:before {content:"";width:7px;height:7px;border-radius:50%;background:#9ca6b5}
 .team-state[data-enabled=true]:before {background:#19a574}
-.team-editor[data-slot=dialog-content] {grid-template-rows:auto minmax(0,1fr) auto;max-height:calc(100dvh - 36px);padding:22px;gap:14px;overflow-wrap:anywhere}
+.team-editor[data-slot=dialog-content] {width:min(520px,calc(100vw - 32px));max-width:520px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;max-height:calc(100dvh - 36px);padding:22px;gap:14px;overflow-wrap:anywhere}
 .team-editor h2 {padding-right:30px;margin-bottom:5px}
-.team-options {min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 4px}
+.team-options {min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:0 4px}
 .team-options label {justify-content:space-between;min-height:37px;cursor:pointer}
 .team-options fieldset {border:0;padding:0;margin-top:16px;min-width:0}
-.team-options legend {width:100%;font-weight:550;border-top:1px solid #e6e9ef;padding:14px 0 5px}
+.team-options legend {box-sizing:border-box;width:100%;font-weight:550;border-top:1px solid #e6e9ef;padding:14px 0 5px}
 .team-options legend svg {display:inline;margin-right:7px;color:#64748b}
-.team-options fieldset>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));column-gap:32px}
+.team-options fieldset>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px}
 .team-options p {margin:8px 0;color:#657185;font-size:12px}
 .team-options p[role=alert] {color:#be3535}
 .team-editor footer {justify-content:flex-end;border-top:1px solid #e6e9ef;padding-top:14px}
+@media(max-width:450px){.team-options fieldset>div {grid-template-columns:1fr}}
