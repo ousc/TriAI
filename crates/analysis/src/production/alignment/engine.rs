@@ -156,7 +156,11 @@ fn rules() -> String {
         include_str!("prose.rs"),
         include_str!("concepts.rs"),
         include_str!("points.rs"),
-        include_str!("slice.rs"),
+        (
+            include_str!("slice.rs"),
+            include_str!("summary.rs"),
+            include_str!("predicate.rs"),
+        ),
         include_str!("pairing.rs"),
         include_str!("retrieval.rs"),
         include_str!("proposals.rs"),
@@ -465,15 +469,33 @@ fn align(
                 let begin = calls.partition_point(|e| e.site.start < point.decl.start);
                 let end =
                     calls.partition_point(|e| e.site.start < point.effect.end.max(point.guard.end));
-                let s = slice::trace(
+                let mut s = slice::trace_with_edges(
                     &c.units[unit].file,
                     &text_cache[&unit],
                     &point,
                     &calls[begin.min(end)..end],
                     &|f| c.read(c.locate(f)?).ok(),
+                    &|f| {
+                        c.locate(f)
+                            .and_then(|i| edges.get(&i))
+                            .map_or(&[][..], Vec::as_slice)
+                    },
                 );
+                for other in idx.context(id) {
+                    let prev = input.at(idx.sites[other].1)?;
+                    if prev.decl == point.decl
+                        && prev.guard.end <= point.guard.start
+                        && !s.sources.iter().any(|r| r.span == prev.guard)
+                    {
+                        s.sources.push(Role {
+                            kind: "context:type".into(),
+                            span: prev.guard,
+                            ..Default::default()
+                        });
+                    }
+                }
                 visited += s.calls.len();
-                slices.add(&json!({"point":id,"slice":s}))?;
+                slices.add(&json!({"point":id,"slice":s,"frontier":slice::frontier(&point,&s)}))?;
                 slot.insert((point, s));
             }
             let (p, s) = &points[&id];
@@ -517,7 +539,7 @@ fn align(
         } else {
             "truncated"
         };
-        tasks_out.add(&json!({"duty":did,"state":state,"read":read,"keys":hits.trace,"visited":hits.pool,"cuts":hits.cuts,"pre":hits.order,"retained":final_order}))?;
+        tasks_out.add(&json!({"duty":did,"state":state,"read":read,"keys":hits.trace,"visited":hits.pool,"routes":hits.routes,"union":hits.order.len(),"next_pair_offset":(hits.order.len()>20).then_some(20),"cuts":hits.cuts,"pre":hits.order,"retained":final_order}))?;
         pairs.sort_by_key(|(id, _)| rank(&final_order, *id).unwrap_or(usize::MAX));
         for (id, mut pair) in pairs {
             let stages = Stages {
@@ -533,7 +555,9 @@ fn align(
                 supported[id] = true
             }
             *coverage.entry(pair.status.clone()).or_insert(0usize) += 1;
-            out.add(&json!({"duty":did,"point":id,"pair":pair,"anchor":location::anchor(d,&points[&id].0,&points[&id].1),"stages":stages,"scope":"source-local only","trace":read}))?;
+            let audit = (!pair.mapping.is_empty())
+                .then(|| pairing::audit(d, &points[&id].0, &points[&id].1, &pair));
+            out.add(&json!({"duty":did,"point":id,"pair":pair,"audit":audit,"anchor":location::anchor(d,&points[&id].0,&points[&id].1),"stages":stages,"scope":"source-local only","trace":read}))?;
             rows.push((did, id, pair));
         }
     }
@@ -581,6 +605,7 @@ pub fn run(
     idx.seal();
     let scan_ms = timer.elapsed().as_millis();
     let (edges, call_id) = existing(&c, calls)?;
+    idx.navigation(&edges);
     let version = rules();
     let release = digest(&(&c.id, &version, &call_id, hex(&fs::read(baseline)?)));
     let summary = align(&c, root, baseline, &idx, &edges, &duties, &tasks, &release)?;

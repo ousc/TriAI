@@ -278,6 +278,22 @@ impl Unit<'_> {
     fn signature(&self, open: usize) -> Option<Range> {
         let lo = open.saturating_sub(160);
         let mut i = open;
+        // A trailing constructor initializer is not the name of the
+        // declaration. Walk the comma-separated initializer list backwards.
+        while i > lo + 2 && self.s(i - 1) == ")" {
+            let arg = self.t[i - 1].mate;
+            if arg <= lo + 1 || arg >= i - 1 || !identifier(self.s(arg - 1)) {
+                break;
+            }
+            if self.s(arg - 2) == ":" && arg >= 3 && self.s(arg - 3) == ")" {
+                i = arg - 2;
+                break;
+            }
+            if self.s(arg - 2) != "," {
+                break;
+            }
+            i = arg - 2;
+        }
         while i > lo {
             i -= 1;
             match self.s(i) {
@@ -543,6 +559,7 @@ struct Function {
     sig: Range,
     branches: Vec<Branch>,
     exits: Vec<Branch>,
+    initializers: Vec<(Range, usize)>,
     defs: BTreeMap<String, Range>,
 }
 impl Unit<'_> {
@@ -706,7 +723,32 @@ impl Unit<'_> {
                 break;
             }
         }
+        // A composed receiver, argument pack or conditional argument
+        // carries a structural path even without a preceding assignment.
+        // Also retain invocation on a value freshly passed as part of
+        // the previous aggregate argument list, without assuming aliasing.
+        let receiver_depth = self.t[a..l]
+            .iter()
+            .filter(|t| matches!(t.s, "." | "->"))
+            .count();
+        let aggregate = args
+            .iter()
+            .any(|&(x, y)| self.s(x) == "{" || self.t[x..y].iter().any(|t| t.s == "?"));
+        let forwarded = receiver_depth > 0
+            && args.len() == 1
+            && args[0].1 == args[0].0 + 1
+            && identifier(self.s(args[0].0))
+            && self.s(a.saturating_sub(2)) == ")"
+            && self.t[a - 2].mate < a - 2
+            && self.t[a - 2].mate >= f.sig.1
+            && a - self.t[a - 2].mate < 96
+            && self.t[self.t[a - 2].mate..a - 2]
+                .windows(2)
+                .any(|w| w[0].s == "{" && w[1].s == self.s(args[0].0));
         if input.is_none()
+            && !aggregate
+            && receiver_depth < 2
+            && !forwarded
             && (!wrapper
                 || args
                     .iter()
@@ -913,6 +955,7 @@ impl Unit<'_> {
             for &r in cpp
                 .iter()
                 .chain(f.branches.iter().map(|p| &p.test))
+                .chain(f.initializers.iter().map(|(init, _)| init))
                 .chain(
                     f.exits
                         .iter()
@@ -981,6 +1024,43 @@ impl Unit<'_> {
             });
         }
     }
+    // A projection records the precise producer and destination as
+    // source observations. Neither a condition nor an executed write
+    // can be inferred merely from the presence of a projection.
+    fn projection(
+        &self,
+        f: &Function,
+        source: Range,
+        dest: Range,
+        cpp: &[Range],
+        out: &mut Vec<Point>,
+    ) {
+        if source.0 >= source.1
+            || dest.1 - dest.0 > 96
+            || self.t[dest.1 - 1].at - self.t[dest.0].at > 1024
+        {
+            return;
+        }
+        let before = out.len();
+        self.emit(
+            f,
+            Branch {
+                test: source,
+                truth: true,
+                first: dest.0,
+                end: dest.1,
+            },
+            dest,
+            "value",
+            cpp,
+            out,
+        );
+        for p in &mut out[before..] {
+            p.op = "projection".into();
+            p.unknown.push("value-flow-unconfirmed".into());
+            p.operands = vec![self.role(source)];
+        }
+    }
     fn body(
         &self,
         sig: Range,
@@ -988,14 +1068,38 @@ impl Unit<'_> {
         close: usize,
         cpp: &mut Vec<Range>,
         out: &mut Vec<Point>,
+        depth: usize,
     ) {
         let mut f = Function {
             decl: self.span(sig),
             sig,
             branches: vec![],
             exits: vec![],
+            initializers: vec![],
             defs: BTreeMap::new(),
         };
+        if !self.cj
+            && let Some(colon) =
+                (sig.0 + 1..open).find(|&j| self.s(j) == ":" && self.s(j - 1) == ")")
+        {
+            for (a, b) in self.split((colon + 1, open), &[","]) {
+                if b > a + 3
+                    && identifier(self.s(a))
+                    && self.s(a + 1) == "("
+                    && self.t[a + 1].mate == b - 1
+                {
+                    let source = (a + 2, b - 1);
+                    if source.1 - source.0 > 64
+                        || !self.t[source.0..source.1].iter().any(|t| {
+                            identifier(t.s) && self.t[sig.0..colon].iter().any(|p| p.s == t.s)
+                        })
+                    {
+                        continue;
+                    }
+                    self.projection(&f, source, (a, b), cpp, out);
+                }
+            }
+        }
         let mut i = open + 1;
         let mut scopes = vec![close];
         let mut builder = BuilderPath::default();
@@ -1008,6 +1112,7 @@ impl Unit<'_> {
                 scopes.push(self.t[i].mate)
             }
             f.exits.retain(|br| i < br.end);
+            f.initializers.retain(|&(_, end)| i < end);
             let previous = f.branches.last().copied().filter(|b| i == b.end && b.truth);
             f.branches.retain(|br| i < br.end);
             if k == "else"
@@ -1070,22 +1175,37 @@ impl Unit<'_> {
             let l = i + 1 + usize::from(self.s(i + 1) == "constexpr");
             if is_control(k) && self.s(l) == "(" && self.t[l].mate > l && self.t[l].mate < close {
                 let h = self.t[l].mate;
-                let test = if k == "for" {
-                    let parts = self.split((l + 1, h), &[";"]);
-                    if parts.len() == 3 {
-                        parts[1]
-                    } else {
-                        (l + 1, h)
+                // C++ if/switch and conventional loops may bind a value
+                // before testing it. Keep initializer and predicate separate,
+                // including omitted for-loop slots.
+                let mut test = (l + 1, h);
+                let mut initializer = None;
+                if matches!(k, "if" | "switch" | "for") {
+                    let mut at = l + 1;
+                    while at < h {
+                        if self.s(at) == ";" {
+                            if test.0 == l + 1 {
+                                if at > l + 1 {
+                                    initializer = Some((l + 1, at));
+                                }
+                                test.0 = at + 1;
+                            } else {
+                                test.1 = at;
+                                break;
+                            }
+                        }
+                        at = self.next(at);
                     }
-                } else {
-                    (l + 1, h)
-                };
+                }
                 let block = h + 1;
                 let end = if self.s(block) == "{" {
                     self.t[block].mate + 1
                 } else {
                     (self.statement(block, close) + 1).min(close)
                 };
+                if let Some(r) = initializer {
+                    f.initializers.push((r, end));
+                }
                 let begin = block + usize::from(self.s(block) == "{");
                 let br = Branch {
                     test,
@@ -1139,6 +1259,27 @@ impl Unit<'_> {
             }
             let range = (i, h);
             let row = &self.t[i..h];
+            // Assigned lambdas have their own declaration, exits and
+            // local definitions. Captures do not establish invocation.
+            if !self.cj && depth < 3 && self.s(h - 1) == "}" {
+                let body = self.t[h - 1].mate;
+                if body > i + 2
+                    && body < h - 1
+                    && body - i <= 96
+                    && let Some(capture) =
+                        (i + 1..body).find(|&j| self.s(j) == "[" && self.s(j - 1) == "=")
+                    && self.t[capture].mate < body
+                    && self.s(self.t[capture].mate + 1) == "("
+                {
+                    let before = out.len();
+                    self.body((i, body), body, h - 1, &mut cpp.clone(), out, depth + 1);
+                    for p in &mut out[before..] {
+                        p.unknown.push("callback-invocation-unconfirmed".into());
+                    }
+                    i = h + usize::from(self.s(h) == ";");
+                    continue;
+                }
+            }
             // A container mutation in a callback records a possible producer
             // only. The owning call, invocation count and object identity must
             // be established separately before interpreting a count.
@@ -1271,6 +1412,34 @@ impl Unit<'_> {
                 if p + 1 < h && (p < 2 || !matches!(self.s(p - 2), "." | "->" | "::")) {
                     f.defs.insert(self.s(p - 1).into(), (p + 1, h));
                 }
+                // Preserve structural field stores, nested reads, and
+                // nullary results immediately consumed by another call.
+                if self.s(p) == "="
+                    && p + 1 < h
+                    && h - i <= 96
+                    && self.s(h - 1) == ")"
+                    && !row
+                        .iter()
+                        .any(|t| matches!(t.s, "?" | "&&" | "||" | "==" | "!=" | "<=" | ">="))
+                {
+                    let store =
+                        p >= i + 3 && matches!(self.s(p - 2), "." | "->") && f.branches.is_empty();
+                    let chained = self.t[p + 1..h]
+                        .iter()
+                        .filter(|t| matches!(t.s, "." | "->"))
+                        .count()
+                        >= 3;
+                    let checked = h == p + 4
+                        && self.s(p + 2) == "("
+                        && identifier(self.s(p + 1))
+                        && h + 3 < close
+                        && identifier(self.s(h + 1))
+                        && self.s(h + 2) == "("
+                        && self.s(h + 3) == self.s(p - 1);
+                    if store || ((checked || chained) && effect_kind.is_none()) {
+                        self.projection(&f, (p + 1, h), range, cpp, out);
+                    }
+                }
                 let rhs_end = (p + 1..h).find(|&x| self.s(x) == "?").unwrap_or(h);
                 if rhs_end < h
                     && p + 1 < rhs_end
@@ -1359,7 +1528,7 @@ pub fn extract(file: &File, text: &str) -> Vec<Point> {
             && let Some(sig) = u.signature(i)
         {
             let h = u.t[i].mate;
-            u.body(sig, i, h, &mut cpp, &mut out);
+            u.body(sig, i, h, &mut cpp, &mut out, 0);
             i = h + 1;
             continue;
         }
@@ -1583,5 +1752,55 @@ bool Codec::test(Handle* expected, Bytes& data) {
         let rows = run("void forward(Arg arg){consume(arg);}");
         assert_eq!(rows[0].outcome, "call");
         assert_eq!(rows[0].operands[0].span.text, "arg");
+    }
+
+    #[test]
+    fn initializer_and_projection_are_not_boolean_checks() {
+        let rows =
+            run("Node(Element child, int n) : Base(kind), count(n) { obj->data = pack(child); }");
+        assert!(rows.iter().any(|p| p.decl.text.starts_with("Node(")
+            && p.effect.text == "count(n)"
+            && p.operands[0].span.text == "n"));
+        assert!(rows.iter().any(|p| p.op == "projection"
+            && p.guard.text == "pack(child)"
+            && p.effect.text == "obj->data = pack(child)"));
+    }
+    #[test]
+    fn lambda_init_and_iteration_have_local_scope() {
+        let rows = run(
+            "void visit(){auto handler = [&](Value v) { if (auto p = unwrap(v); p && p->ok()) { handle(p); } }; for (int i = pos; i < n; ++i) { if(skip(i)) continue; if(bad(i)) return false; } return done();}",
+        );
+        let cb = rows
+            .iter()
+            .find(|p| p.effect.text == "handle(p)" && p.guard.text == "p->ok()")
+            .unwrap();
+        assert!(cb.controls.iter().any(|s| s.text == "auto p = unwrap(v)"));
+        assert!(
+            cb.unknown
+                .iter()
+                .any(|s| s == "callback-invocation-unconfirmed")
+        );
+        let body = rows.iter().find(|p| p.guard.text == "bad(i)").unwrap();
+        for c in ["int i = pos", "i < n", "skip(i)"] {
+            assert!(body.controls.iter().any(|s| s.text == c));
+        }
+        assert!(
+            rows.iter()
+                .find(|p| p.guard.text == "done()")
+                .unwrap()
+                .controls
+                .is_empty()
+        );
+    }
+    #[test]
+    fn conditional_and_aggregate_argument_sites() {
+        let rows = run(
+            "void send(){dispatch(ok ? *p : fallback, args); prepare(ctx, {obj, tag}); emitter.consume(obj);}",
+        );
+        let calls: Vec<_> = rows.iter().filter(|p| p.outcome == "call").collect();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].operands[0].span.text, "ok ? *p : fallback");
+        assert_eq!(calls[1].operands[1].span.text, "{obj, tag}");
+        assert_eq!(calls[2].operands[0].span.text, "obj");
     }
 }

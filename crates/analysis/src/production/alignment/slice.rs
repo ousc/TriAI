@@ -2,8 +2,11 @@
 //! Never select a callee from its spelling. Navigation remains an open end.
 //! Only the exact target of the existing closed S02 call can transfer slots.
 use super::*;
+#[path = "summary.rs"]
+mod summary;
 use crate::workspace::sync_language::{SourceIndex, SymbolRole};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+pub use summary::frontier;
 use triai_core::package::Nat;
 
 const MAX_STATES: usize = 64;
@@ -224,7 +227,9 @@ fn boundary(t: &[Span], start: usize, end: usize) -> usize {
     i
 }
 
-struct Walk<'a> {
+struct Walk<'a, 'e> {
+    stack: Vec<String>,
+    lookup: &'a dyn Fn(&File) -> &'e [Call],
     file: &'a File,
     text: &'a str,
     t: Vec<Span>,
@@ -232,7 +237,7 @@ struct Walk<'a> {
     load: &'a dyn Fn(&File) -> Option<String>,
 }
 
-impl Walk<'_> {
+impl Walk<'_, '_> {
     // Only enter a body from an already selected call occurrence. Retain the
     // edge identity in the source role so coincident offsets do not join.
     fn transfer(
@@ -243,8 +248,12 @@ impl Walk<'_> {
         depth: usize,
         projection: Option<usize>,
     ) {
-        if !edge.confirmed {
+        if !summary::trusted(edge) {
             gap(out, "unconfirmed-call");
+            return;
+        }
+        if self.stack.contains(&edge.id) {
+            gap(out, "recursive-summary-open");
             return;
         }
         if depth >= 2 {
@@ -279,7 +288,7 @@ impl Walk<'_> {
         while !body.is_char_boundary(end) {
             end -= 1
         }
-        let t = tokens(body, edge.definition.start, end, edge.definition.line);
+        let t = summary::declaration(edge, body, end);
         let Some(open) = t.iter().position(|s| s.text == "(") else {
             gap(out, "signature");
             return;
@@ -308,8 +317,29 @@ impl Walk<'_> {
             gap(out, "call-arguments");
             return;
         };
+        summary::call_context(self, out, n, edge, start, finish, projection);
         let formal = args(&t, open + 1, last);
         let actual = args(u, start + 1, finish);
+        if formal.iter().any(|&(lo, hi)| {
+            (lo..hi)
+                .any(|i| token(&t, i) == "..." || token(&t, i) == "." && token(&t, i + 1) == ".")
+        }) {
+            gap(out, "parameter-pack-expansion");
+            for (pos, &(x, y)) in actual.iter().take(MAX_PATHS).enumerate() {
+                if !advance(out, u[x].start) {
+                    break;
+                }
+                summary::role(
+                    out,
+                    "pack-actual",
+                    n,
+                    &format!("{}@{pos}", edge.id),
+                    region(self.text, u, x, y),
+                    "substitution-open",
+                );
+            }
+            return;
+        }
         if formal.len() != actual.len()
             || actual
                 .iter()
@@ -325,10 +355,23 @@ impl Walk<'_> {
             let owner = format!("{}@{i}", edge.id);
             add(out, "argument", n, &owner, region(self.text, u, x, y));
             add(out, "formal", n, &owner, region(body, &t, a, b));
+            if (a..b).any(|k| matches!(token(&t, k), "&" | "*" | "inout" | "out"))
+                && let Some((p, _, _)) = parameter(&t, a, b)
+            {
+                summary::writes(out, n, body, &t, brace + 1..stop, p, &owner)
+            }
         }
         let mut exits = 0;
+        let mut nested = Vec::new();
         for i in brace + 1..stop {
-            if token(&t, i) != "return" {
+            if token(&t, i) == "{"
+                && i > brace + 1
+                && matches!(token(&t, i - 1), "]" | "=>")
+                && let Some(stop) = close(&t, i)
+            {
+                nested.push(stop)
+            }
+            if token(&t, i) != "return" || nested.last().is_some_and(|&stop| stop >= i) {
                 continue;
             }
             if exits >= MAX_PATHS {
@@ -386,12 +429,21 @@ impl Walk<'_> {
                     );
                 }
             }
-            if same {
+            let edges = (self.lookup)(&edge.callee);
+            if !edges.is_sorted_by_key(|e| e.site.start) {
+                gap(out, "unordered-callee-sites");
+                continue;
+            }
+            if same || !edges.is_empty() {
+                let mut stack = self.stack.clone();
+                stack.push(edge.id.clone());
                 let inner = Walk {
-                    file: self.file,
+                    stack,
+                    lookup: self.lookup,
+                    file: &edge.callee,
                     text: body,
                     t: t[..b].to_vec(),
-                    calls: self.calls,
+                    calls: if edges.is_empty() { self.calls } else { edges },
                     load: self.load,
                 };
                 inner.follow(out, n, &region(body, &t, a, b), depth + 1, None);
@@ -427,7 +479,11 @@ impl Walk<'_> {
                     .any(|c| c.site.start <= t.start && c.site.end >= t.end)
             {
                 gap(out, "unbound-call");
-                add(out, "open-call", n, "", t.clone());
+                if !advance(out, t.start) {
+                    break;
+                }
+                let stack = self.stack.last().map_or("", String::as_str);
+                add(out, "open-call", n, stack, t.clone());
             }
         }
         for edge in calls.iter().take_while(|c| c.site.start < s.end) {
@@ -438,8 +494,10 @@ impl Walk<'_> {
                 gap(out, "call-stale");
                 continue;
             }
-            if !out.calls.contains(edge) {
-                out.calls.push(edge.clone())
+            let mut record = edge.clone();
+            record.confirmed = summary::trusted(edge);
+            if !out.calls.contains(&record) {
+                out.calls.push(record)
             }
             let same_site = calls
                 .iter()
@@ -480,7 +538,7 @@ fn projections(t: &[Span], a: usize, b: usize) -> Vec<(String, usize)> {
     result
 }
 
-impl Walk<'_> {
+impl Walk<'_, '_> {
     fn local(
         &self,
         out: &mut Slice,
@@ -516,8 +574,38 @@ impl Walk<'_> {
                 add(out, "field", n, &name, region(self.text, t, before, finish));
                 gap(out, "field-owner-unproven");
             }
+            if a < b && before + 1 < t.len() && matches!(token(t, before + 1), "." | "->") {
+                summary::projections_before(self, out, n, body, before, &name);
+            }
             let mut paths = 0;
             for eq in (body..before).rev() {
+                if token(t, eq) == "{"
+                    && eq >= body + 2
+                    && token(t, eq - 1) == name
+                    && (ident(token(t, eq - 2)) || matches!(token(t, eq - 2), "auto" | ">"))
+                    && !matches!(
+                        token(t, eq - 2),
+                        "else" | "if" | "class" | "struct" | "switch"
+                    )
+                    && let Some(stop) = close(t, eq)
+                    && stop < before
+                    && token(t, stop + 1) == ";"
+                {
+                    if !advance(out, t[eq].start) {
+                        return;
+                    }
+                    let rhs = region(self.text, t, eq, stop + 1);
+                    add(out, "definition", n, &name, rhs.clone());
+                    add(out, "type", n, &name, t[eq - 2].clone());
+                    self.follow(out, n, &rhs, 0, None);
+                    q.extend(projections(t, eq + 1, stop));
+                    found = true;
+                    if (stop + 1..before).any(|k| matches!(token(t, k), "}" | "#")) {
+                        gap(out, "initializer-scope-open");
+                        continue;
+                    }
+                    break;
+                }
                 if !matches!(token(t, eq), "=" | "+=" | "-=") || eq == 0 {
                     continue;
                 }
@@ -569,6 +657,33 @@ impl Walk<'_> {
                     name.clone()
                 };
                 add(out, "definition", n, &owner, rhs.clone());
+                if lhs > 0 && (name.contains('.') || name.contains("->")) {
+                    summary::role(
+                        out,
+                        "field-assignment",
+                        n,
+                        &name,
+                        region(self.text, t, lhs, eq),
+                        "owner-open",
+                    );
+                }
+                if eq + 6 < end
+                    && token(t, eq + 1) == "std"
+                    && token(t, eq + 2) == "::"
+                    && token(t, eq + 3) == "move"
+                    && token(t, eq + 4) == "("
+                    && close(t, eq + 4) == Some(end - 1)
+                {
+                    summary::role(
+                        out,
+                        "move",
+                        n,
+                        &name,
+                        region(self.text, t, eq + 5, end - 1),
+                        "candidate",
+                    );
+                    gap(out, "move-identity-unconfirmed");
+                }
                 self.follow(out, n, &rhs, 0, projection);
                 for source in projections(t, eq + 1, end) {
                     q.push_back(source)
@@ -718,6 +833,17 @@ pub fn trace(
     calls: &[Call],
     load: &dyn Fn(&File) -> Option<String>,
 ) -> Slice {
+    trace_with_edges(file, text, point, calls, load, &|_| &[])
+}
+
+pub fn trace_with_edges<'e>(
+    file: &File,
+    text: &str,
+    point: &Point,
+    calls: &[Call],
+    load: &dyn Fn(&File) -> Option<String>,
+    lookup: &dyn Fn(&File) -> &'e [Call],
+) -> Slice {
     let mut out = Slice {
         controls: point.controls.clone(),
         ..Slice::default()
@@ -730,7 +856,10 @@ pub fn trace(
         return out;
     }
     let begin = point.decl.start;
-    let end = point.guard.end.max(point.decl.end);
+    let mut end = point.guard.end.max(point.decl.end);
+    if current(text, &point.effect) && point.effect.end.saturating_sub(begin) <= MAX_BODY {
+        end = end.max(point.effect.end);
+    }
     if end - begin > MAX_BODY {
         gap(&mut out, format!("body-budget:{begin}"));
         return out;
@@ -757,6 +886,8 @@ pub fn trace(
         &sorted
     };
     let walk = Walk {
+        stack: Vec::new(),
+        lookup,
         file,
         text,
         t,
@@ -770,9 +901,42 @@ pub fn trace(
         }
         walk.local(&mut out, n, operand, body, &formal);
     }
+    summary::construction(&walk, &mut out, point, body);
     // A boolean helper's call encloses its operands. It is not a child of
     // any individual argument and must remain scoped to the whole guard.
+    if current(text, &point.effect)
+        && point.effect.start >= begin
+        && point.effect.end <= end
+        && point.effect.start >= point.guard.end
+        && calls
+            .iter()
+            .any(|e| e.site.start >= point.effect.start && e.site.end <= point.effect.end)
+    {
+        walk.follow(&mut out, point.operands.len() + 1, &point.effect, 0, None);
+    }
+    // A missing binding must remain visible even with no navigation rows.
     if !point.operands.iter().any(|o| o.span == point.guard) {
+        let first = walk.t.partition_point(|v| v.start < point.guard.start);
+        let last = walk.t.partition_point(|v| v.start < point.guard.end);
+        for i in first..last {
+            let v = &walk.t[i];
+            if ident(&v.text)
+                && token(&walk.t, i + 1) == "("
+                && !point
+                    .operands
+                    .iter()
+                    .any(|o| v.start >= o.span.start && v.end <= o.span.end)
+                && !calls
+                    .iter()
+                    .any(|e| e.site.start <= v.start && e.site.end >= v.end)
+            {
+                if !advance(&mut out, v.start) {
+                    break;
+                }
+                add(&mut out, "open-call", point.operands.len(), "", v.clone());
+                gap(&mut out, "unbound-call");
+            }
+        }
         let unmatched = calls
             .iter()
             .filter(|c| {
@@ -961,5 +1125,138 @@ mod tests {
                 .iter()
                 .any(|x| x == "conditional-or-compound-write")
         );
+    }
+}
+
+#[cfg(test)]
+mod contextual {
+    use super::*;
+    fn at(t: &str, x: &str) -> Span {
+        let i = t.find(x).unwrap();
+        span(t, i, i + x.len())
+    }
+    fn code(t: &str, guard: &str) -> Point {
+        let g = at(t, guard);
+        Point {
+            decl: at(t, "int test(int n)"),
+            guard: g.clone(),
+            operands: vec![Role {
+                span: g,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+    fn edge(
+        id: &str,
+        caller: &str,
+        site: &str,
+        target: &str,
+        definition: &str,
+        path: &str,
+    ) -> Call {
+        Call {
+            id: format!("s02:{id}"),
+            site: at(caller, site),
+            definition: at(target, definition),
+            callee: File {
+                path: path.into(),
+                ..Default::default()
+            },
+            confirmed: true,
+        }
+    }
+    #[test]
+    fn wrapper_keeps_versioned_call_stack_and_reverse_witness() {
+        let src = "int test(int n){ return wrap(n); }";
+        let wrap = "int wrap(int x){ return select(x); }";
+        let leaf = "int select(int y){ return y; }";
+        let c = edge("one", src, "wrap(n)", wrap, "wrap(int x)", "wrapper.cpp");
+        let d = edge("two", wrap, "select(x)", leaf, "select(int y)", "leaf.cpp");
+        let file = File {
+            path: "main.cpp".into(),
+            ..Default::default()
+        };
+        let p = code(src, "wrap(n)");
+        let load = |f: &File| match f.path.as_str() {
+            "wrapper.cpp" => Some(wrap.into()),
+            "leaf.cpp" => Some(leaf.into()),
+            _ => None,
+        };
+        let child = vec![d];
+        let r = trace_with_edges(&file, src, &p, &[c], &load, &|f| {
+            if f.path == "wrapper.cpp" { &child } else { &[] }
+        });
+        let view = frontier(&p, &r);
+        assert_eq!(r.calls.len(), 2);
+        assert_eq!(
+            view["forward"].as_array().unwrap().len(),
+            view["reverse"].as_array().unwrap().len()
+        );
+        assert!(
+            view["forward"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["kind"] == "wrapper-result"),
+            "{view}"
+        );
+        assert!(
+            r.sources
+                .iter()
+                .any(|v| v.kind == "invoke:0" && v.owner == "s02:two" && v.unit == "[\"s02:one\"]")
+        );
+        assert!(r.sources.iter().any(|v| v.kind == "return-argument:0"
+            && v.owner == "s02:two@0"
+            && v.span.text == "x"));
+    }
+    #[test]
+    fn navigation_even_with_bad_trust_flag_has_no_slots() {
+        let src = "int test(int n){return f(n);} int f(int x){return x;}";
+        let mut c = edge("bad", src, "f(n)", src, "f(int x)", "");
+        c.id = "navigation:untrusted".into();
+        let p = code(src, "f(n)");
+        let r = trace(&File::default(), src, &p, &[c], &|_| None);
+        assert!(!r.calls[0].confirmed);
+        let view = frontier(&p, &r);
+        assert!(view["forward"].as_array().unwrap().is_empty());
+        assert_eq!(view["first_missing"]["missing"], "target-binding");
+    }
+    #[test]
+    fn brace_initializer_and_container_mutation_do_not_bind_siblings() {
+        let src = "int test(int n){ Count x{n}; bucket.rows.push(x); other.rows.push(n); return bucket.rows.size(); }";
+        let p = code(src, "bucket.rows.size()");
+        let r = trace(&File::default(), src, &p, &[], &|_| None);
+        assert_eq!(
+            r.sources
+                .iter()
+                .filter(|r| r.kind.starts_with("mutation-site:"))
+                .map(|v| v.span.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["bucket.rows.push(x)"]
+        );
+        let p = code(src, "bucket.rows.push(x)");
+        let r = trace(&File::default(), src, &p, &[], &|_| None);
+        assert!(
+            r.sources
+                .iter()
+                .any(|s| s.kind == "definition:0" && s.span.text == "{n}")
+        );
+    }
+    #[test]
+    fn sibling_return_sites_never_exchange_values() {
+        let src = "int test(int n){ return f(n)+f(2); } int f(int x){return x;}";
+        let a = edge("first", src, "f(n)", src, "f(int x)", "");
+        let b = edge("second", src, "f(2)", src, "f(int x)", "");
+        let p = code(src, "f(n)+f(2)");
+        let r = trace(&File::default(), src, &p, &[a, b], &|_| None);
+        let f = frontier(&p, &r);
+        let links = f["forward"].as_array().unwrap();
+        assert_eq!(links.iter().filter(|v| v["kind"] == "return").count(), 2);
+        for v in links.iter().filter(|v| v["kind"] == "return") {
+            let left = &r.sources[v["entry"].as_u64().unwrap() as usize];
+            let right = &r.sources[v["exit"].as_u64().unwrap() as usize];
+            assert_eq!(left.owner, right.owner);
+        }
     }
 }

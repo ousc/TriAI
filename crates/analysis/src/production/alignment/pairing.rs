@@ -3,8 +3,11 @@
 //! This never establishes the applicability of a revision or coverage of entries.
 use super::*;
 use std::cmp::Reverse;
+#[path = "predicate.rs"]
+mod predicate;
+pub use predicate::audit;
 
-pub const VERSION: &str = "typed-operand-pairing-2";
+pub const VERSION: &str = "typed-operand-pairing-3";
 const MAX_ASSIGNMENTS: usize = 32;
 
 // These are one-way *search* expansions. In particular, the byte size, count
@@ -247,10 +250,79 @@ struct Edge {
     source: bool,
     spelling: bool,
 }
+// A projected type descriptor is distinct from the type *of* an arbitrary
+// argument. Only definitions belonging to that operand supply its value.
+// Explicit integer tags must be unique and preserve width and signedness.
+fn type_operand(a: &Role, b: &Role, j: usize, s: &Slice) -> bool {
+    let name = b.span.text.trim();
+    let wanted = a.span.text.trim().trim_matches('`');
+    if numeric(name).is_some() {
+        return false;
+    }
+    let mut descriptor = b.kind == "type" || b.unit == "type";
+    // A local's spelling can suggest a type, but a rename must not
+    // invalidate a definition or establish a missing width.
+    let mut tag = None;
+    for (kind, r) in evidence(s, j) {
+        if r.owner != name && r.owner != b.owner {
+            continue;
+        }
+        if kind == "type" {
+            let ty = r.span.text.trim().trim_end_matches(['&', '*', ' ']);
+            descriptor |= ty.ends_with("Type") || ty.ends_with("Ty") || ty.ends_with("Kind");
+            continue;
+        }
+        if !matches!(kind, "definition" | "assignment" | "return") || r.owner != name {
+            continue;
+        }
+        let text = &r.span.text;
+        if text.contains(['"', '\'']) || text.contains("/*") || text.contains("//") {
+            continue;
+        }
+        for word in text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+            let Some(token) = word.strip_prefix("TYPE_").or_else(|| {
+                // Unqualified short identifiers are variable names too.
+                // Only a genuinely typed constructor or enum supports the role.
+                (word.len() > 3 && text.contains(&format!("{word}::"))).then_some(word)
+            }) else {
+                continue;
+            };
+            if let Some(t) = type_key(token) {
+                if tag.replace(t).is_some_and(|old| old != t) {
+                    return false;
+                }
+            }
+            if word
+                .strip_prefix("TYPE_")
+                .is_some_and(|w| w.eq_ignore_ascii_case(wanted))
+            {
+                descriptor = true;
+            }
+        }
+    }
+    if let Some(t) = tag {
+        return type_key(wanted) == Some(t);
+    }
+    descriptor && type_key(wanted).is_none()
+}
+
 fn edge(a: &Role, b: &Role, j: usize, s: &Slice) -> Option<Edge> {
     if known(&a.unit) && known(&b.unit) && a.unit != b.unit {
         // Comparing an index against the count is common. That does not
         // make the two *roles* interchangeable.
+        return None;
+    }
+    if a.kind == "type" && !type_operand(a, b, j, s) {
+        return None;
+    }
+    // A receiver or measured value cannot be replaced by an unrelated
+    // argument merely to fill the last unassigned slot of the graph.
+    if matches!(
+        a.kind.as_str(),
+        "index" | "declared" | "actual" | "receiver" | "parameter" | "return" | "element"
+    ) && a.kind != b.kind
+        && !matches!(b.kind.as_str(), "value" | "field")
+    {
         return None;
     }
     let x = numeric(&a.span.text);
@@ -258,19 +330,14 @@ fn edge(a: &Role, b: &Role, j: usize, s: &Slice) -> Option<Edge> {
     if x.zip(y).is_some_and(|(x, y)| x != y) {
         return None;
     }
-    if matches!(
-        (a.kind.as_str(), b.kind.as_str()),
-        ("actual", "declared")
-            | ("declared", "actual")
-            | ("argument", "parameter")
-            | ("parameter", "argument")
-    ) {
+    if a.kind == "argument" && b.kind == "parameter" {
         return None;
     }
     let parameter = evidence(s, j).any(|(kind, r)| {
         kind == "parameter" && r.span.text == a.span.text && r.span.text == b.span.text
     });
-    let role = x.zip(y).is_some()
+    let role = a.kind == "type"
+        || x.zip(y).is_some()
         || parameter
         || (x.is_none()
             && a.kind == b.kind
@@ -935,11 +1002,15 @@ pub fn verify(d: &Duty, p: &Point, s: &Slice) -> Pair {
     if matched < slots.len() {
         gap(&mut result, "operand_role_unknown")
     }
+    if search.tied || search.truncated {
+        // Keep the proposal and gaps for investigation, but no arbitrary
+        // winner may be consumed as an operand correspondence downstream.
+        result.score = 0;
+        return result;
+    }
     mapping.sort_unstable();
     result.mapping = mapping;
-    if !search.tied && !search.truncated {
-        order_check(d, p, s, &slots, &mut result);
-    }
+    order_check(d, p, s, &slots, &mut result);
     if result.gaps.is_empty() && result.status != "rejected" {
         result.status = "local_support".into();
         result.reasons.push("on_reaching_branch_only".into());
@@ -1147,6 +1218,10 @@ mod tests {
                 .iter()
                 .any(|c| c.contains("branch_only:kind=Color::Pink"))
         );
+        let replay = audit(&d, &p, &s, &a);
+        assert_eq!(replay["comparison"]["cells"], 4);
+        assert_eq!(replay["comparison"]["edge_implies_clause"], false);
+        assert_eq!(replay["comparison"]["clause_implies_edge"], false);
         assert_ne!(a.status, "local_support")
     }
 
@@ -1182,6 +1257,76 @@ mod tests {
                 .contains(&"count_conversion_must_preserve_value".into())
         );
         assert!(a.gaps.contains(&"diagnostic_commit_unknown".into()));
+        let domain = &audit(&d, &p, &s, &a)["comparison"]["domain"];
+        assert_eq!(domain["kind"], "abstract_count_order");
+        assert_eq!(domain["common_preserving_max"], "2147483647");
+        assert_eq!(domain["source_domain_proven"], false);
         assert_ne!(a.status, "local_support")
+    }
+
+    #[test]
+    fn descriptor_must_have_matching_source_not_arbitrary_context() {
+        let (mut d, mut p, mut s) = sample();
+        d.op = "is".into();
+        d.roles = vec![role("index", "offset"), role("type", "UInt16")];
+        p.guard = at("!validate(state, expected, offset)");
+        p.op = "!".into();
+        p.operands = vec![
+            role("value", "state"),
+            role("value", "expected"),
+            role("index", "offset"),
+        ];
+        s.sources = vec![
+            role("parameter:0", "state"),
+            Role {
+                owner: "state".into(),
+                ..role("type:0", "ParseState&")
+            },
+            role("parameter:2", "offset"),
+        ];
+        assert!(verify(&d, &p, &s).mapping.is_empty());
+        s.sources.push(Role {
+            owner: "expected".into(),
+            ..role("definition:1", "{make(Tag::TYPE_UINT16)}")
+        });
+        assert_eq!(verify(&d, &p, &s).mapping, vec![(0, 2), (1, 1)]);
+        let mut misleading = p.clone();
+        misleading.operands[1].span = at("i8");
+        let mut renamed = s.clone();
+        renamed.sources.last_mut().unwrap().owner = "i8".into();
+        assert_eq!(
+            verify(&d, &misleading, &renamed).mapping,
+            vec![(0, 2), (1, 1)]
+        );
+        s.sources.last_mut().unwrap().span = at("{make(Tag::TYPE_INT16)}");
+        assert!(verify(&d, &p, &s).mapping.is_empty());
+        s.sources.last_mut().unwrap().span = at("cond ? Tag::TYPE_INT8 : Tag::TYPE_UINT16");
+        assert!(verify(&d, &p, &s).mapping.is_empty());
+    }
+    #[test]
+    fn interval_both_directions_and_nonvacuity() {
+        let (mut d, mut p, s) = sample();
+        d.conditions = vec![at("when offset >= 8 && offset < 20")];
+        d.exceptions = vec![at("unless offset == 10")];
+        p.guard = at("offset > 8 && offset < 20");
+        let a = verify(&d, &p, &s);
+        let v = &audit(&d, &p, &s, &a)["comparison"];
+        assert_eq!(v["clause_only"], serde_json::json!(["8", "8"]));
+        assert_eq!(v["edge_only"], serde_json::json!(["10", "10"]));
+        p.guard = at("offset < 0");
+        let v = &audit(&d, &p, &s, &a)["comparison"];
+        assert!(v["joint"].is_null());
+        assert!(v["edge_implies_clause"].is_null());
+        assert_ne!(a.status, "local_support");
+    }
+    #[test]
+    fn count_cast_overflow_is_not_proved_by_samples() {
+        let (d, mut p, s) = sample();
+        p.operands[1].span = at("static_cast<int16_t>(upper)");
+        let pair = verify(&d, &p, &s);
+        let v = audit(&d, &p, &s, &pair);
+        assert_eq!(v["conversions"][0]["all_source_values_fit"], false);
+        assert_eq!(v["conversions"][0]["preserving_interval"][1], "32767");
+        assert_eq!(v["establishes_implementation"], false);
     }
 }

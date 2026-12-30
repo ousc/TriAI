@@ -5,7 +5,7 @@ use super::points;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub const VERSION: &str = "s14/local-witness/1";
+pub const VERSION: &str = "s14/local-witness/2";
 
 fn validated(v: &Value) -> Option<&str> {
     let s = v["text"].as_str()?;
@@ -49,6 +49,99 @@ fn diagnostic(t: &[&str], defs: &[&str]) -> bool {
     t.windows(6).any(|w| {
         matches!(w[0], "." | "->") && w[2] == "(" && w[4] == "::" && has(defs, &["(", w[5], ","])
     })
+}
+
+// The local claim is syntactic. Require the entire return to be a
+// positive conjunction, not just two token windows somewhere inside it.
+// Unsupported scopes and aliases remain unresolved.
+fn member_equality(t: &[&str]) -> Option<bool> {
+    fn ident(s: &str) -> bool {
+        s.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+    }
+    fn unparen<'a>(mut t: &'a [&'a str]) -> Option<&'a [&'a str]> {
+        for _ in 0..16 {
+            if t.first() != Some(&"(") {
+                return Some(t);
+            }
+            let (inside, rest) = block(t, "(", ")")?;
+            if !rest.is_empty() {
+                return Some(t);
+            }
+            t = inside;
+        }
+        None
+    }
+    if t.first() != Some(&"bool") {
+        return None;
+    }
+    let start = t.iter().position(|&s| s == "(")?;
+    let (args, tail) = block(&t[start..], "(", ")")?;
+    let names = args
+        .split(|&x| x == ",")
+        .map(|a| {
+            let name = *a.last()?;
+            (a.len() >= 2 && ident(name) && !a.contains(&"=")).then_some(name)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (body, rest) = block(tail.strip_prefix(&["const"]).unwrap_or(tail), "{", "}")?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let ret = body.iter().position(|&x| x == "return")?;
+    let projection = match &body[..ret] {
+        [] => None,
+        [
+            "auto",
+            alias,
+            "=",
+            "dynamic_cast",
+            "<",
+            "const",
+            ty,
+            "*",
+            ">",
+            "(",
+            "&",
+            base,
+            ")",
+            ";",
+        ] if ident(alias) && ident(ty) && names.contains(base) => Some(*alias),
+        _ => return None,
+    };
+    let expr = unparen(body[ret + 1..].strip_suffix(&[";"])?)?;
+    let mut peer = None;
+    let mut fields = std::collections::BTreeSet::new();
+    for (i, term) in expr.split(|&x| x == "&&").enumerate() {
+        let atom = unparen(term)?;
+        if i == 0 && projection.is_some_and(|a| atom == [a]) {
+            continue;
+        }
+        let negated = atom.first() == Some(&"!");
+        let eq = unparen(atom.strip_prefix(&["!"]).unwrap_or(atom))?;
+        let (left, right) = eq.split_at(eq.iter().position(|&x| x == "==")?);
+        let [owner, access, field] = unparen(&right[1..])? else {
+            return None;
+        };
+        if !matches!(*access, "." | "->") || !ident(field) || !ident(owner) {
+            return None;
+        }
+        let name = match unparen(left)? {
+            [v] if ident(v) && !names.contains(v) && Some(*v) != projection => *v,
+            ["this", "->", v] if ident(v) => *v,
+            [v, "." | "->", _] if names.contains(v) => return Some(false),
+            _ => return None,
+        };
+        if name != *field || negated || peer.is_some_and(|pair| pair != (*owner, *access)) {
+            return Some(false);
+        }
+        if !(names.contains(owner) || (projection == Some(*owner) && *access == "->")) {
+            return None;
+        }
+        peer = Some((*owner, *access));
+        fields.insert(name);
+    }
+    Some(fields.len() >= 2)
 }
 
 fn check(q: &Value) -> Value {
@@ -151,26 +244,20 @@ fn check(q: &Value) -> Value {
                 "signature or receiver mismatch",
             )
         }
-        "member_equality_return" => {
-            let expr = t
-                .iter()
-                .position(|&v| v == "return")
-                .map(|i| &t[i + 1..])
-                .unwrap_or_default();
-            let fields: Vec<_> = expr
-                .windows(5)
-                .filter(|w| w[1] == "==" && matches!(w[3], "." | "->") && w[0] == w[4])
-                .collect();
-            evidence(
-                t.first() == Some(&"bool")
-                    && fields.len() >= 2
-                    && fields.iter().all(|w| w[2] == fields[0][2])
-                    && expr.contains(&"&&")
-                    && !expr.contains(&"||"),
+        "member_equality_return" => match member_equality(t) {
+            Some(true) => verdict(
+                "confirmed",
                 "boolean return compares corresponding receiver fields in conjunction",
-                "no boolean conjunction of corresponding field comparisons in return",
-            )
-        }
+            ),
+            Some(false) => verdict(
+                "rejected",
+                "return does not positively compare distinct corresponding fields of the receiver and one peer",
+            ),
+            None => verdict(
+                "unresolved",
+                "return expression or receiver binding not established",
+            ),
+        },
         "interval_test" => {
             // Abstract interpretation: two independently computed comparisons
             // of the same subject to different bounds feed a shared guard.
@@ -262,5 +349,45 @@ pub fn verify(input: Value) -> Value {
     match input.as_array() {
         Some(requests) => Value::Array(requests.iter().map(check).collect()),
         None => check(&input),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn member(source: &str) -> Value {
+        let digest = format!("{:x}", Sha256::digest(source.as_bytes()));
+        verify(json!({"claim":"member_equality_return","witness":{"text":source,"start":0,"end":source.len(),"file":{"commit":"a".repeat(40)},"digest":digest,"object":digest}}))["status"].clone()
+    }
+    #[test]
+    fn whole_conjunction_and_single_peer() {
+        let test = |e: &str| {
+            member(&format!(
+                "bool eq(const X& rhs, const X& alias) const {{return {e};}}"
+            ))
+        };
+        assert_eq!(test("(this->y == rhs.y) && x == rhs.x"), "confirmed");
+        for e in [
+            "x == rhs.x && !(y == rhs.y)",
+            "x == rhs.x && alias.y == rhs.y",
+            "x == rhs.x && y == alias.y",
+            "x == rhs.x && y == rhs.z",
+            "x == rhs.x && x == rhs.x",
+        ] {
+            assert_eq!(test(e), "rejected", "{e}");
+        }
+        for e in [
+            "!(x == rhs.x && y == rhs.y)",
+            "x == rhs.x && y == rhs.y || flag",
+            "x == rhs.x && y == rhs.y ? false : true",
+        ] {
+            assert_ne!(test(e), "confirmed", "{e}");
+        }
+    }
+    #[test]
+    fn cast_projection_requires_input_binding() {
+        let code = "bool Record::operator==(const Base& other) const { auto p = dynamic_cast<const Record*>(&other); return p && a == p->a && b == p->b; }";
+        assert_eq!(member(code), "confirmed");
+        assert_eq!(member(&code.replace("&other", "&unbound")), "unresolved");
     }
 }

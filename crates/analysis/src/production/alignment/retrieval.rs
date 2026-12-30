@@ -111,6 +111,8 @@ struct Posting {
     digest: [u8; 32],
 }
 pub(super) struct Index {
+    markers: Vec<u8>,
+    ranges: Vec<(usize, usize)>,
     facets: Vec<[i8; 7]>,
     pub sites: Vec<(usize, u64)>,
     dictionary: HashMap<String, u32>,
@@ -160,6 +162,8 @@ impl Index {
             }
         }
         Self {
+            markers: vec![],
+            ranges: vec![],
             facets: vec![],
             sites: vec![],
             features: vec![],
@@ -189,6 +193,20 @@ impl Index {
         let id = self.sites.len() as u32;
         self.sites.push((i, offset));
         self.decl.push(p.decl.start);
+        let g = &p.guard.text;
+        let typed = g.contains('<') && g.contains('>') && g.contains('(');
+        let discriminant = typed || g.contains("::") || g.contains(".Is");
+        let outcome = p.outcome.starts_with("diagnostic") || p.outcome == "throw";
+        self.markers.push(
+            u8::from(discriminant)
+                | (u8::from(typed) << 1)
+                | (u8::from(outcome) << 2)
+                | (u8::from(p.outcome == "generate") << 3),
+        );
+        self.ranges.push((
+            p.guard.start.min(p.effect.start),
+            p.guard.end.max(p.effect.end),
+        ));
         self.phases.push(match p.stage.as_str() {
             "parse" => 1,
             "typecheck" => 2,
@@ -261,6 +279,27 @@ impl Index {
             _ => 1,
         });
     }
+    // Navigation guides retrieval only. A hit cannot authorize a call binding.
+    pub fn navigation(&mut self, edges: &HashMap<usize, Vec<Call>>) {
+        for (i, (a, b)) in self.ranges.drain(..).enumerate() {
+            if let Some(es) = edges.get(&self.sites[i].0) {
+                let n = es.partition_point(|e| e.site.start < a);
+                if es.get(n).is_some_and(|e| e.site.start < b) {
+                    self.markers[i] |= 16;
+                }
+            }
+        }
+        self.ranges.shrink_to_fit();
+    }
+    fn same(&self, i: usize, j: usize) -> bool {
+        self.sites[i].0 == self.sites[j].0 && self.decl[i] == self.decl[j]
+    }
+    pub fn context(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        (i.saturating_sub(64)..i)
+            .rev()
+            .filter(move |&j| self.same(i, j) && self.markers[j] & 1 != 0)
+            .take(8)
+    }
     pub fn seal(&mut self) {
         for p in &mut self.post {
             let mut h = Sha256::new();
@@ -317,7 +356,7 @@ impl Index {
             collect(
                 key,
                 ids,
-                if idx < 2 {
+                if idx < 2 || *key == q.subject || (q.owners.contains(key) && ids.len() <= READ) {
                     READ
                 } else if idx < 5 {
                     768
@@ -329,6 +368,33 @@ impl Index {
         for key in &structures {
             if !key.ends_with(':') && !key.ends_with(":unknown") {
                 collect(key, &self.post[lookup(key)].ids, 512)
+            }
+        }
+        // Recover guards, projections and exits adjacent to a sparse owner hit.
+        let mut neighbors = BTreeSet::new();
+        if let Some(key) = self
+            .dictionary
+            .get(&q.subject)
+            .filter(|_| q.terms.contains(&q.subject))
+        {
+            let seeds = &self.post[*key as usize].ids;
+            if seeds.len() <= READ {
+                for &i in seeds {
+                    let i = i as usize;
+                    for j in i.saturating_sub(8)..(i + 9).min(self.len()) {
+                        if self.same(i, j)
+                            && self.features[j].binary_search(key).is_err()
+                            && (self.weights[j] > 1 || self.markers[j] != 0)
+                        {
+                            neighbors.insert(j as u32);
+                        }
+                    }
+                }
+                collect(
+                    "declaration_neighborhood",
+                    &neighbors.iter().copied().collect::<Vec<_>>(),
+                    READ,
+                );
             }
         }
         pool.sort_unstable();
@@ -360,7 +426,7 @@ impl Index {
         ]
         .iter()
         .position(|&a| a == q.action);
-        let mut scores: [Vec<(Reverse<i64>, usize)>; 8] = Default::default();
+        let mut scores: [Vec<(Reverse<i64>, usize)>; 12] = Default::default();
         for &idx in &pool {
             let id = idx as usize;
             let features = &self.features[id];
@@ -430,6 +496,26 @@ impl Index {
                 routed,
                 structural,
                 routed_location,
+                if primary && self.markers[id] & 4 != 0 {
+                    evidence * 16 + shape + action + if self.markers[id] & 2 != 0 { 50 } else { 0 }
+                } else {
+                    0
+                },
+                if (primary || neighbors.contains(&idx)) && evidence > 0 {
+                    evidence * 10 + shape + action + outcome * 2 + if phase_match { 18 } else { 0 }
+                } else {
+                    0
+                },
+                if self.markers[id] & 16 != 0 && (primary || owner > 0 && action > 0) {
+                    specific + shape + evidence * 10 + action + owner
+                } else {
+                    0
+                },
+                if q.stage == "runtime" && self.markers[id] & 8 != 0 && evidence > 0 {
+                    specific + shape + action + evidence * 10 + owner
+                } else {
+                    0
+                },
             ]
             .into_iter()
             .enumerate()
@@ -440,6 +526,7 @@ impl Index {
             }
         }
         let mut fused = BTreeMap::<usize, (i64, Vec<String>)>::new();
+        let mut routes = BTreeMap::new();
         let mut first = BTreeSet::new();
         let mut lex = vec![];
         for (n, items) in scores.iter_mut().enumerate() {
@@ -452,8 +539,13 @@ impl Index {
                 "stage_outcome",
                 "comparison",
                 "local_operation",
+                "exit_slice",
+                "owner_neighborhood",
+                "call_context",
+                "target_operation",
             ][n];
-            let limit = [20, 8, 12, 8, 8, 12, 8, 16][n];
+            let limit = [20, 8, 12, 8, 8, 12, 8, 16, 10, 10, 6, 6][n];
+            let raw = items.len();
             if items.len() > limit {
                 cuts.push((name.into(), items.len(), limit))
             }
@@ -463,6 +555,11 @@ impl Index {
                 items.truncate(window)
             }
             items.sort_unstable();
+            let before = items
+                .iter()
+                .enumerate()
+                .map(|(j, (_, i))| (*i, j + 1))
+                .collect::<HashMap<_, _>>();
             if n > 0 {
                 let mut seen = HashMap::new();
                 items.retain(|(_, id)| {
@@ -472,6 +569,16 @@ impl Index {
                 });
             }
             items.truncate(limit);
+            routes.insert(
+                name,
+                (
+                    raw,
+                    items
+                        .iter()
+                        .map(|(_, i)| (*i, before[i]))
+                        .collect::<Vec<_>>(),
+                ),
+            );
             for (k, &(_, id)) in items.iter().enumerate() {
                 if n == 0 {
                     lex.push(id)
@@ -497,12 +604,14 @@ impl Index {
             lex,
             trace,
             cuts,
+            routes,
             channels: fused,
             pool: pool.len(),
         }
     }
 }
 pub(super) struct Hits {
+    pub routes: BTreeMap<&'static str, (usize, Vec<(usize, usize)>)>,
     pub ranked: Vec<usize>,
     pub order: Vec<usize>,
     pub lex: Vec<usize>,
