@@ -67,7 +67,7 @@ export function Account({id,initial,expired=false,onUpdate}:{
      if(!live.current)return
      if(Date.now()>=deadline)throw 'EXPIRED'
      const reply=await api<{login:string}|{pending:true;interval:number}>(id,'poll')
-     if('login' in reply)break
+     if('login' in reply){tab?.close();break}
      next=reply.interval
     }
    }

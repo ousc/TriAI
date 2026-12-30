@@ -20,7 +20,7 @@ async function locate(input:PullPin){
 }
 export function browserPullActions(index:ReturnType<typeof useIndexJobs>,save:(rows:ReturnType<typeof readCatalog>)=>void):PullActions{
  const done=(repo:{name:string;url?:string},pin:PullPin)=>index.jobs.some(job=>repositoryKey(job)===repositoryKey(repo)&&
-  job.branch===pin.branch&&job.commit===pin.commit.toLowerCase()&&job.status==='done'&&(job.approvedFiles??0)>0)
+  job.branch===pin.branch&&job.commit===pin.commit.toLowerCase()&&job.status==='done'&&(job.sharedSnapshot||(job.approvedFiles??0)>0))
  return {
   async getKnowledgeStatus(input){
    const {repo,exact,pin}=await locate(input)

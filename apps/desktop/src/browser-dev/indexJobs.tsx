@@ -22,7 +22,7 @@ export function indexFailure(error:string){
 }
 
 type Item={name:string;branch:string;url?:string;includeDirs?:string[]}
-type Job=Item&{id:string;sync?:boolean;steps?:string[];cancellable?:boolean;targetCommit?:string;commit:string;step:string;status:'running'|'done'|'failed'|'cancelled';files?:number;approvedFiles?:number;navigationFiles?:number;error?:string}
+type Job=Item&{id:string;sync?:boolean;steps?:string[];cancellable?:boolean;targetCommit?:string;commit:string;step:string;status:'running'|'done'|'failed'|'cancelled';files?:number;sharedSnapshot?:boolean;approvedFiles?:number;navigationFiles?:number;error?:string}
 export function useIndexJobs(rows:ManifestItem[]){
  const [all,set]=useState<Job[]>([])
  const [error,warn]=useState('')

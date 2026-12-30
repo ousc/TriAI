@@ -24,7 +24,8 @@ export function gitCredentialEnvironment(session, origin) {
   const provider = target.origin === 'https://github.com' ? 'github'
     : target.origin === 'https://gitcode.com' ? 'gitcode' : null
   if (!provider || !/^\/(?:[\w.-]+\/)+[\w.-]+$/.test(target.pathname)) return {}
-  const slot = slots.get(session)?.[provider]
+  if(session.web&&!session.canHost?.())return {}
+  const slot = session.hosting?.read(provider)??slots.get(session)?.[provider]
   const token = slot?.manual ?? slot?.oauth
   const login = slot?.manual ? slot.manualLogin : slot?.oauthLogin
   if (!valid(token) || !login || /[:\p{Cc}]/u.test(login)) return {}
@@ -85,6 +86,11 @@ function stop(slot, flow = slot.flow) {
   flow.server?.closeAllConnections()
 }
 
+export function retainProvider(session,vault){
+  const slot=slots.get(session)?.[session.provider]
+  if(slot?.oauth&&slot.oauthLogin)vault.save(session.provider,'oauth',slot.oauth,slot.oauthLogin)
+}
+
 export function disposePulls(session) {
   const accounts = slots.get(session)
   slots.delete(session)
@@ -133,10 +139,10 @@ async function listen(flow) {
   server.unref()
 }
 
-async function login(slot, gh, client) {
+async function login(slot, gh, client, signIn) {
   if (typeof client !== 'string' || !/^[a-zA-Z0-9._-]{1,256}$/.test(client)) fail('CLIENT')
   stop(slot)
-  const flow = slot.flow = {client, interval:1, end:Date.now() + 180000}
+  const flow = slot.flow = {client, signIn, interval:1, end:Date.now() + 180000}
   try {
     let result
     if (gh) {
@@ -235,19 +241,31 @@ export async function pulls(session, {provider, op, params = {}}, defaults=clien
   if (!['github','gitcode'].includes(provider) || !params || typeof params !== 'object' || Array.isArray(params)) fail()
   if (!slots.has(session)) slots.set(session, {github:{}, gitcode:{}})
   const slot = slots.get(session)[provider]
+  if(session.hosting){
+    if(!session.canHost?.())fail('PERMISSION')
+    const saved=session.hosting.read(provider)
+    for(const key of ['manual','manualLogin','oauth','oauthLogin'])slot[key]=saved[key]
+  }
   const host = provider === 'github' ? github : gitcode
   const client = defaults[provider]
   switch (op) {
     case 'status':
       return {login:slot.manual?slot.manualLogin:slot.oauthLogin,manual:!!slot.manual, oauth:!!slot.oauth, connected:!!(slot.manual || slot.oauth), client}
-    case 'login': return login(slot, host === github, params.client ?? client)
-    case 'poll': return poll(slot, host)
+    case 'login': return login(slot, host === github, session.web?client:(params.client ?? client),session.signIn===true)
+    case 'poll': {
+      const result=await poll(slot,host)
+      if(session.hosting&&!session.canHost?.())fail('PERMISSION')
+      if(!result.pending)session.hosting?.save(provider,'oauth',slot.oauth,slot.oauthLogin)
+      return result
+    }
     case 'logout':
+      session.hosting?.save(provider,'oauth',null)
       stop(slot)
       delete slot.oauth
       delete slot.oauthLogin
       return null
     case 'erase':
+      session.hosting?.save(provider,'manual',null)
       delete slot.saving
       delete slot.manual
       delete slot.manualLogin
@@ -255,8 +273,10 @@ export async function pulls(session, {provider, op, params = {}}, defaults=clien
     case 'save': {
       const saving = slot.saving = Symbol()
       const result = await verify(host, params.token)
+      if(session.hosting&&!session.canHost?.())fail('PERMISSION')
       if (slot.saving !== saving) fail('CANCELLED')
       slot.manualLogin = result.login
+      session.hosting?.save(provider,'manual',params.token,result.login)
       slot.manual = params.token
       return result
     }
@@ -284,5 +304,6 @@ export function receiveCallback(req,res){
  if(params.has('error'))flow.error='DENIED'
  else if(params.getAll('code').length!==1||!params.get('code'))flow.error='AUTH'
  else flow.code=params.get('code')
- res.end(flow.error?'未授权，请返回 TriAI。':'请返回 TriAI 查看授权结果。')
+ res.writeHead(303,{Location:flow.signIn?'/?oauth=signin':'/?oauth=hosting','Cache-Control':'no-store'})
+ res.end()
 }

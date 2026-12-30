@@ -6,14 +6,14 @@ import type {Session} from '../pulls/client'
 import {Chat} from './Chat'
 
 export const AssistantSession=createContext<Session|undefined>(undefined)
-export function Ask({label,prompt}:{label:string;prompt:string}){
+export function Ask({label,prompt,attachment}:{label:string;prompt:string;attachment?:()=>File}){
  const session=useContext(AssistantSession)
- const [draft,setDraft]=useState('')
+ const [draft,setDraft]=useState<{text:string;file?:File}>()
  return <>
-   <Button onClick={()=>setDraft(prompt)}><Sparkles size={15}/>{label}</Button>
-   {draft&&<Modal title={label} className="ask-window" close={()=>setDraft('')}>
-     <Chat session={session} initialPrompt={draft} compact/>
-     <Button onClick={()=>setDraft('')}>关闭</Button>
+   <Button className="ask-source" title={label} aria-label={label} onClick={()=>setDraft({text:prompt,file:attachment?.()})}><Sparkles size={15}/>{label}</Button>
+   {draft&&<Modal title={label} className="ask-window" close={()=>setDraft(undefined)}>
+     <Chat session={session} initialPrompt={draft.text} initialFile={draft.file} compact/>
+     <Button onClick={()=>setDraft(undefined)}>关闭</Button>
    </Modal>}
  </>
 }

@@ -1,3 +1,4 @@
+import {Loading} from '../components/ui/Loading'
 import {OpenArchitecture} from '../pages/architecture/OpenArchitecture'
 import {lazy,Suspense} from 'react'
 import {RemoteSettings,useRemote} from '../pages/settings/Remote'
@@ -14,7 +15,7 @@ export function WebApp(){
 function SessionEntry(){
   const remote=useRemote()
   const offline=import.meta.env.VITE_TRIAI_OFFLINE==='1'
-  if(remote)return <Suspense fallback={<p role="status">正在加载工作区…</p>}><App key={remote.generation} native={remote.session}/></Suspense>
+  if(remote)return <Suspense fallback={<Loading screen title="正在加载工作区…"/>}><App key={remote.generation} native={remote.session}/></Suspense>
   return <main className="web-login" aria-label="TriAI">
     <div>
       <h1><TriMark/>TriAI</h1>

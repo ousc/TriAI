@@ -43,8 +43,9 @@ const settingTabs=sections.map((_,i)=>String(i))
 const selector='triai:settings-select'
 function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
   const account=useContext(Account)
+  const member=import.meta.env.MODE==='web'&&!account?.admin
   const groups=import.meta.env.MODE==='web'&&account?.admin?adminGroups:baseGroups
-  const [section,setSection]=useSessionTab<string>('settings','0',settingTabs.slice(0,groups.length))
+  const [section,setSection]=useSessionTab<string>('settings',member?'2':'0',member?['2']:settingTabs.slice(0,groups.length))
   const [alerts,setAlerts]=useState(failureAlerts)
   useLayoutEffect(()=>{
     function select(event?:Event){
@@ -54,13 +55,14 @@ function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
         sessionStorage.removeItem(selector)
       }catch{ /* An in-window event still works if storage is unavailable. */ }
       const tab=sections.indexOf(target)
-      if(tab>=0&&tab<groups.length)setSection(String(tab))
+      if(tab>=0&&tab<groups.length&&(!member||tab===2))setSection(String(tab))
     }
     select()
     window.addEventListener(selector,select)
     return ()=>window.removeEventListener(selector,select)
-  },[groups,setSection])
+  },[groups,member,setSection])
   const appearance=<>
+    {member&&<CurrentAccount/>}
     <section className="aux-card">
       <h2><Bell aria-hidden/>通知与外观</h2>
       <label>同步失败时提醒<Switch checked={alerts} onCheckedChange={enabled=>{
@@ -86,7 +88,7 @@ function Preferences({service,index}:{service:ReactNode;index:ReactNode}){
       content:section===String(i)?<div className="preferences-content">
         {panels[i]}
       </div>:undefined,
-    }))}/></>
+    })).filter(item=>!member||item.id==="2")}/></>
 }
 
 function ServiceOptions(){

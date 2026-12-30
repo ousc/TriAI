@@ -1,3 +1,4 @@
+import {Loading} from '../../components/ui/Loading'
 import {InlineCitations,type Jump} from './InlineCitations'
 import {attachInlineSources,type Citation} from './inlineSources'
 import {renderDocument} from './renderClient'
@@ -140,7 +141,7 @@ export function Body({
     if (onReferences && result?.body === body)
       onReferences({doc,targets:[...references.values()]})
   },[onReferences,result,body,doc,all])
-  if (result?.body !== body) return <div role="status">排版中…</div>
+  if (result?.body !== body) return <Loading title="排版中…"/>
   if (result.html === undefined) return <div role="alert">无法预览这份文档，请切换到原文</div>
   return (
     <div className="markdown" ref={root}>

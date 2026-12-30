@@ -113,7 +113,7 @@ async function init(id,store,index,allowed){
    const pin=index.repositories.find(r=>r.repo===name&&r.commit===commit)
    if(session.local.get(identity(row))?.item.branches.some(b=>b.name===branch&&b.commit!==commit))continue
    const files=includeDirs?.length?await index.countFiles(name,includeDirs):pin.count
-   jobs.push({name,url,branch,commit,includeDirs,id:name+'@'+commit,status:'done',step:'已索引',files})
+   jobs.push({name,url,branch,commit,includeDirs,id:name+'@'+commit,status:'done',step:'已索引',files,sharedSnapshot:true})
   }
   return [...jobs,...live]
  }

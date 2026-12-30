@@ -9,7 +9,7 @@ import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 import { createFolders, SourceTree } from './SourceTree'
 import Documents from './Documents'
-import {warmRenderer} from './renderClient'
+import {warmPaint} from './paintClient'
 import { fileOutline } from './outline'
 import { sourceTargets } from './sourceTargets'
 import {clearSite,expandedFolders,lastReading,lastSite,remember,rememberSite,type Reading} from './sourceSession'
@@ -24,6 +24,7 @@ async function invokeSource(
   action: 'source' | 'open-source',
   preview:boolean|'symbols'=false,
   folder?:string,
+  retry=true,
 ) {
   if (authorizedHead && (action !== 'source' || !branch)) throw Error('FORBIDDEN')
   if (action === 'open-source' && !path) throw Error('FORBIDDEN')
@@ -54,6 +55,18 @@ async function invokeSource(
     body: JSON.stringify({ ...args, url, branch, folder, ...(preview==='symbols'?{symbolsOnly:true}:preview?{preview:true}:{}), ...(authorizedHead?{commit:authorizedHead,compare:commit}:{}) }),
   })
   const data = await response.json()
+  if(data?.error==='FORBIDDEN'&&retry&&import.meta.env.MODE==='web'&&url&&!authorizedHead&&!workspace&&action==='source'){
+    const {localRepositories}=await import('../../browser-dev/local')
+    const {directoryKey}=await import('../../api/directoryScope')
+    const matches=(await localRepositories()).filter(row=>row.url&&directoryKey(row.name,row.url)===directoryKey(name,url))
+    if(matches.length!==1)throw 'FORBIDDEN'
+    const row=matches[0]
+    if(!row.branches.some(b=>b.commit===commit&&(!branch||branch===b.name)))throw 'STALE'
+    const target=path??folder
+    if(target&&target!=='/'&&row.includeDirs?.length&&!row.includeDirs.some(d=>
+      target.startsWith(d+'/')||(!path&&(d===target||d.startsWith(target+'/')))))throw 'OUT_OF_SCOPE'
+    return invokeSource({name:row.name,url:row.url,commit,branch},path,action,preview,folder,false)
+  }
   if (typeof data?.error === 'string') throw data.error
   if (!response.ok) throw Error('UNAVAILABLE')
   return data.result as unknown
@@ -117,7 +130,7 @@ export function RepositorySource({pin, onFiles}: {pin: Pin; onFiles?: OnFiles}) 
 }
 
 function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles?: OnFiles }) {
-  useEffect(warmRenderer,[])
+  useEffect(warmPaint,[])
   const [site, find] = useState<Site>()
   const filesCallback = useRef(onFiles)
   filesCallback.current = onFiles
@@ -214,7 +227,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
                 : e === 'STALE'
                   ? '仓库已变化，请重新打开这个版本'
                   : e === 'FORBIDDEN'
-                    ? '请重新授权访问这个仓库'
+                    ? import.meta.env.MODE==='web'?'无法访问该版本，请检查仓库和读取权限':'请重新授权访问这个仓库'
                     : '读不到这个版本，请同步仓库后重试',
             )
         })
@@ -402,7 +415,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
         begin()
         const reason = e instanceof Error ? e.message : e
         status(reason === 'BINARY' ? '这个文件无法按文本预览' : reason === 'LIMIT' ? '文件太大，无法预览' :
-          reason === 'STALE' ? '文件版本已变化，请重新打开' : reason === 'FORBIDDEN' ? '请重新授权访问这个仓库' : '读不到文件，请重新打开仓库')
+          reason === 'OUT_OF_SCOPE' ? '该文件不在当前仓库的索引目录内' : reason === 'STALE' ? '文件版本已变化，请重新打开' : reason === 'FORBIDDEN' ? import.meta.env.MODE==='web'?'无法访问该版本，请检查仓库和读取权限':'请重新授权访问这个仓库' : '读不到文件，请重新打开仓库')
       }
     }finally{clearTimeout(loading)}
   }

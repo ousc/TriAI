@@ -15,7 +15,7 @@ import { run } from './engine'
 import { beginRequest, PermissionDialog, ProviderPicker, providerName, useProvider, useModelKey, resetTrust, type Provider } from './provider'
 import './Chat.css'
 
-type Props = { session?: Session; compact?: boolean; initialPrompt?: string }
+type Props = { session?: Session; compact?: boolean; initialPrompt?: string; initialFile?:File }
 type QueuedTurn = QueuedMessage & { files?: File[] }
 type Message = ChatMessage & {
   files?: File[]
@@ -64,7 +64,7 @@ function Conversation(props: Props) {
   const provider = useProvider()
   const modelKey = useModelKey()
   const input = useRef(props.initialPrompt ?? '')
-  const [files, setFiles] = useState<File[]>([])
+  const [files, setFiles] = useState<File[]>(()=>props.initialFile?[props.initialFile]:[])
   return <Thread provider={provider} key={JSON.stringify([provider, modelKey])}
     input={input} files={files} setFiles={setFiles} {...props} />
 }

@@ -1,3 +1,4 @@
+import {Loading} from '../../components/ui/Loading'
 import {InlineCitations,useInlineSources} from './InlineCitations'
 import type {OpenSource} from './inlineSources'
 import type {ManualLink} from './linkStore'
@@ -252,7 +253,7 @@ export default function Documents({
   )
   const hasSymbols=!!(usagePin&&visitUsage&&file&&!message&&!image)
   if (!current)
-    return <div className="manual">{message ? <div role="status">{message}</div> : directory}</div>
+    return <div className="manual">{message ? message==='读取中…'||message==='读取目录…'?<Loading title={message}/>:<div role="status">{message}</div> : directory}</div>
   return (
     <div className="manual" {...(inline?panels.attributes:{})}>
       {inline && panels.backdrop}
@@ -294,10 +295,18 @@ export default function Documents({
             <CopySource key={fileKey} text={file.md}/>
             <Ask
               label="总结与关联"
-              prompt={`总结 ${scope} 中 ${file.name} L${range.start} · SHA256 ${file.digest}。列出有出处的代码和文档关联，区分推测与已验证关系。以下为节选。\n${lines
-                .slice(range.start - 1)
-                .join('\n')
-                .slice(0, 4000)}`}
+              prompt="请总结附件内容，列出有出处的代码和文档关联，区分推测与已验证关系。"
+              attachment={()=>{
+                let excerpt=''
+                const until=exact||!source?range.end:lines.length
+                for(let i=range.start-1;i<until&&excerpt.length<4000;i++){
+                  if(i>range.start-1)excerpt+='\n'
+                  excerpt+=lines[i].slice(0,4000-excerpt.length)
+                }
+                const end=range.start+excerpt.split('\n').length-1
+                return new File([`${scope} · ${file.name} L${range.start}–${end} · SHA256 ${file.digest}\n`,excerpt],
+                  `${file.name.split('/').pop()} · L${range.start}–${end}.txt`,{type:'text/plain'})
+              }}
             />
             {bilingual && !source && <Button onClick={switchLanguage}
               aria-label={language==='zh'?'切换到英文':'切换到中文'}>
@@ -312,7 +321,7 @@ export default function Documents({
         {inline && hasSymbols && panels.toggle('right')}
       </div>
       {message ? (
-        <div role="status">{message}</div>
+        message==='读取中…'||message==='读取目录…'?<Loading title={message}/>:<div role="status">{message}</div>
       ) : image ? (
         <SourceImage scope={inline ? scope : undefined} resume={resume} key={fileKey} path={current} image={image} />
       ) : (

@@ -3,7 +3,8 @@ import {randomBytes,createHash,scrypt,timingSafeEqual} from 'node:crypto'
 import {promisify} from 'node:util'
 import {join} from 'node:path'
 import {readFileSync,writeFileSync,unlinkSync,existsSync} from 'node:fs'
-import {clients,pulls,disposePulls} from './dev-pulls.mjs'
+import {hostingVault} from './workspace-hosting.mjs'
+import {clients,pulls,disposePulls,retainProvider} from './dev-pulls.mjs'
 
 const permissions=['read','ai','mcp','index','sync','add','remove','storage','hosting','export']
 const digest=v=>createHash('sha256').update(v).digest('hex')
@@ -24,6 +25,8 @@ export function accounts(dir){
  CREATE TABLE IF NOT EXISTS sessions(key TEXT PRIMARY KEY,user TEXT,expires INTEGER);
  CREATE INDEX IF NOT EXISTS expiry ON sessions(expires)`)
  const sql=q=>db.prepare(q)
+ const hosting=hostingVault(db,dir)
+ const defaults=['read','mcp','hosting']
  function oauthClients(){
   const values={...clients}
   for(const {provider,client} of sql('SELECT * FROM oauth_clients').all())values[provider]=client
@@ -67,7 +70,7 @@ export function accounts(dir){
    if(first())fail('ADMIN_REQUIRED')
    if(!['github','gitcode'].includes(a.provider))fail('BAD_FRAME')
    forget(key)
-   const secret=token(),id=digest(secret),flow={provider:a.provider}
+   const secret=token(),id=digest(secret),flow={provider:a.provider,signIn:true}
    const result=await pulls(flow,{provider:a.provider,op:'login'},oauthClients())
    flow.timer=setTimeout(()=>forget(id),900000)
    pending.set(id,flow)
@@ -81,9 +84,12 @@ export function accounts(dir){
    if(!r.subject||pending.get(key)!==state)fail('AUTH')
    state.identity=state.provider+':'+r.subject
    state.platform=state.provider+'/'+r.login
-   disposePulls(state)
    const u=sql('SELECT * FROM users WHERE identity=?').get(state.identity)
-   if(u){forget(key);return issue(res,u)}
+   if(u){
+    if(u.enabled&&allowed(u.id,'hosting'))retainProvider(state,hosting(u.id))
+    forget(key)
+    return issue(res,u)
+   }
    return {register:true,platform:state.platform}
   }
   const name=typeof a.name==='string'?a.name.trim():''
@@ -104,8 +110,9 @@ export function accounts(dir){
   if(admin!==first()||!admin&&pending.get(key)!==state)fail('EXPIRED')
   const id=token()
   if(!sql('INSERT OR IGNORE INTO users VALUES(?,?,?,?,?,?,?,1,?)').run(id,name,salt,password,
-    admin?null:state.identity,admin?null:state.platform,Number(admin),'["read"]').changes)fail('ACCOUNT_EXISTS')
+    admin?null:state.identity,admin?null:state.platform,Number(admin),JSON.stringify(defaults)).changes)fail('ACCOUNT_EXISTS')
   if(admin)unlinkSync(code)
+  else retainProvider(state,hosting(id))
   forget(key)
   return issue(res,lookup(id))
  }
@@ -148,14 +155,14 @@ export function accounts(dir){
   const u=lookup(id)
   return !!u?.enabled&&(!!u.admin||JSON.parse(u.rights).includes(right))
  }
- return {auth,signed,manage,allowed,oauthClients}
+ return {auth,signed,manage,allowed,oauthClients,hosting}
 }
 export function requireRights(user,op,a){
  const check=r=>{if(!user.rights.includes(r))fail('PERMISSION')}
  check('read')
  const right={keys:'mcp',models:'ai',acp:'ai',bundle:'export',authorize:'add',revoke:'remove',pulls:'hosting'}[op]
  if(right)check(right)
- if(op==='storage'&&a.op!=='status')check('storage')
+ if(!user.admin&&['storage','bundle'].includes(op))fail('PERMISSION')
  if(op==='sync'&&a.op!=='list'){check('sync');if(a.op!=='remove')check('index')}
  if(op==='index'&&(a.add||a.action))check('index')
  if(op==='index'&&a.action&&!user.rights.includes('sync'))a.noSync=true

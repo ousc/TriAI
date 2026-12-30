@@ -1,3 +1,5 @@
+import {useContext} from 'react'
+import {Account as WorkspaceUser} from '../../web/UserSettings'
 import {useSessionTab} from '../../navigation/useSessionTab'
 import {forwardRef,useEffect,useId,useMemo,useRef,useState,type ReactNode} from 'react'
 import {type LucideProps,ArrowLeft,GitBranch,ListTree,MessageSquare,ChevronLeft,ChevronRight,FileCode2,FileText,GitPullRequest,RefreshCw,Search} from 'lucide-react'
@@ -318,6 +320,8 @@ const providers = [
 
 const pullTabs=['github','gitcode']
 export function Requests({session,...actions}:KnowledgeActions & {session?:Session}){
+  const actor=useContext(WorkspaceUser)
+  if(actor&&(!actor.rights.includes('index')||!actor.rights.includes('add')))delete actions.onAddToKnowledge
   const [provider,change]=useSessionTab<Provider>('pulls','gitcode',pullTabs)
   const [selected,open]=useState<Pull>()
   const [reload,refresh]=useState(0)

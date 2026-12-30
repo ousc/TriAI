@@ -5,7 +5,7 @@ import {Switch} from '@/preview/ui/switch'
 import {Input} from '@/preview/ui/input'
 import './users.css'
 import {useEffect,useState,createContext,useContext} from 'react'
-import {Users,UserRound,Search,ShieldCheck,Settings2,RefreshCw,BookOpen,FolderGit2,Plug} from 'lucide-react'
+import {Users,UserRound,Search,ShieldCheck,Settings2,RefreshCw,BookOpen,FolderGit2} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
 
 export type User={id:string;name:string;platform?:string;admin:boolean;enabled:boolean;rights:string[];expires:number}
@@ -40,9 +40,9 @@ export function UserSettings(){
 
 type Member=Omit<User,'expires'>&{memberRights:string[];version:string}
 const groups=[
- ['知识库',BookOpen,['read','export','ai','mcp']],
+ ['知识库',BookOpen,['read','ai','mcp','hosting']],
  ['仓库与索引',FolderGit2,['add','remove','index','sync']],
- ['服务配置',Plug,['hosting','storage']],
+
 ] as const
 
 function UserList({me}:{me:string}){

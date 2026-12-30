@@ -1,6 +1,7 @@
 // Layout adapted from @jahed's Sign In. Marks from primer/octicons
 // mark-github-24 and GitCode's official gt-gitcode-logo SVG sprite.
-import {lazy,Suspense,useEffect,useState} from 'react'
+import {Loading} from './Loading'
+import {lazy,Suspense,useEffect,useRef,useState} from 'react'
 import {Eye,EyeOff} from 'lucide-react'
 import {Account,api,logout,type User} from '../../web/UserSettings'
 import github from './github.svg'
@@ -18,20 +19,37 @@ export function SignInPage(){
  const [visible,show]=useState(false)
  const user=state?.user
  const register=state?.register||state?.first
- async function send(args:object){
+ const started=useRef(false)
+ const deviceTab=useRef<Window|null>(null)
+ async function send(args:{op:string;provider?:string;[key:string]:unknown}){
   wait(true);warn('')
   try{
    const next=await api<Reply>('auth',args)
+   if(args.op==='begin'&&args.provider==='gitcode'&&next.url){
+    const target=new URL(next.url)
+    if(target.origin!=='https://gitcode.com'||target.pathname!=='/oauth/authorize')throw Error('CLIENT')
+    location.assign(next.url)
+    return
+   }
+   if(next.user||next.register)deviceTab.current?.close()
    if(next.user)document.documentElement.dataset.account=next.user.id
    if(!next.pending)set(next)
+   else set(previous=>({...previous,pending:true,interval:next.interval}))
   }catch(e){
    warn(errors[(e as Error).message]??'连接失败，请重试')
-   if(state?.url)set({})
+   if(state?.url||args.op==='poll')set({})
   }finally{wait(false)}
  }
- useEffect(()=>{void send({op:'status'})},[])
  useEffect(()=>{
-  if(!state?.url||busy)return
+  if(started.current)return
+  started.current=true
+  const callback=new URLSearchParams(location.search).get('oauth')
+  if(callback==='signin'||callback==='hosting')history.replaceState(null,'',location.pathname)
+  if(callback==='hosting')window.close()
+  void send({op:callback==='signin'?'poll':'status'})
+ },[])
+ useEffect(()=>{
+  if(!(state?.pending||state?.url)||busy)return
   const timer=setTimeout(()=>void send({op:'poll'}),(state.interval??3)*1000)
   return ()=>clearTimeout(timer)
  },[state,busy])
@@ -47,15 +65,19 @@ export function SignInPage(){
   const interval=setInterval(check,60000)
   return ()=>{clearTimeout(timer);clearInterval(interval);document.removeEventListener('visibilitychange',check)}
  },[user])
- if(user&&user.rights.includes('read'))return <Account.Provider value={user}><Suspense fallback={<p>正在打开工作区…</p>}><Workspace/></Suspense></Account.Provider>
- if(!state&&!error)return <div role="status">正在连接 TriAI…</div>
+ if(user&&user.rights.includes('read'))return <Account.Provider value={user}><Suspense fallback={<Loading screen title="正在打开工作区…"/>}><Workspace/></Suspense></Account.Provider>
+ if((!state||state.pending&&!state.url)&&!error)return <Loading screen title="正在连接 TriAI…"/>
  return <div className="tri-sign">
   <section><div className="tri-form">
    <h1>{state?.first?'创建管理员':register?'设置账号和密码':'登录 TriAI'}</h1>
    <p>{state?.first?'请使用服务器安装目录中的验证码完成首次设置。':state?.platform?'已认证 '+state.platform:user?'当前账号暂无读取权限。':'登录后继续访问你的知识库。'}</p>
    {user?<button onClick={()=>void logout()}>退出登录</button>:state?.url?<div className="tri-flow">
     {state.code&&<strong>{state.code}</strong>}
-    <a href={state.url} target="_blank" rel="noopener noreferrer">前往平台完成认证 ↗</a>
+    <a href={state.url} target="_blank" rel="noopener noreferrer" onClick={e=>{
+     if(!state.code)return
+     const tab=window.open('about:blank','_blank')
+     if(tab){e.preventDefault();tab.opener=null;deviceTab.current=tab;tab.location.replace(state.url!)}
+    }}>前往平台完成认证 ↗</a>
     <button onClick={()=>location.reload()}>取消</button>
    </div>:<>
     <form onSubmit={e=>{

@@ -70,3 +70,28 @@
 .repo-atlas .manual[data-source-mode=drawer]>.source-divider {grid-area:2/1/3/-1;z-index:5}
 .repo-atlas .manual[data-source-mode=drawer]>.divider-left {justify-self:start;margin-left:calc(var(--file-drawer) - 6px)}
 .repo-atlas .manual[data-source-mode=drawer]>.divider-right {justify-self:end;margin-right:calc(var(--symbol-drawer) - 6px)}
+
+/* Keep toolbar, drawers and the scroll pane in the same grid on narrow screens. */
+.repo-atlas .atlas-code .manual[data-source-mode=drawer]>.file-view {display:contents}
+@media (max-width:680px) {
+  .repo-atlas .atlas-code .manual[data-source-mode=drawer]>.source-divider {display:none}
+  .repo-atlas .manual[data-source-mode=drawer] {--file-drawer:90%;--symbol-drawer:92%}
+  .repo-atlas .manual[data-source-mode=drawer]>.file-view>.docbar {
+    flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;gap:4px;padding-bottom:5px;
+  }
+  .repo-atlas .manual[data-source-mode=drawer] .docbar :is(button,.source-toggle) {
+    flex:none;min-width:36px;min-height:36px;padding-inline:7px;white-space:nowrap;
+  }
+  .repo-atlas .manual[data-source-mode=drawer] .docbar>.grow {
+    min-width:7ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left;
+  }
+  .repo-atlas .manual[data-source-mode=drawer] .pages .rawdoc {
+    padding:8px 4px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;
+  }
+  .repo-atlas .manual[data-source-mode=drawer] .rawdoc [data-line] {
+    padding-inline-start:4ch;position:relative;
+  }
+  .repo-atlas .manual[data-source-mode=drawer] .rawdoc [data-line]>small {
+    position:absolute;inset-inline-start:0;text-align:right;width:3.6ch;
+  }
+}

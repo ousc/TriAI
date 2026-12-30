@@ -20,9 +20,8 @@ export default defineConfig(({ mode }) => ({
       // Only public atlas sites start directly in the workspace. The placeholder
       // is visible before the JS bundle arrives and replaced by React on mount.
       const loading = `<div id="root"><div role="status" style="position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:white;color:#42516a;font:14px system-ui,sans-serif">
-        <img src="./favicon.ico" width="42" height="42" alt="TriAI">
-        正在加载工作区…
-        <progress aria-label="正在加载工作区" style="height:5px;accent-color:#346ad0"></progress>
+        <style>@keyframes tri-boot-spin{to{transform:rotate(360deg)}}.tri-boot-ring{width:32px;height:32px;border:3px solid #e1eaff;border-top-color:#346ad0;border-radius:50%;animation:tri-boot-spin .85s linear infinite}@media(prefers-reduced-motion:reduce){.tri-boot-ring{animation:none}}</style>
+        <span class="tri-boot-ring" aria-hidden="true"></span>正在加载 TriAI…
       </div></div>`
       return {
         html: html.replace('<div id="intro" hidden></div>', '').replace('<div id="root"></div>', loading),

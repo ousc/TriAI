@@ -17,6 +17,7 @@ test('MCP one-time enrollment, live grants, discovery, limits and revocation',as
  }})
  const manage=(op,data={})=>server.manage(admin,{client:'codex',op,...data})
  assert.equal((await manage('settings')).origin,'http://localhost:4321')
+ await assert.rejects(server.manage({id:'me',admin:false},{op:'settings'}),/PERMISSION/)
  await manage('domain',{origin:'https://example.org'})
  const input={name:'test',ids:['a'],rpm:1,parallel:1}
  const {issued:{id,code}}=await manage('create',input)

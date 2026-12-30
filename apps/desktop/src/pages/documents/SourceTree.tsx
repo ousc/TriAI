@@ -52,7 +52,11 @@ function directory(paths: readonly string[], search: string) {
   }
 }
 
-const HEIGHT = 26 // .git-source .revision-tree .revision-line in manual.css
+const rowHeight=()=>window.innerWidth<=680?38:26
+function observeWidth(update:()=>void){
+  window.addEventListener('resize',update)
+  return ()=>window.removeEventListener('resize',update)
+}
 const OVERSCAN = 10
 const indent = (depth:number) => 6 + 14 * Math.min(depth,6)
 
@@ -68,6 +72,7 @@ interface Props {
 }
 
 export function SourceTree({paths,search,folders,current,description,pick,persist,expand}:Props) {
+  const HEIGHT=useSyncExternalStore(observeWidth,rowHeight,()=>26)
   const opened = useSyncExternalStore(folders.subscribe, folders.snapshot)
   useLayoutEffect(()=>{
     if(!expand)return
@@ -110,7 +115,7 @@ export function SourceTree({paths,search,folders,current,description,pick,persis
     pane.addEventListener('scroll', update, {passive:true})
     update()
     return ()=>{observer?.disconnect();pane.removeEventListener('scroll',update)}
-  },[])
+  },[HEIGHT])
   const first=Math.max(0,Math.min(view.first,rows.length-view.size)-OVERSCAN)
   const visible=rows.slice(first,first+view.size+OVERSCAN*2)
   const tab=Math.max(0,visible.findIndex(row=>row.path===cursor))
@@ -163,7 +168,7 @@ export function SourceTree({paths,search,folders,current,description,pick,persis
         aria-level={row.depth+1} aria-posinset={row.position} aria-setsize={row.siblings}
         tabIndex={i===tab?0:-1} onFocus={()=>focus(row.path)}
         onClick={e=>{e.stopPropagation();e.currentTarget.focus({preventScroll:true});activate(row)}}>
-        <div className="revision-line" style={{paddingInlineStart:indent(row.depth)}}>
+        <div className="revision-line" style={{height:HEIGHT,paddingInlineStart:indent(row.depth)}}>
           {row.folder && <ChevronRight aria-hidden style={{transform:row.expanded?'rotate(90deg)':undefined}}/>}
           <Icon aria-hidden/><bdi title={row.name}>{row.name}</bdi>
         </div>

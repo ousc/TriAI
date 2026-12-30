@@ -68,7 +68,12 @@ async function dispatch(session,op,args){
  throw Error('UNAVAILABLE')
 }
 
-const workspace=id=>current(id,store,index,users.allowed)
+async function workspace(id){
+ const session=await current(id,store,index,users.allowed)
+ session.canHost=()=>users.allowed(id,'read')&&users.allowed(id,'hosting')
+ session.hosting=users.hosting(id)
+ return session
+}
 const remote=mcp({
  root:process.env.TRIAI_STATE,port,allowed:users.allowed,
  catalog:async id=>(await workspace(id)).catalog({}),

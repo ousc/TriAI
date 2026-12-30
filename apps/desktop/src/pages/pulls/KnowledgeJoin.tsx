@@ -54,6 +54,7 @@ function JoinRow({ label, target, onAddToKnowledge, getKnowledgeStatus }: Knowle
     {!ready ? <span>{!repo ? '仓库信息缺失' : '分支信息缺失'}</span>
       : state === 'checking' || state === 'adding' ? <span role="status"><LoaderCircle className="inline animate-spin"/> {state === 'adding' ? '正在加入' : '正在核对'}</span>
       : state === 'existing' ? <span role="status">已收录</span>
+      : state === 'missing' && !onAddToKnowledge ? <span>该提交尚未收录</span>
       : state === 'pending' || state === 'unknown' ? <>
         <span role="status">{state === 'pending' ? '已跟踪 · 该提交尚未收录' : '无法读取索引状态'}</span>
         {getKnowledgeStatus && <Button variant="ghost" size="icon" aria-label={'刷新' + label + '索引状态'} onClick={() => refresh(n => n + 1)}><RefreshCw/></Button>}
@@ -67,7 +68,7 @@ function JoinRow({ label, target, onAddToKnowledge, getKnowledgeStatus }: Knowle
 }
 
 export function KnowledgeJoin({ target, head, ...actions }: KnowledgeActions & { target: Target; head: Target }) {
-  if (!actions.onAddToKnowledge) return null
+  if (!actions.onAddToKnowledge&&!actions.getKnowledgeStatus) return null
   const same = target.repo && target.repo === head.repo && target.branch === head.branch && target.commit === head.commit
   return <section className="grid gap-2" aria-label="提交请求知识库">
     <JoinRow {...actions} label={same ? '目标与来源' : '目标'} target={target}/>

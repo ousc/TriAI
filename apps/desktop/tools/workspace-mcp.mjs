@@ -54,6 +54,7 @@ export function mcp({root,port,allowed,catalog,execute}){
  const access=owner=>allowed(owner,'read')&&allowed(owner,'mcp')
  async function manage(user,a){
   if(!access(user.id))fail('PERMISSION')
+  if(a.op==='settings'&&!user.admin)fail('PERMISSION')
   if(a.op==='domain'){
    if(!user.admin)fail('PERMISSION')
    if(a.origin===null)sql('DELETE FROM settings').run()

@@ -55,7 +55,7 @@ export function cleanCode(html: string) {
   return tree
 }
 
-type Paint = {end: number; color: string; blocked:boolean}
+import {paintSource,type Paint} from './paintClient'
 
 // CodeHL flattens its scope stack into a single codehl-… class. A comment
 // can contain other scopes (e.g. documentation tags); ignore the entire run.
@@ -112,25 +112,9 @@ export function useCode(name: string, lines: string[], interactive=false, symbol
     const filename = name.split('/').pop()?.toLowerCase()
     const ext = filename === 'cmakelists.txt' || filename?.endsWith('.cmake.in') ? 'cmake' : filename?.split('.').pop()
     if (!ext || !/^[a-z0-9+#-]+$/.test(ext)) return
-    const lang = ext === 'ets' ? 'typescript' : ext
-    const source = lines.join('\n')
-    let fence = '```'
-    for (const m of source.matchAll(/^`{3,}/gm)) {
-      if (m[0].length >= fence.length) fence = m[0] + '`'
-    }
-    const input = fence + lang + '\n' + source + '\n' + fence
     let detach: (()=>void)|undefined
-    const cancel=renderDocument(input,html => {
-      if (!html) return
-      const elements = cleanCode(html).querySelectorAll<HTMLElement>('pre.codehl code .codehl-line')
-      const rows = Array.from(elements, (el, index) => {
-        if (el.textContent !== lines[index]) return []
-        let end=0
-        return Array.from(el.childNodes, node => {
-          end+=node.textContent?.length ?? 0
-          return {end,blocked:nonCode(node),color:node instanceof HTMLElement ? node.style.color : ''}
-        })
-      })
+    let cancelFallback:(()=>void)|void
+    function apply(rows:Paint[][]){
       // Painting replaces text nodes. Defer while copying, then apply the same result.
       function paintWhenIdle(){
         const selected=window.getSelection()
@@ -144,8 +128,31 @@ export function useCode(name: string, lines: string[], interactive=false, symbol
         set({lines,rows})
       }
       paintWhenIdle()
+    }
+    const cancel=paintSource(name,lines,rows=>{
+      if(rows)return apply(rows)
+      const lang = ext === 'ets' ? 'typescript' : ext
+      const source = lines.join('\n')
+      let fence = '```'
+      for (const m of source.matchAll(/^`{3,}/gm)) {
+        if (m[0].length >= fence.length) fence = m[0] + '`'
+      }
+      const input = fence + lang + '\n' + source + '\n' + fence
+      cancelFallback=renderDocument(input,html => {
+        if (!html) return
+        const elements = cleanCode(html).querySelectorAll<HTMLElement>('pre.codehl code .codehl-line')
+        const rows = Array.from(elements, (el, index) => {
+          if (el.textContent !== lines[index]) return []
+          let end=0
+          return Array.from(el.childNodes, node => {
+            end+=node.textContent?.length ?? 0
+            return {end,blocked:nonCode(node),color:node instanceof HTMLElement ? node.style.color : ''}
+          })
+        })
+        apply(rows)
+      })
     })
-    return ()=>{cancel?.();detach?.()}
+    return ()=>{cancel?.();cancelFallback?.();detach?.()}
   }, [name, lines])
   const paint = result?.lines === lines ? result.rows : undefined
   const ids=useMemo(()=>name && interactive ? sourceTargets(name,lines,symbols) : undefined,[name,lines,interactive,symbols])
