@@ -6,6 +6,7 @@
     "dev": "pnpm --filter @triai/desktop dev",
     "typecheck": "pnpm --filter @triai/desktop typecheck",
     "test": "pnpm --filter @triai/desktop test",
+    "build:web": "pnpm --filter @triai/desktop build:web",
     "build": "pnpm --filter @triai/desktop build"
   },
   "devDependencies": {
