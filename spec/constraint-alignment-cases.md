@@ -1,6 +1,6 @@
 # 操作数与判断点对齐验收
 
-[算法](constraint-alignment.md) · [四仓抽样与基线](traceability-validation.md)
+[算法](constraint-alignment.md) · [四仓抽样与基线](traceability-validation.md) · [VArray 逐分验收](varray-selftest.md)
 
 以下锚点来自三仓源码快照的静态检查。快照无可核实的 Git 修订元数据，未包含 LLVM 仓。以导入清单的对象内容核对后使用，不能依据行号或同名仓声明提交相同。只取规范源文，排除构建及翻译副本的重复支持。位置仅供回归定位，生产插件不得读取答案表、硬编码符号或章节。符号及行号用于定位同一快照的声明体。
 
