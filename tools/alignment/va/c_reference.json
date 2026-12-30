@@ -1,0 +1,840 @@
+{
+  "C1.1": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Parse/ParseType.cpp",
+      "repo": "compiler",
+      "sha256": "3359fa29c69b54ae7e050de9fd57de7bdf77cabf4827bf5353ab155670acfb93"
+    },
+    "nodes": [
+      {
+        "end": 3706,
+        "line": 101,
+        "start": 3671,
+        "text": "!Seeing(TokenKind::INTEGER_LITERAL)"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 99220,
+          "line": 2071,
+          "start": 98973,
+          "text": "2. `VArray<T, $N>` 类型的长度是类型的一部分。其中 `N` 表示 VArray 的长度，它必须是一个整数字面量，通过固定语法 `$` 加数字进行标注。当提供的整数字面量为负数时，编译期间进行报错。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 99101,
+          "line": 2071,
+          "start": 99086,
+          "text": "整数字面量"
+        }
+      },
+      {
+        "clause": {
+          "end": 101173,
+          "line": 2099,
+          "start": 101040,
+          "text": "`VArray` 的长度必须为 `Int64` 的字面量类型，且必须与提供的字面量 Array 长度一致，否则会编译报错。"
+        },
+        "heading": {
+          "end": 100629,
+          "line": 2091,
+          "start": 100573,
+          "text": "#### 创建 VArray 实例:en{Creating VArray Instances}:"
+        },
+        "needle": {
+          "end": 101074,
+          "line": 2099,
+          "start": 101069,
+          "text": "Int64"
+        }
+      }
+    ],
+    "signature": {
+      "end": 1733,
+      "line": 56,
+      "start": 1684,
+      "text": "OwnedPtr<AST::Type> ParserImpl::ParseVarrayType()"
+    }
+  },
+  "C1.2": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/PreCheck.cpp",
+      "repo": "compiler",
+      "sha256": "4ec82bd682982f30def661d9599bef2024654a0baf25dfbc6ea9258751045e0e"
+    },
+    "nodes": [
+      {
+        "end": 25909,
+        "line": 616,
+        "start": 25871,
+        "text": "le->constNumValue.asInt.IsOutOfRange()"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 101173,
+          "line": 2099,
+          "start": 101040,
+          "text": "`VArray` 的长度必须为 `Int64` 的字面量类型，且必须与提供的字面量 Array 长度一致，否则会编译报错。"
+        },
+        "heading": {
+          "end": 100629,
+          "line": 2091,
+          "start": 100573,
+          "text": "#### 创建 VArray 实例:en{Creating VArray Instances}:"
+        },
+        "needle": {
+          "end": 101074,
+          "line": 2099,
+          "start": 101069,
+          "text": "Int64"
+        }
+      }
+    ],
+    "signature": {
+      "end": 25279,
+      "line": 605,
+      "start": 25184,
+      "text": "ModalTy TypeChecker::TypeCheckerImpl::GetTyFromASTType(ASTContext& ctx, VArrayType& varrayType)"
+    }
+  },
+  "C1.3": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/TypeCheckBuiltinExpr.cpp",
+      "repo": "compiler",
+      "sha256": "a4346196b61ecfe19e7b3856592d7795bfd65e64aa69eaa8f12f78a631e5a4b8"
+    },
+    "nodes": [
+      {
+        "end": 12194,
+        "line": 346,
+        "start": 12136,
+        "text": "vt && vt->size != static_cast<int64_t>(al.children.size())"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 101173,
+          "line": 2099,
+          "start": 101040,
+          "text": "`VArray` 的长度必须为 `Int64` 的字面量类型，且必须与提供的字面量 Array 长度一致，否则会编译报错。"
+        },
+        "heading": {
+          "end": 100629,
+          "line": 2091,
+          "start": 100573,
+          "text": "#### 创建 VArray 实例:en{Creating VArray Instances}:"
+        },
+        "needle": {
+          "end": 101146,
+          "line": 2099,
+          "start": 101140,
+          "text": "一致"
+        }
+      }
+    ],
+    "signature": {
+      "end": 10779,
+      "line": 311,
+      "start": 10686,
+      "text": "bool TypeChecker::TypeCheckerImpl::ChkArrayLit(ASTContext& ctx, ModalTy target, ArrayLit& al)"
+    }
+  },
+  "C1.4": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/AST/Types.cpp",
+      "repo": "compiler",
+      "sha256": "02db78d4ffcbc7153877d42ccf91859497216e367f9c50b4a39f74ac606c218a"
+    },
+    "nodes": [
+      {
+        "end": 32888,
+        "line": 1284,
+        "start": 32841,
+        "text": "q && typeArgs == q->typeArgs && size == q->size"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 100071,
+          "line": 2081,
+          "start": 99783,
+          "text": "4. 当类型变元 `T` 被实例化成不同的类型，或 `$N` 标注长度不相等时，会得到不同的 `VArray` 类型。例如 `VArray<Int32, $5>` 和 `VArray<Float64, $5>` 是不同类型的 `VArray`。`VArray<Int32, $2>`和 `VArray<Int32, $3>` 也是不同类型的 `VArray`。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 99827,
+          "line": 2081,
+          "start": 99821,
+          "text": "不同"
+        }
+      }
+    ],
+    "signature": {
+      "end": 32775,
+      "line": 1281,
+      "start": 32727,
+      "text": "bool VArrayTy::operator==(const Ty& other) const"
+    }
+  },
+  "C1.5": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/TypeCheckExpr/SubscriptExpr.cpp",
+      "repo": "compiler",
+      "sha256": "9348771b765e821bb0d0c064e6b5a0d3da7a45503ea6877aad7261239d7e4b0f"
+    },
+    "nodes": [
+      {
+        "end": 6912,
+        "line": 165,
+        "start": 6887,
+        "text": "!Check(ctx, i64, idxExpr)"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 102673,
+          "line": 2143,
+          "start": 102501,
+          "text": "通过 `arr[index1]...[indexN]` 的方式访问具体位置处的元素（其中 `index1,...,indexN` 是索引值的表达式，它们的类型均为 `Int64`），例如："
+        },
+        "heading": {
+          "end": 102328,
+          "line": 2135,
+          "start": 102266,
+          "text": "#### 访问 VArray 中的元素:en{Accessing VArray Elements}:"
+        },
+        "needle": {
+          "end": 102657,
+          "line": 2143,
+          "start": 102652,
+          "text": "Int64"
+        }
+      }
+    ],
+    "signature": {
+      "end": 6528,
+      "line": 154,
+      "start": 6386,
+      "text": "bool TypeChecker::TypeCheckerImpl::ChkVArrayAccess(\n    ASTContext& ctx, ModalTy target, SubscriptExpr& se, VArrayTy& varrTy, ModalInfo modal)"
+    }
+  },
+  "C2.1": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/CHIR/Optimization/RangePropagation.cpp",
+      "repo": "compiler",
+      "sha256": "e9be7837dc14292c75634081d0bbe0096363de0db7d99871cee26805ccce59ce"
+    },
+    "nodes": [
+      {
+        "end": 10790,
+        "line": 258,
+        "start": 10742,
+        "text": "ltUpperBound.IsFalse() || geLowerBound.IsFalse()"
+      },
+      {
+        "end": 10932,
+        "line": 260,
+        "start": 10832,
+        "text": "diag.DiagnoseRefactor(DiagKindRefactor::chir_idx_out_of_bounds, ToRange(intrin->GetDebugLocation()))"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 98698,
+          "line": 2066,
+          "start": 98446,
+          "text": "1. `VArray<T, $N>` 中的元素是有序的，并且支持通过索引（从 `0` 开始）访问其中的元素。如果提供的索引大于或等于其长度，在编译期间能够推导出下标的则编译报错，否则在运行时抛出异常。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 98662,
+          "line": 2066,
+          "start": 98650,
+          "text": "编译报错"
+        }
+      }
+    ],
+    "signature": {
+      "end": 9621,
+      "line": 238,
+      "start": 9516,
+      "text": "void RangePropagation::CheckVarrayIndex(const Ptr<IntrinsicBase>& intrin, const RangeDomain& state) const"
+    }
+  },
+  "C2.2": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/CodeGen/Base/IntrinsicsDispatcher.cpp",
+      "repo": "compiler",
+      "sha256": "3471ce7b08dc1ee6760fff705e6d32d78fafa49ba8035c400af2920605d29848"
+    },
+    "nodes": [
+      {
+        "end": 14756,
+        "line": 362,
+        "start": 14699,
+        "text": "irBuilder.CallVArrayIntrinsicIndexCheck(varrPtr, idxList)"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 98698,
+          "line": 2066,
+          "start": 98446,
+          "text": "1. `VArray<T, $N>` 中的元素是有序的，并且支持通过索引（从 `0` 开始）访问其中的元素。如果提供的索引大于或等于其长度，在编译期间能够推导出下标的则编译报错，否则在运行时抛出异常。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 98695,
+          "line": 2066,
+          "start": 98683,
+          "text": "抛出异常"
+        }
+      }
+    ],
+    "signature": {
+      "end": 13576,
+      "line": 337,
+      "start": 13478,
+      "text": "llvm::Value* GenerateVarrayIntrinsics(IRBuilder2& irBuilder, const CHIR::IntrinsicBase& intrinsic)"
+    }
+  },
+  "C2.3": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/CodeGen/Base/IntrinsicsDispatcher.cpp",
+      "repo": "compiler",
+      "sha256": "3471ce7b08dc1ee6760fff705e6d32d78fafa49ba8035c400af2920605d29848"
+    },
+    "nodes": [
+      {
+        "end": 14117,
+        "line": 349,
+        "start": 14105,
+        "text": "needIdxCheck"
+      },
+      {
+        "end": 14194,
+        "line": 350,
+        "start": 14137,
+        "text": "irBuilder.CallVArrayIntrinsicIndexCheck(varrPtr, idxList)"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 98698,
+          "line": 2066,
+          "start": 98446,
+          "text": "1. `VArray<T, $N>` 中的元素是有序的，并且支持通过索引（从 `0` 开始）访问其中的元素。如果提供的索引大于或等于其长度，在编译期间能够推导出下标的则编译报错，否则在运行时抛出异常。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 98695,
+          "line": 2066,
+          "start": 98683,
+          "text": "抛出异常"
+        }
+      }
+    ],
+    "signature": {
+      "end": 13576,
+      "line": 337,
+      "start": 13478,
+      "text": "llvm::Value* GenerateVarrayIntrinsics(IRBuilder2& irBuilder, const CHIR::IntrinsicBase& intrinsic)"
+    }
+  },
+  "C2.4": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/CodeGen/CJNative/CJNativeIntrinsicsCall.cpp",
+      "repo": "compiler",
+      "sha256": "d0ab942faa3743c4b5172a742c6db7a77e5397f7b254a3730a65b0cd06ce597b"
+    },
+    "nodes": [
+      {
+        "end": 26452,
+        "line": 500,
+        "start": 26362,
+        "text": "llvm::ConstantInt::get(llvm::Type::getInt64Ty(GetLLVMContext()), varray->getNumElements())"
+      },
+      {
+        "end": 26496,
+        "line": 501,
+        "start": 26462,
+        "text": "CallIntrinsicIndexCheck(len, iter)"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 98698,
+          "line": 2066,
+          "start": 98446,
+          "text": "1. `VArray<T, $N>` 中的元素是有序的，并且支持通过索引（从 `0` 开始）访问其中的元素。如果提供的索引大于或等于其长度，在编译期间能够推导出下标的则编译报错，否则在运行时抛出异常。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 98695,
+          "line": 2066,
+          "start": 98683,
+          "text": "抛出异常"
+        }
+      }
+    ],
+    "signature": {
+      "end": 26199,
+      "line": 496,
+      "start": 26094,
+      "text": "void IRBuilder2::CallVArrayIntrinsicIndexCheck(const CGValue* arrayPtr, std::vector<llvm::Value*>& index)"
+    }
+  },
+  "C2.5": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_02_Types.md",
+      "repo": "app",
+      "sha256": "c6536a9badd237cda7fff3b63448eaf7fca04a6ed90be58f61720de91883842d"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/CodeGen/CJNative/CJNativeIntrinsicsCall.cpp",
+      "repo": "compiler",
+      "sha256": "d0ab942faa3743c4b5172a742c6db7a77e5397f7b254a3730a65b0cd06ce597b"
+    },
+    "nodes": [
+      {
+        "end": 11285,
+        "line": 208,
+        "start": 11248,
+        "text": "CreateCondBr(isThrow, thenBB, elseBB)"
+      },
+      {
+        "end": 11462,
+        "line": 212,
+        "start": 11435,
+        "text": "CreateOutOfBoundException()"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 98698,
+          "line": 2066,
+          "start": 98446,
+          "text": "1. `VArray<T, $N>` 中的元素是有序的，并且支持通过索引（从 `0` 开始）访问其中的元素。如果提供的索引大于或等于其长度，在编译期间能够推导出下标的则编译报错，否则在运行时抛出异常。"
+        },
+        "heading": {
+          "end": 97978,
+          "line": 2058,
+          "start": 97944,
+          "text": "### VArray 类型:en{VArray Type}:"
+        },
+        "needle": {
+          "end": 98695,
+          "line": 2066,
+          "start": 98683,
+          "text": "抛出异常"
+        }
+      }
+    ],
+    "signature": {
+      "end": 10806,
+      "line": 198,
+      "start": 10728,
+      "text": "void IRBuilder2::CallIntrinsicIndexCheck(llvm::Value* len, llvm::Value* index)"
+    }
+  },
+  "C3.1": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_13_Interop.md",
+      "repo": "app",
+      "sha256": "6a622db822ffb08c9b39d34def39a1c9d87db6ca65e0920124b2edb61e9f2869"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/AST/Types.cpp",
+      "repo": "compiler",
+      "sha256": "02db78d4ffcbc7153877d42ccf91859497216e367f9c50b4a39f74ac606c218a"
+    },
+    "nodes": [
+      {
+        "end": 24106,
+        "line": 991,
+        "start": 24087,
+        "text": "Is<VArrayTy>(*this)"
+      },
+      {
+        "end": 24242,
+        "line": 993,
+        "start": 24191,
+        "text": "!typeArgs[0]->IsUnit() && typeArgs[0]->IsMetCType()"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 24897,
+          "line": 577,
+          "start": 24724,
+          "text": "仓颉使用 `VArray` 类型与 C 数组类型映射。当 `VArray<T, $N>` 中的元素类型 `T` 满足`CType`约束时， `VArray<T, $N>` 类型也满足 `CType` 约束。"
+        },
+        "heading": {
+          "end": 24722,
+          "line": 575,
+          "start": 24683,
+          "text": "#### `VArray` 类型:en{`VArray` Type}:"
+        },
+        "needle": {
+          "end": 24834,
+          "line": 577,
+          "start": 24829,
+          "text": "CType"
+        }
+      }
+    ],
+    "signature": {
+      "end": 24076,
+      "line": 989,
+      "start": 24049,
+      "text": "bool Ty::IsMetCType() const"
+    }
+  },
+  "C3.2": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_13_Interop.md",
+      "repo": "app",
+      "sha256": "6a622db822ffb08c9b39d34def39a1c9d87db6ca65e0920124b2edb61e9f2869"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/TypeCheckType.cpp",
+      "repo": "compiler",
+      "sha256": "7db5cdf4d51182ca7db77958e028cc69c2bfb786e0520418270a3eabb160f9fe"
+    },
+    "nodes": [
+      {
+        "end": 14006,
+        "line": 382,
+        "start": 13985,
+        "text": "Is<VArrayTy>(ty.Ty())"
+      },
+      {
+        "end": 14085,
+        "line": 383,
+        "start": 14018,
+        "text": "diag.DiagnoseRefactor(DiagKindRefactor::sema_varray_in_cfunc, type)"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 25441,
+          "line": 592,
+          "start": 25359,
+          "text": "`VArray` 允许作为 CFunc 签名的参数类型，但不允许为返回类型。"
+        },
+        "heading": {
+          "end": 24722,
+          "line": 575,
+          "start": 24683,
+          "text": "#### `VArray` 类型:en{`VArray` Type}:"
+        },
+        "needle": {
+          "end": 25438,
+          "line": 592,
+          "start": 25426,
+          "text": "返回类型"
+        }
+      }
+    ],
+    "signature": {
+      "end": 13623,
+      "line": 370,
+      "start": 13538,
+      "text": "void TypeChecker::TypeCheckerImpl::CheckCFuncReturnType(const Type& type, ModalTy ty)"
+    }
+  },
+  "C3.3": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_13_Interop.md",
+      "repo": "app",
+      "sha256": "6a622db822ffb08c9b39d34def39a1c9d87db6ca65e0920124b2edb61e9f2869"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/FFI/CFFICheck.cpp",
+      "repo": "compiler",
+      "sha256": "32445a4e641226f3d81a3f4a90facea3ff54259edff49cfbd4799a3c1afb0994"
+    },
+    "nodes": [
+      {
+        "end": 23734,
+        "line": 565,
+        "start": 23700,
+        "text": "Is<VArrayTy>(fb.retType->DataTy())"
+      },
+      {
+        "end": 23932,
+        "line": 567,
+        "start": 23806,
+        "text": "diag.DiagnoseRefactor(\n                DiagKindRefactor::sema_varray_in_cfunc, *fb.retType, GetFuncBodyRange(fb, *fb.retType))"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 25441,
+          "line": 592,
+          "start": 25359,
+          "text": "`VArray` 允许作为 CFunc 签名的参数类型，但不允许为返回类型。"
+        },
+        "heading": {
+          "end": 24722,
+          "line": 575,
+          "start": 24683,
+          "text": "#### `VArray` 类型:en{`VArray` Type}:"
+        },
+        "needle": {
+          "end": 25438,
+          "line": 592,
+          "start": 25426,
+          "text": "返回类型"
+        }
+      }
+    ],
+    "signature": {
+      "end": 21849,
+      "line": 533,
+      "start": 21783,
+      "text": "void TypeChecker::TypeCheckerImpl::UnsafeCheck(const FuncBody& fb)"
+    }
+  },
+  "C3.4": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_13_Interop.md",
+      "repo": "app",
+      "sha256": "6a622db822ffb08c9b39d34def39a1c9d87db6ca65e0920124b2edb61e9f2869"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/TypeChecker.cpp",
+      "repo": "compiler",
+      "sha256": "5a3c04ce4c7ce2fcde9ca81ef3fe52187c88c2a43506362c22df055ccff4ba05"
+    },
+    "nodes": [
+      {
+        "end": 23810,
+        "line": 598,
+        "start": 23791,
+        "text": "argTy && ptrParamTy"
+      },
+      {
+        "end": 23914,
+        "line": 599,
+        "start": 23822,
+        "text": "realTarget = {typeManager.GetVArrayTy(*ptrParamTy->typeArgs[0], argTy->size), target.Mode()}"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 26154,
+          "line": 604,
+          "start": 25956,
+          "text": "如果 CFunc 签名中参数类型被声明为 `CPointer<T>` ，对应的实参可以是被 `inout` 修饰的 `VArray<T, $N>` 类型的表达式，参数传递时，仍然为 `CPointer<T>` 类型。"
+        },
+        "heading": {
+          "end": 24722,
+          "line": 575,
+          "start": 24683,
+          "text": "#### `VArray` 类型:en{`VArray` Type}:"
+        },
+        "needle": {
+          "end": 26054,
+          "line": 604,
+          "start": 26049,
+          "text": "inout"
+        }
+      }
+    ],
+    "signature": {
+      "end": 23089,
+      "line": 583,
+      "start": 22989,
+      "text": "bool TypeChecker::TypeCheckerImpl::ChkFuncArgWithInout(ASTContext& ctx, ModalTy target, FuncArg& fa)"
+    }
+  },
+  "C3.5": {
+    "document": {
+      "commit": "8316ab3bba95b282145d8611dd80c2ec501e0642",
+      "path": "docs/Chapter_13_Interop.md",
+      "repo": "app",
+      "sha256": "6a622db822ffb08c9b39d34def39a1c9d87db6ca65e0920124b2edb61e9f2869"
+    },
+    "implementation": {
+      "commit": "0d0f7fa59525ec82ab6860d2a4849dc3f9bded58",
+      "path": "src/Sema/TypeChecker.cpp",
+      "repo": "compiler",
+      "sha256": "5a3c04ce4c7ce2fcde9ca81ef3fe52187c88c2a43506362c22df055ccff4ba05"
+    },
+    "nodes": [
+      {
+        "end": 24953,
+        "line": 627,
+        "start": 24818,
+        "text": "fa.SetTy({typeManager.GetPointerTy(Is<VArrayTy>(realTarget.Ty()) ? realTarget->TyArg(0) : realTarget.Ty()),\n        realTarget.Mode()})"
+      }
+    ],
+    "origins": [
+      {
+        "clause": {
+          "end": 25749,
+          "line": 598,
+          "start": 25543,
+          "text": "如果 CFunc 签名中参数类型被声明为 `VArray<T, $N>` ，对应的实参也只能是被 `inout` 修饰的 `VArray<T, $N>` 类型的表达式，但参数传递时，仍然以 `CPointer<T>` 传递。"
+        },
+        "heading": {
+          "end": 24722,
+          "line": 575,
+          "start": 24683,
+          "text": "#### `VArray` 类型:en{`VArray` Type}:"
+        },
+        "needle": {
+          "end": 25735,
+          "line": 598,
+          "start": 25727,
+          "text": "CPointer"
+        }
+      },
+      {
+        "clause": {
+          "end": 26154,
+          "line": 604,
+          "start": 25956,
+          "text": "如果 CFunc 签名中参数类型被声明为 `CPointer<T>` ，对应的实参可以是被 `inout` 修饰的 `VArray<T, $N>` 类型的表达式，参数传递时，仍然为 `CPointer<T>` 类型。"
+        },
+        "heading": {
+          "end": 24722,
+          "line": 575,
+          "start": 24683,
+          "text": "#### `VArray` 类型:en{`VArray` Type}:"
+        },
+        "needle": {
+          "end": 26012,
+          "line": 604,
+          "start": 26004,
+          "text": "CPointer"
+        }
+      }
+    ],
+    "signature": {
+      "end": 23089,
+      "line": 583,
+      "start": 22989,
+      "text": "bool TypeChecker::TypeCheckerImpl::ChkFuncArgWithInout(ASTContext& ctx, ModalTy target, FuncArg& fa)"
+    }
+  }
+}
