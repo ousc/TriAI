@@ -7,6 +7,7 @@
 | [从仓库清单自动生产知识](production.md) | 15 个场景的确定性提取、定制 Agent、验证与增量维护，含插件合同与无人值守验收 |
 | [版本状态、差异与知识演化](history.md) | 离线归档、历史重算、跨分支比较、逐边演化与证明边界 |
 | [规范概念、条款与实现的双向追踪](traceability.md) | 跨章归集、语义判断点、标准库反查、预算与[四仓验收](traceability-validation.md) |
+| [自然语言约束与程序判断](constraint-alignment.md) | 复用调用链、对齐操作数与结果、区分局部检查和全路径覆盖，附[源码验收](constraint-alignment-cases.md) |
 | [逻辑输入](schema.md) | 160 个逻辑关系的有序列、唯一键和反向依赖 |
 | [关系](relations.md) | R01–R85 参数、成立条件、读取表、逐条证明 |
 | [程序行为的组合与验证](composition.md) | 从单步语义验证递归摘要、排除循环自证、检验最小生成集 |
