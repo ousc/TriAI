@@ -1,11 +1,14 @@
 //! Source-only S14 projection. All writes land in a fresh directory, and the
 //! completion receipt is the last write. Never attach candidates to v1 facts.
 use super::*;
+#[path = "native_index.rs"]
+mod native_index;
 use crate::production::{
     denominator,
     observation::Read,
     read_trace::{FrozenTrace, Member, Outcome, Query, ToolRead},
 };
+pub use native_index::Grant;
 use retrieval::{Index, Search};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -159,6 +162,7 @@ fn rules() -> String {
         (
             include_str!("slice.rs"),
             include_str!("summary.rs"),
+            include_str!("native_index.rs"),
             include_str!("predicate.rs"),
         ),
         include_str!("pairing.rs"),
@@ -482,6 +486,11 @@ fn align(
                     },
                 );
                 for other in idx.context(id) {
+                    if s.sources.len() >= 64 {
+                        s.unknown
+                            .push(format!("context-budget:{}", idx.sites[other].1));
+                        break;
+                    }
                     let prev = input.at(idx.sites[other].1)?;
                     if prev.decl == point.decl
                         && prev.guard.end <= point.guard.start
@@ -592,6 +601,23 @@ pub fn run(
     cache: &Path,
     root: &Path,
 ) -> Result<Value> {
+    run_with_index(input, baseline, calls, cache, root, None)
+}
+
+/// Host-only entry. Hold the approved package read lease through publication.
+/// CLI navigation files never grant authority. The caller must discard incomplete
+/// output on cancellation, and may only expose the completed receipt.
+pub fn run_with_index(
+    input: &Path,
+    baseline: &Path,
+    calls: &Path,
+    cache: &Path,
+    root: &Path,
+    grant: Option<&Grant<'_>>,
+) -> Result<Value> {
+    if let Some(g) = grant {
+        g.check()?;
+    }
     let timer = Instant::now();
     let c = Corpus::open(input)?;
     fs::create_dir(root)?;
@@ -604,7 +630,10 @@ pub fn run(
     let reused = scan(&c, root, cache, &mut idx)?;
     idx.seal();
     let scan_ms = timer.elapsed().as_millis();
-    let (edges, call_id) = existing(&c, calls)?;
+    let (edges, call_id) = match grant {
+        Some(g) => native_index::existing(&c, calls, g)?,
+        None => existing(&c, calls)?,
+    };
     idx.navigation(&edges);
     let version = rules();
     let release = digest(&(&c.id, &version, &call_id, hex(&fs::read(baseline)?)));
@@ -615,6 +644,9 @@ pub fn run(
     eprintln!("index offline inspection");
     query::index(root)?;
     let result = json!({"format":"s14/constraint-alignment/1","release":release,"inputs":c.id,"calls":call_id,"rules":version,"verifier":pairing::VERSION,"summary":summary,"reused":reused,"scan_ms":scan_ms,"align_ms":align_ms,"total_ms":timer.elapsed().as_millis()});
+    if let Some(g) = grant {
+        g.check()?;
+    }
     write_json(root.join("receipt.json"), &result)?;
     Ok(result)
 }
