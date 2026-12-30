@@ -3,8 +3,14 @@ import {cleanup,fireEvent,render,screen} from '@testing-library/react'
 import {BrowserCatalog} from './Catalog'
 import {readCatalog,writeCatalog} from './storage'
 
-beforeEach(()=>vi.stubGlobal('ResizeObserver',class{observe(){} unobserve(){} disconnect(){}}))
-afterEach(()=>{cleanup();vi.unstubAllGlobals();localStorage.clear()})
+beforeEach(()=>{
+  // TanStack reads layout synchronously before ResizeObserver's first callback.
+  vi.spyOn(Element.prototype,'clientHeight','get').mockImplementation(function(this:HTMLElement){
+    return this.getAttribute('role')==='list'?600:56
+  })
+  vi.stubGlobal('ResizeObserver',class{observe(){} unobserve(){} disconnect(){}})
+})
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()})
 
 test('the empty view opens add, then the catalog filters, switches views and removes only selected entries',async()=>{
   const request=vi.fn(async(path:string)=>{
@@ -88,13 +94,13 @@ test('editing a tracked scope can return all branches to the complete repository
   render(<BrowserCatalog rows={[row]} onScope={apply} onAdd={()=>{}} view="repositories"
     jobs={row.branches.map(branch=>({name:row.name,commit,branch,status:'done',step:'',files:12,approvedFiles:0}))}
     save={next=>{writeCatalog(next);return true}}/>)
-  await screen.findByText('已完成 · 12 个文件')
+  await screen.findByText('已索引 · 12 个文件')
   fireEvent.click(screen.getByLabelText('选择 large'))
   fireEvent.click(screen.getByRole('button',{name:/索引目录/}))
   const input=screen.getByLabelText('目录列表') as HTMLTextAreaElement
   expect(input.value).toBe('llvm\nlldb')
   fireEvent.change(input,{target:{value:''}})
-  fireEvent.click(screen.getByRole('button',{name:'保存并重建'}))
+  fireEvent.click(screen.getByRole('button',{name:'保存范围'}))
   await screen.findByText('索引范围已更新')
   expect(apply).toHaveBeenCalledWith(row,[])
   expect(readCatalog()).toEqual([{name:'large',url:null,branches:['main','dev']}])

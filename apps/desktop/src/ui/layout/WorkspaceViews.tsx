@@ -1,4 +1,4 @@
-import {repositoryViewKey,useSessionTab} from '../../navigation/useSessionTab'
+import {useSessionTab} from '../../navigation/useSessionTab'
 import {createContext,useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {CommandDialog,Command,CommandInput,CommandList,CommandItem,CommandEmpty} from '@/preview/ui/command'
 import {Inbox} from '../../pages/tasks/Inbox'
@@ -20,12 +20,6 @@ export function destination(view:string):Route['page']{
 }
 export function useViews(initial:string,move?:(page:Route['page'])=>void,picker?:SetupPicker,browser?:{names:string[];add:()=>void}){
  const [current,set]=useSessionTab<string>('page',initial,workspaceTabs)
- const browserMode=!!browser
- useEffect(()=>{
-   if(browserMode&&destination(current)!=='repositories')try{
-     sessionStorage.removeItem(repositoryViewKey)
-   }catch{/* No saved repository view. */}
- },[browserMode,current])
  const [counts,count]=useState<Counts>()
  const [query,setQuery]=useState<{text:string;open?:boolean;commit?:string;branch?:string}>()
  const [search,show]=useState(false)

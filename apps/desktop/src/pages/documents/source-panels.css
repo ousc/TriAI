@@ -95,3 +95,10 @@
     position:absolute;inset-inline-start:0;text-align:right;width:3.6ch;
   }
 }
+
+.repo-atlas .manual[data-source-mode=drawer][data-files-hidden=false]>.source-files {
+  display:flex;position:relative;overflow:hidden;pointer-events:auto;
+}
+@media(max-width:680px){
+  .repo-atlas .manual[data-source-mode=drawer] .pages .rawdoc {width:100%;box-sizing:border-box}
+}

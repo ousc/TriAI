@@ -1,6 +1,8 @@
+import {BrowserNavigation,useSessionTab} from '../../navigation/useSessionTab'
+import {routeTo,useBrowserRoute,sourceLocation} from '../../navigation/browserRoute'
+import {PullReferences} from '../../browser-dev/PullReferences'
 import {useContext} from 'react'
 import {Account as WorkspaceUser} from '../../web/UserSettings'
-import {useSessionTab} from '../../navigation/useSessionTab'
 import {forwardRef,useEffect,useId,useMemo,useRef,useState,type ReactNode} from 'react'
 import {type LucideProps,ArrowLeft,GitBranch,ListTree,MessageSquare,ChevronLeft,ChevronRight,FileCode2,FileText,GitPullRequest,RefreshCw,Search} from 'lucide-react'
 import {Button} from '@/preview/ui/button'
@@ -24,14 +26,15 @@ import './requests-preview.css'
 
 import {takePullTarget,object,oid,isDocument,pull,file,pair,type Pull} from '../assistant/pullActions'
 type Row=Record<string,unknown>
-type Review={headRepo:string;targetRepo:string;head:string;target:string;base:string;headRef:string;targetRef:string;files:Changed[];complete:boolean}
+type Review={title?:string;headRepo:string;targetRepo:string;head:string;target:string;base:string;headRef:string;targetRef:string;files:Changed[];complete:boolean}
 async function loadReview(provider:Provider,pr:Pull,signal:AbortSignal):Promise<Review>{
   const {repo,number}=pr
   const request=(op:string,extra:Row={})=>{
     signal.throwIfAborted()
     return api<unknown>(provider,op,{repo,number,...extra})
   }
-  const start=pair(await request('view'),pr)
+  const view=await request('view')
+  const start=pair(view,pr)
   const {head,target}=start
   const files:Changed[]=[]
   const paths=new Set<string>()
@@ -62,7 +65,7 @@ async function loadReview(provider:Provider,pr:Pull,signal:AbortSignal):Promise<
   if(head!==end.head||target!==end.target||start.count!==end.count||
     start.headRepo!==end.headRepo||start.targetRepo!==end.targetRepo||
     start.headRef!==end.headRef||start.targetRef!==end.targetRef)throw 'STALE'
-  return {...start,base,files,complete}
+  return {...start,base,files,complete,title:typeof object(view).title==='string'?String(object(view).title):undefined}
 }
 
 function treeOf(files:Changed[]){
@@ -213,7 +216,13 @@ function Detail({provider,pr,session,back,retry,expire,...actions}:KnowledgeActi
   const canCheck=Boolean(actions.getKnowledgeStatus)
   const check=useMemo<KnowledgeActions['getKnowledgeStatus']>(()=>canCheck?
     pin=>checkRef.current?.(pin)??Promise.reject('UNAVAILABLE'):undefined,[canCheck])
-  const [selected,choose]=useState<Changed>()
+  const browser=useContext(BrowserNavigation)
+  const route=useBrowserRoute()
+  const [selected,select]=useState<Changed>()
+  function choose(file:Changed){
+    if(browser)routeTo({file:file.path})
+    else select(file)
+  }
   useEffect(()=>{
     const ctrl=new AbortController()
     const timer=setTimeout(()=>{void loadReview(provider,pr,ctrl.signal).then(x=>{if(!ctrl.signal.aborted)set(x)})
@@ -227,14 +236,15 @@ function Detail({provider,pr,session,back,retry,expire,...actions}:KnowledgeActi
   },[provider,pr])
   const heading=(action?: ReactNode)=><div className="head rq-heading">
     <Button variant="ghost" onClick={back}><ArrowLeft/>提交请求</Button>
-    <h1>{pr.title}</h1>
+    <h1>{typeof result==='object'&&result.title||pr.title}</h1>
     {action}
     <Button variant="ghost" size="icon" aria-label="刷新提交请求" title="刷新" onClick={retry}><RefreshCw/></Button>
   </div>
   if(!result)return <>{heading()}<p role="status">核对提交…</p></>
   if(typeof result==='string')return <>{heading()}<p role="alert">{result}</p></>
   const {base,target,head,headRef,targetRef,headRepo,targetRepo,files,complete}=result
-  const current=selected??files[0]
+  const path=browser?sourceLocation(route)?.path:undefined
+  const current=path?files.find(f=>f.path===path):selected??files[0]
   function showRepo(){
     window.dispatchEvent(new CustomEvent('triai:startup-page',{detail:'repositories'}))
     requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent('triai:catalog-search',{detail:pr.repo.split('/').at(-1)})))
@@ -261,10 +271,11 @@ function Detail({provider,pr,session,back,retry,expire,...actions}:KnowledgeActi
     {current?<div className="pr-columns rq-files">
       <Files files={files} current={current} choose={choose}/>
       <Patch key={current.path} item={current} provider={provider} repo={['removed','deleted'].includes(current.status)?targetRepo:headRepo} base={base} head={head}/>
-    </div>:<p>暂无变更</p>}
-    {current&&complete&&base&&(session?
+    </div>:<p>{path?'当前提交请求中没有该文件':'暂无变更'} {path&&<Button onClick={()=>routeTo({file:undefined})}>返回文件列表</Button>}</p>}
+    {current&&browser&&<PullReferences provider={provider} file={current} review={result}/>}
+    {current&&!browser&&complete&&base&&session&&(
       <Graph session={session} getKnowledgeStatus={check} targetRef={targetRef} headRef={headRef} repo={targetRepo} headRepo={headRepo} base={base} head={head} files={files} provider={provider}/>
-      :<p className="pr-muted">知识库未连接</p>)}
+      )}
   </div>
 }
 type Results={rows:Pull[];next:boolean;partial:boolean}
@@ -323,7 +334,17 @@ export function Requests({session,...actions}:KnowledgeActions & {session?:Sessi
   const actor=useContext(WorkspaceUser)
   if(actor&&(!actor.rights.includes('index')||!actor.rights.includes('add')))delete actions.onAddToKnowledge
   const [provider,change]=useSessionTab<Provider>('pulls','gitcode',pullTabs)
-  const [selected,open]=useState<Pull>()
+  const browser=useContext(BrowserNavigation)
+  const route=useBrowserRoute()
+  const [local,select]=useState<Pull>()
+  const repo=route.get('repo')??''
+  const number=Number(route.get('pr'))
+  const selected=useMemo(()=>!browser?local:/^[\w.-]+\/[\w.-]+$/.test(repo)&&Number.isSafeInteger(number)&&number>0
+    ?{repo,number,title:repo+' #'+number,updated:'',draft:false}:undefined,[repo,number,browser,local])
+  function open(item?:Pull){
+    if(browser)routeTo({repo:item?.repo,pr:item?.number,file:undefined})
+    else select(item)
+  }
   const [reload,refresh]=useState(0)
   const [listEpoch,refreshList]=useState(0)
   const [catalog,show]=useState(false)
@@ -333,7 +354,7 @@ export function Requests({session,...actions}:KnowledgeActions & {session?:Sessi
   useEffect(()=>{
     function apply(){
       const target=takePullTarget()
-      if(!target){if(!initialized.current)enableList(true);initialized.current=true;return}
+      if(!target){if(!initialized.current&&!selected)enableList(true);initialized.current=true;return}
       initialized.current=true
       enableList(!target.key&&!target.pull)
       change(target.provider)
@@ -347,6 +368,7 @@ export function Requests({session,...actions}:KnowledgeActions & {session?:Sessi
     apply()
     return ()=>window.removeEventListener('triai:pull-target',apply)
   },[])
+  useEffect(()=>{if(browser&&!selected)enableList(true)},[browser,selected])
   const back=()=>{open(undefined);enableList(true)}
   return <div className="pr-page rq-preview">
     {catalog&&<Catalog key={listEpoch} initialKey={catalogKey} close={()=>{show(false);setCatalogKey(undefined);if(!selected)enableList(true)}}/>}

@@ -1,5 +1,7 @@
+import {BrowserNavigation} from '../../navigation/useSessionTab'
+import {useBrowserRoute,routeTo} from '../../navigation/browserRoute'
 import {LiveArchitecture} from '../architecture/RepositoryArchitecture'
-import {useEffect,useLayoutEffect,useState,type ReactNode,useRef} from 'react'
+import {useContext,useEffect,useLayoutEffect,useState,type ReactNode,useRef} from 'react'
 import {ArrowLeft,Code2,Layers3,Workflow,Clock3,GitCompare} from 'lucide-react'
 import {Tabs} from 'radix-ui'
 import {Button} from '@/preview/ui/button'
@@ -18,7 +20,9 @@ const tabs=[['code','代码',Code2],['architecture','系统架构',Layers3],['ca
 export function RepoAtlas({pin,branches,onBranch,back,files,actions,indexed,children}:Props){
  const [detail,setDetail]=useState<Detail>({symbol:'',items:[]})
  const key='triai.atlas.tab'
- const [tab,setTab]=useState(()=>{
+ const browser=useContext(BrowserNavigation)
+ const route=useBrowserRoute()
+ const [localTab,select]=useState(()=>{
    if(pin.jump)return 'code'
    try{
      const last=JSON.parse(sessionStorage.getItem(key)??'null')
@@ -26,7 +30,13 @@ export function RepoAtlas({pin,branches,onBranch,back,files,actions,indexed,chil
    }catch{}
    return 'code'
  })
+ const tab=browser?(tabs.find(t=>t[0]===route.get('tab'))?.[0]??'code'):localTab
+ function setTab(next:string){
+   if(browser)routeTo({tab:next==='code'?undefined:next})
+   else select(next)
+ }
  useEffect(()=>{
+   if(browser)return
    try{sessionStorage.setItem(key,JSON.stringify({name:pin.name,branch:pin.branch,url:pin.url,commit:pin.commit,tab}))}catch{}
  },[tab,pin])
  useEffect(()=>{if(pin.jump)setTab('code')},[pin.jump])

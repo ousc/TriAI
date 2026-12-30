@@ -1,5 +1,7 @@
+import {BrowserNavigation} from '../../navigation/useSessionTab'
+import {routeTo,sourceLocation,useBrowserRoute} from '../../navigation/browserRoute'
 import {workspaceBrowser} from '@/api/workspaceBrowser'
-import { startTransition, useCallback, useLayoutEffect, useEffect, useId, useState, useRef } from 'react'
+import { useContext, startTransition, useCallback, useLayoutEffect, useEffect, useId, useState, useRef } from 'react'
 import { Code2, X, GitBranch } from 'lucide-react'
 import {treeBodies} from './treeBodies'
 import { bodies, type Site } from './usageBody'
@@ -130,6 +132,11 @@ export function RepositorySource({pin, onFiles}: {pin: Pin; onFiles?: OnFiles}) 
 }
 
 function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles?: OnFiles }) {
+  const route=useBrowserRoute()
+  const routed=useContext(BrowserNavigation)&&!close&&!pin.authorizedHead&&route.get('commit')===pin.commit&&route.get('repo')===pin.name
+  const fileRoute=routed?sourceLocation(route):undefined
+  const fileKey=JSON.stringify(fileRoute)
+  const lastRoute=useRef<string|undefined>(undefined)
   useEffect(warmPaint,[])
   const [site, find] = useState<Site>()
   const filesCallback = useRef(onFiles)
@@ -161,12 +168,18 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     if (!close && code) clearSite(scope,code)
     find(undefined)
   }
+  function recordLine(path:string,line:number){
+    if(!routed)return
+    lastRoute.current=JSON.stringify({path,line})
+    routeTo({file:path,line,end:undefined})
+  }
   function selectOutline({symbol,line,column}:Required<Site>){
     if (!code || !Number.isSafeInteger(line) || line<1 || !Number.isSafeInteger(column) || column<1) return
     const targets=sourceTargets(code.name,code.md.split(/\r?\n/),code.symbols)
     if(!targets.get(line)?.some(token=>token.column===column&&token.name===symbol))return
     const ticket=++seq.current
     restore(undefined)
+    recordLine(code.name,line)
     find({symbol,line,column})
     void anchor(code,line,line).then(span=>{
       if (seq.current===ticket) point({...span,navigation:true})
@@ -178,6 +191,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
        code.md.split(/\r?\n/)[hit.line-1]?.startsWith(symbol,hit.column-1)){
       const ticket=++seq.current
       restore(undefined)
+      recordLine(current,hit.line)
       find({symbol,line:hit.line,column:hit.column})
       void anchor(code,hit.line,hit.line).then(span=>{
         if(seq.current===ticket)point({...span,navigation:true})
@@ -240,6 +254,22 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
   }, [pin.name, pin.commit, pin.workspace, pin.repository, pin.url])
   useEffect(() => {
     if (close || !paths.length) return
+    if(routed&&!fileRoute&&lastRoute.current){
+      lastRoute.current=undefined
+      ++seq.current
+      select('')
+      show(undefined)
+      find(undefined)
+      setImage(undefined)
+      status('')
+      return
+    }
+    if(fileRoute&&fileKey!==lastRoute.current){
+      lastRoute.current=fileKey
+      const {path,line,endLine}=fileRoute
+      void read(path,undefined,undefined,line?{line,endLine}:undefined,true)
+      return
+    }
     const fresh=pin.jump && pin.jump!==handledJump.current
     handledJump.current=pin.jump
     if (fresh && pin.jump) {
@@ -265,7 +295,7 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     }
     const readme = paths.find((path) => /^readme\.md$/i.test(path))
     if (readme) void read(readme)
-  }, [paths,pin.jump])
+  }, [paths,pin.jump,fileKey])
   useEffect(() => {
     if (close || pin.authorizedHead) return
     function visit(event: Event) {
@@ -299,7 +329,14 @@ function Viewer({ pin, close, onFiles }: { pin: Pin; close?: () => void; onFiles
     if (result.image) throw Error('BINARY')
     return entry(path, result.body)
   },[paths,pin.name,pin.url,pin.branch,pin.commit,pin.workspace,pin.repository])
-  async function read(path: string, focus?: Span, saved?:Reading, usage?: {line: number; endLine?:number; column?:number; hit?: Usage; symbol?: string; explore?:string; upward?:boolean}) {
+  async function read(path: string, focus?: Span, saved?:Reading, usage?: {line: number; endLine?:number; column?:number; hit?: Usage; symbol?: string; explore?:string; upward?:boolean},fromRoute=false) {
+    if(routed&&!fromRoute){
+      const line=usage?.line??focus?.start
+      const end=usage?.endLine??focus?.end
+      const automatic=!current&&!fileRoute&&!usage&&!focus&&(!!saved||/^readme\.md$/i.test(path))
+      lastRoute.current=JSON.stringify({path,line:line??0,endLine:end})
+      routeTo({file:path,line,end,tab:automatic?route.get('tab')??undefined:undefined},automatic)
+    }
     interacted.current = true
     const ticket = ++seq.current
     // Commit the new path and its content together for fast reads.

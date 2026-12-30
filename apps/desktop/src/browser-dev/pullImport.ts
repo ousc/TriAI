@@ -9,7 +9,7 @@ function remote(url?:string|null){
  const host=match[1].toLowerCase(),repo=match[2].replace(/\.git$/,'')
  return host+'/'+(host==='github.com'?repo.toLowerCase():repo)
 }
-async function locate(input:PullPin){
+export async function locate(input:PullPin){
  const pin=pullPin(input),id=remote(pin.url)
  if(!id)throw Error('仓库来源无效')
  const repos=(await localRepositories()).filter(repo=>remote(repo.url??repo.origin)===id)

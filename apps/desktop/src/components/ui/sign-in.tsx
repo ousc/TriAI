@@ -28,6 +28,7 @@ export function SignInPage(){
    if(args.op==='begin'&&args.provider==='gitcode'&&next.url){
     const target=new URL(next.url)
     if(target.origin!=='https://gitcode.com'||target.pathname!=='/oauth/authorize')throw Error('CLIENT')
+    try{sessionStorage.setItem('triai.signin.return',location.hash)}catch{/* Sign-in still works without storage. */}
     location.assign(next.url)
     return
    }
@@ -44,7 +45,15 @@ export function SignInPage(){
   if(started.current)return
   started.current=true
   const callback=new URLSearchParams(location.search).get('oauth')
-  if(callback==='signin'||callback==='hosting')history.replaceState(null,'',location.pathname)
+  if(callback==='signin'||callback==='hosting'){
+   let hash=''
+   if(callback==='signin')try{
+    const saved=sessionStorage.getItem('triai.signin.return')
+    sessionStorage.removeItem('triai.signin.return')
+    if(saved?.startsWith('#/'))hash=saved
+   }catch{/* Fall back to the workspace home. */}
+   history.replaceState(null,'',location.pathname+hash)
+  }
   if(callback==='hosting')window.close()
   void send({op:callback==='signin'?'poll':'status'})
  },[])

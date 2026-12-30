@@ -131,7 +131,8 @@ function evidenceGroups(edges:Edge[]){
   return rows
 }
 
-function Discovered({name,commit,path}:Context){
+export function Discovered({name,commit,path,onOpen}:Context&{onOpen?:Open}){
+  const [loaded,ready]=useState(false)
   const [items,setItems]=useState<Edge[]>([])
   const [more,setMore]=useState(false)
   const [offset,seek]=useState(0)
@@ -177,6 +178,7 @@ function Discovered({name,commit,path}:Context){
           delay=Math.min(delay*2,10000)
           return
         }
+        ready(true)
         setPending(false)
         setItems(previous=>offset?[...previous,...batch]:batch)
         setMore(offset+batch.length<total)
@@ -195,9 +197,9 @@ function Discovered({name,commit,path}:Context){
       title:point.repo+' · '+point.branch+' @ '+point.commit.slice(0,8)+' / '+point.path,
       location:(point.repo===name?'':point.repo+' / ')+point.path.split('/').pop()+' · '+lines,
       excerpt:point.excerpt,
-    }} onOpen={()=>setStale(!jump?.(dest))}/>
+    }} onOpen={()=>setStale(!(onOpen??jump)?.(dest))}/>
   }
-  if(!rows.length&&!pending&&!failure)return null
+  if(!rows.length&&!pending&&!failure)return onOpen?<small role="status">{loaded?"此文件暂无关联记录":"正在读取关联…"}</small>:null
   return <section aria-label="知识关联" className="min-w-0">
     {!!rows.length&&<div className="related-knowledge" ref={frame} style={{maxHeight:'36vh',display:'block',overflow:'auto'}}>
       <div style={{position:'relative',height:list.getTotalSize()}}>

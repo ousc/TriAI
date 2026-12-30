@@ -18,18 +18,16 @@ import {CatalogDetail} from '../pages/repositories/PublishedCatalog'
 import {trackedRepositories,pins,repositoryKey,type ManagedRepository} from './local'
 import {RepositorySync} from './RepositorySync'
 import {registerCrossReferenceJump} from './CrossReferences'
-import {repositoryViewKey} from './storage'
+import {routeTo,useBrowserRoute} from '../navigation/browserRoute'
+import {useSessionTab} from '../navigation/useSessionTab'
 import {indexFailure} from './indexJobs'
 import './catalog.css'
 
 type Job={name:string;url?:string;branch:string;commit:string;step:string;status:string;files?:number;approvedFiles?:number;navigationFiles?:number;error?:string}
 type Pin=Pick<Job,'name'|'url'|'branch'|'commit'>
 const jobKey=(ref:Pin)=>JSON.stringify([repositoryKey(ref),ref.branch,ref.commit])
-// The tab stores only an exact lookup key. A live grant must supply the pin itself.
+// A route only selects a pin supplied by the current workspace.
 const locationKey=(view:string,pin:Pin)=>JSON.stringify([view,repositoryKey(pin),pin.branch,pin.commit])
-function readLocation(){
-  try{return sessionStorage.getItem(repositoryViewKey)}catch{return null}
-}
 type Props={
   jobs?:Job[]
   onRefresh?:()=>void
@@ -56,22 +54,16 @@ function download(rows:ManifestItem[]){
 
 export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=[],onIndex,onScope,onRefresh}:Props){
   const [text,search]=useState(query?.text??'')
-  const [layout,setLayout]=useState<'table'|'cards'|'graph'>('table')
+  const [layout,setLayout]=useSessionTab<'table'|'cards'|'graph'>('layout','table',['table','cards','graph'])
   const [filter,setFilter]=useState(filterOf(view))
   const [selection,pick]=useState<Set<ManifestItem>>(new Set())
   const [removing,confirm]=useState<ManifestItem[]>([])
   const [branch,editBranch]=useState<string>()
   const [notice,notify]=useState('')
-  const [location,setLocation]=useState(()=>query?null:readLocation())
-  const [jump,setJump]=useState<{path:string;line:number;endLine?:number}>()
-  function open(pin?:Pin){
-    setJump(undefined)
-    const key=pin?locationKey(view,pin):null
-    setLocation(key)
-    try{
-      if(key===null)sessionStorage.removeItem(repositoryViewKey)
-      else sessionStorage.setItem(repositoryViewKey,key)
-    }catch{/* Browsing still works when tab storage is disabled. */}
+  const params=useBrowserRoute()
+  function open(pin?:Pin,jump?:{path:string;line:number;endLine?:number}){
+    routeTo({repo:pin?.name,id:pin&&access.get(repositoryKey(pin))?.repoId,branch:pin?.branch,commit:pin?.commit,
+      tab:undefined,file:jump?.path,line:jump?.line,end:jump?.endLine})
   }
   const [access,grant]=useState<Map<string,ManagedRepository>>(new Map())
   const [offline,setOffline]=useState(false)
@@ -100,7 +92,7 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
     return ()=>{active=false}
   },[unique,rows,attempt])
   function clearSelection(){pick(new Set())}
-  useEffect(()=>{if(query)open();setFilter(filterOf(view));search(query?.text??'');clearSelection()},[view,query])
+  useEffect(()=>{setFilter(filterOf(view));search(query?.text??'');clearSelection()},[view,query])
   useEffect(()=>{pick(new Set());confirm([]);editBranch(undefined)},[rows])
   function changeFilter(next:string){
     setFilter(next)
@@ -157,22 +149,22 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
       if(repositoryKey(row)!==id)continue
       const pin=available.find(item=>item.branch===target.branch&&item.commit===target.commit)
       if(!pin)return false
-      open(pin)
-      setJump({path:target.path,line:target.line,endLine:target.endLine})
+      open(pin,{path:target.path,line:target.line,endLine:target.endLine})
       return true
     }
     return false
   }),[access,refs,restoring,offline,schedule,view])
   const detail=useMemo(()=>{
-    if(!location||restoring||offline||schedule)return
+    if(!params.has('repo')||restoring||offline||schedule)return
+    const found=[]
     for(const [row,available] of refs){
-      const pin=available.find(item=>locationKey(view,item)===location)
-      if(pin)return {row,available,pin}
+      if(params.has('id')&&params.get('id')!==access.get(repositoryKey(row))?.repoId)continue
+      const pin=available.find(item=>item.name===params.get('repo')&&item.branch===params.get('branch')&&item.commit===params.get('commit'))
+      if(pin)found.push({row,available,pin})
     }
-  },[location,restoring,offline,schedule,refs,view])
-  useEffect(()=>{
-    if(location&&!restoring&&!offline&&!detail)open()
-  },[location,restoring,offline,detail])
+    return found.length===1?found[0]:undefined
+  },[params,restoring,offline,schedule,refs,access])
+  const location=detail?locationKey(view,detail.pin):null
   const route=useRef({location,rows,view})
   route.current={location,rows,view}
   async function synced(target:{name:string;url?:string;branch:string},commit?:string){
@@ -207,13 +199,12 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
     if(restoring||offline||schedule)return false
     const match=matchingPin([...refs.values()].flat(),target)
     if(!match)return false
-    open(match)
-    setJump({path:target.path,line:target.line,endLine:target.endLine})
+    open(match,{path:target.path,line:target.line,endLine:target.endLine})
     return true
   }
   if(detail){
     const {pin,available}=detail
-    const sourcePin={...pin,jump,onAtlasOpen}
+    const sourcePin={...pin,onAtlasOpen}
     return <CatalogDetail key={JSON.stringify(pin)} pin={sourcePin}
       branches={available.map(item=>item.branch)} onBranch={branch=>{
         const next=available.find(item=>item.branch===branch)
@@ -250,6 +241,7 @@ export function BrowserCatalog({rows,save,onAdd,onImport,view,onView,query,jobs=
         {!!rows.length&&<Button variant="outline" onClick={()=>exportRows(rows)}><FileDown/>导出 JSON</Button>}
       </div>
     </div>
+    {params.has('repo')&&!restoring&&!offline&&!detail&&<p role="alert">该仓库或版本已不可用，请从列表重新选择。</p>}
     {authError&&<p role="alert">{authError}</p>}
         <div className="catalog-toolbar">
           <Input aria-label="搜索仓库" placeholder="搜索仓库、地址或分支" value={text}

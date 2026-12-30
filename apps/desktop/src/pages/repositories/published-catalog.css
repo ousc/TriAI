@@ -60,7 +60,7 @@ main.workspace-shell[data-glass] .published-catalog .catalog-source>button{posit
   .repo-source .manual:has(>.file-view) .file-switch-button{display:none}
 }
 @container repo-list (max-width:639px){
-  .repo-source .manual:has(>.file-view)>.source-files{display:none}
+  .repo-source .manual:not([data-source-mode]):has(>.file-view)>.source-files{display:none}
 }
 
 main.workspace-shell[data-glass]:has(>.preview-side)>section:has(.repo-detail:not([hidden])),
@@ -106,6 +106,6 @@ main.workspace-shell[data-glass]>section:has(.repo-detail:not([hidden])) {
 .repo-detail .rawdoc small {width:38px;text-align:right;padding-right:12px}
 .repo-detail .pages:has(.markdown){padding:4px 12px 16px}
 @container repo-list (max-width: 680px){
- .repo-detail .manual>.file-view {display:flex;gap:4px}
+ .repo-detail .manual:not([data-source-mode])>.file-view {display:flex;gap:4px}
  .repo-detail .file-view>.docbar{flex-wrap:wrap}
 }

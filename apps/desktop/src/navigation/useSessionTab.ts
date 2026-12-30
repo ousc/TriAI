@@ -1,23 +1,19 @@
-import {createContext,useContext,useLayoutEffect,useState} from 'react'
+import {createContext,useCallback,useContext,useState} from 'react'
+import {routeTo,useBrowserRoute} from './browserRoute'
 
-export const repositoryViewKey='triai.browser.repository-view.v1'
 export const BrowserNavigation=createContext(false)
 
-// Store only known navigation IDs in this browser tab. Never serialize page state.
-export function useSessionTab<T extends string>(slot:string,initial:T,allowed:readonly string[]){
+export function useSessionTab<T extends string>(slot:'page'|'settings'|'pulls'|'agent'|'layout',initial:T,allowed:readonly string[]){
   const enabled=useContext(BrowserNavigation)
-  const key='triai.browser.navigation.'+slot+'.v1'
-  const [value,set]=useState<T>(()=>{
-    if(enabled)try{
-      const saved=sessionStorage.getItem(key)
-      if(saved!==null&&allowed.includes(saved))return saved as T
-    }catch{/* Storage can be unavailable in a private window. */}
-    return initial
-  })
-  useLayoutEffect(()=>{
-    if(enabled&&allowed.includes(value))try{
-      sessionStorage.setItem(key,value)
-    }catch{/* Navigation still works in memory. */}
-  },[enabled,key,value,allowed])
-  return [value,set] as const
+  const params=useBrowserRoute()
+  const [local,setLocal]=useState<T>(initial)
+  const requested=params.get(slot)
+  const value=enabled?(requested&&allowed.includes(requested)?requested as T:initial):local
+  const select=useCallback((next:T)=>{
+    if(!enabled){setLocal(next);return}
+    if(slot==='page')routeTo({page:next})
+    else if(slot==='pulls')routeTo({pulls:next,repo:undefined,pr:undefined,file:undefined})
+    else routeTo({[slot]:next})
+  },[enabled,slot])
+  return [value,select] as const
 }
